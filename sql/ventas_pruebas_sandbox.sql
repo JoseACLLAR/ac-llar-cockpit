@@ -4,7 +4,8 @@
 -- Requisitos: haber ejecutado sql/ventas.sql y sql/ventas_catalogos_propuesta.sql.
 --
 -- Qué hace:
---  * Añade 4 usuarios INVENTADOS a perfiles del sandbox (admin, 2 comerciales, taller).
+--  * Añade 5 usuarios INVENTADOS a perfiles del sandbox (admin, 2 comerciales, 2 taller)
+--    y uno de ellos a ventas_gestor.
 --    Es la única escritura fuera de ventas_ y solo en el sandbox. NUNCA en producción.
 --  * Simula a cada usuario y crea datos de prueba inventados en las tablas ventas_
 --    (se quedan como datos de demostración del sandbox).
@@ -16,7 +17,12 @@ insert into public.perfiles (email, rol, nombre) values
   ('admin.prueba@ejemplo.test', 'admin',     'Admin Prueba'),
   ('ana.prueba@ejemplo.test',   'comercial', 'Ana Prueba'),
   ('luis.prueba@ejemplo.test',  'comercial', 'Luis Prueba'),
-  ('taller.prueba@ejemplo.test','taller',    'Taller Prueba')
+  ('taller.prueba@ejemplo.test','taller',    'Taller Prueba'),
+  ('gestor.prueba@ejemplo.test','taller',    'Gestor Prueba')
+on conflict (email) do nothing;
+
+-- Gestor del CRM inventado: rol taller en perfiles, pero en la lista ventas_gestor
+insert into public.ventas_gestor (email, nombre) values ('gestor.prueba@ejemplo.test', 'Gestor Prueba')
 on conflict (email) do nothing;
 
 create temp table if not exists ventas_resultado (n serial, prueba text, ok boolean, detalle text);
@@ -107,6 +113,19 @@ begin
 
   select count(*) into v_n from public.ventas_historial where oportunidad_id = v_op and campo = 'observaciones';
   r := array_append(r, '13. Historial guarda cada cambio de observaciones|' || (v_n = 3) || '|cambios registrados: ' || v_n);
+
+  -- ---------- GESTOR (rol taller + lista ventas_gestor) ----------
+  perform set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000f6","email":"gestor.prueba@ejemplo.test","role":"authenticated"}', true);
+  update public.ventas_oportunidad set observaciones = 'Primera nota. Segunda nota. Nota del admin. Nota del gestor' where id = v_op;
+  get diagnostics v_n = row_count;
+  r := array_append(r, '14. Gestor del CRM (rol taller) puede editar cualquier oportunidad|' || (v_n = 1) || '|filas editadas: ' || v_n);
+  select count(*) into v_n from public.ventas_catalogo;
+  r := array_append(r, '15. Gestor del CRM ve los catálogos|' || (v_n > 0) || '|filas vistas: ' || v_n);
+
+  -- ---------- TALLER otra vez: sigue sin ver nada ----------
+  perform set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000c3","email":"taller.prueba@ejemplo.test","role":"authenticated"}', true);
+  select count(*) into v_n from public.ventas_oportunidad;
+  r := array_append(r, '16. Taller que no es gestor sigue sin ver nada|' || (v_n = 0) || '|filas vistas: ' || v_n);
 
   reset role;
   perform set_config('request.jwt.claims', '', true);
