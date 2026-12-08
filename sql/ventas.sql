@@ -389,7 +389,7 @@ begin
     'centro_responsable_id','horizonte_id','peticiones_especiales','presupuesto_cliente',
     'financiacion','entrega_usado','fecha_reactivacion','importe_previsto','fecha_compromiso',
     'importe_compromiso','vehiculo_elegido_txt','fecha_prevista_factura','fecha_real_factura',
-    'importe_final','motivo_perdida_id','anulada']
+    'importe_final','motivo_perdida_id','anulada','observaciones']
   loop
     if o -> c is distinct from n -> c then
       insert into public.ventas_historial (oportunidad_id, autor_email, campo, valor_anterior, valor_nuevo)
@@ -485,8 +485,8 @@ end $$;
 create trigger ventas_actividad_antes before insert on public.ventas_actividad
   for each row execute function public.ventas_actividad_antes();
 
--- Si la actividad la registra el responsable e indica próxima acción, se copia a la oportunidad.
--- Si la registra otro comercial, NO cambia responsable ni próxima acción (Análisis funcional §3-§4).
+-- Si la actividad indica próxima acción, se copia a la oportunidad, la registre quien la registre
+-- (decisión de Jose 08/12/2026). El responsable NO cambia.
 create function public.ventas_actividad_despues()
  returns trigger
  language plpgsql
@@ -498,8 +498,7 @@ begin
     update public.ventas_oportunidad o
        set accion_siguiente_id  = coalesce(new.proxima_accion_id, o.accion_siguiente_id),
            fecha_proxima_accion = coalesce(new.fecha_proxima_accion, o.fecha_proxima_accion)
-     where o.id = new.oportunidad_id
-       and o.responsable_email = new.autor_email;
+     where o.id = new.oportunidad_id;
   end if;
   return null;
 end $$;
