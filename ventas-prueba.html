@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CRM de ventas · PRUEBA LOCAL (sandbox)</title>
+<!--
+  ventas-prueba.html — SOLO PARA PROBAR ventas-crm.js EN LOCAL CONTRA EL SANDBOX.
+  NO se publica ni se enlaza desde index.html. En producción el módulo lo carga el cockpit
+  (index.html + motor.js) y usa el cliente que crea nube.js.
+
+  Este archivo NO contiene ninguna URL ni clave: se escriben en el formulario la primera vez
+  y se guardan solo en el navegador de quien prueba (localStorage acllar_ventas_prueba_*).
+  Hace de «nube.js mínimo»: crea window.acllarCloud = { sb, usuario, rol } y monta window.AcllarVentas.
+  Se niega a conectar con el proyecto de producción.
+-->
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body { font-family: 'Manrope', system-ui, sans-serif; background: #F5F7FB; color: #0F1B2E; }
+  body.dark { background: #0E1420; color: #E7ECF4; }
+  #barra { display: flex; align-items: center; gap: 10px; padding: 8px 20px; background: #FEF1E1; color: #B45309; font-size: 13px; font-weight: 700; border-bottom: 1px solid #F2C48D; flex-wrap: wrap; }
+  #barra button { border: 1px solid #F2C48D; background: #fff; border-radius: 8px; padding: 4px 10px; font: inherit; cursor: pointer; color: #B45309; }
+  #root { max-width: 1280px; margin: 0 auto; padding: 20px 20px 60px; }
+  form.conf { max-width: 460px; margin: 6vh auto; background: #fff; border: 1px solid #E4E9F1; border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 12px; color: #0F1B2E; }
+  form.conf h1 { font-size: 19px; margin: 0; }
+  form.conf p { font-size: 13px; color: #5B6B82; margin: 0; }
+  form.conf label { display: flex; flex-direction: column; gap: 5px; font-size: 13px; font-weight: 600; }
+  form.conf input { padding: 9px 11px; border: 1px solid #CBD5E6; border-radius: 8px; font: inherit; font-size: 14px; }
+  form.conf button { padding: 10px; background: #3B5BFF; color: #fff; border: 0; border-radius: 8px; font: inherit; font-weight: 700; cursor: pointer; }
+  form.conf .err { color: #B42318; font-size: 13px; min-height: 16px; }
+</style>
+</head>
+<body>
+<div id="barra">PRUEBA LOCAL · SANDBOX <span id="quien"></span><span style="flex:1"></span>
+  <button id="b-tema" type="button">Tema claro/oscuro</button>
+  <button id="b-salir" type="button">Salir</button>
+  <button id="b-olvidar" type="button">Olvidar sandbox</button></div>
+<div id="root"></div>
+<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<script src="ventas-crm.js"></script>
+<script>
+(function () {
+  var PRODUCCION = "mvpibmwvmluxstitecqc"; // proyecto del cockpit real: aquí NUNCA se conecta
+  var K = "acllar_ventas_prueba_";
+  var get = function (k) { try { return localStorage.getItem(K + k) || ""; } catch (e) { return ""; } };
+  var put = function (k, v) { try { localStorage.setItem(K + k, v); } catch (e) {} };
+  var del = function (k) { try { localStorage.removeItem(K + k); } catch (e) {} };
+  var root = document.getElementById("root");
+  var T_LIGHT = { bg: "#F5F7FB", bgAlt: "#EAEFF6", surface: "#FFFFFF", ink: "#0F1B2E", inkSoft: "#5B6B82", inkFaint: "#8B98AB", rust: "#3B5BFF", rustDark: "#2A44D6", rustGlow: "#6E86F8", border: "#E4E9F1", borderHi: "#CBD5E6", warn: "#B45309", danger: "#DC2626", ok: "#2A5F2E" };
+  var T_DARK = { bg: "#0E1420", bgAlt: "#141C2B", surface: "#18202F", ink: "#E7ECF4", inkSoft: "#93A2B8", inkFaint: "#64748B", rust: "#5C86FF", rustDark: "#3B5BFF", rustGlow: "#8DA9FF", border: "#28344A", borderHi: "#3A4A63", warn: "#F5B455", danger: "#F87171", ok: "#4ADE80" };
+  var F = { display: "'Manrope', system-ui, sans-serif", body: "'Manrope', system-ui, sans-serif", mono: "'JetBrains Mono', ui-monospace, monospace" };
+  var reactRoot = null, sb = null;
+
+  function esc(s) { return String(s || "").replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+
+  function pedirConfig(msg) {
+    root.innerHTML = '<form class="conf" id="f-conf"><h1>Conectar con el sandbox</h1>' +
+      '<p>Supabase → proyecto «AC-LLAR Sandbox CRM» → Project Settings → API. Copia la <b>Project URL</b> y la clave <b>publishable</b> (o anon). Nunca la service_role.</p>' +
+      '<label>Project URL<input name="url" required placeholder="https://xxxx.supabase.co" value="' + esc(get("url")) + '"></label>' +
+      '<label>Clave publishable / anon<input name="key" required value="' + esc(get("key")) + '"></label>' +
+      '<div class="err">' + esc(msg) + '</div><button>Guardar</button></form>';
+    document.getElementById("f-conf").onsubmit = function (e) {
+      e.preventDefault();
+      var url = e.target.url.value.trim().replace(/\/+$/, ""), key = e.target.key.value.trim();
+      if (url.indexOf(PRODUCCION) >= 0) return pedirConfig("Esa URL es la de PRODUCCIÓN. Usa la del sandbox.");
+      if (!/^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(url)) return pedirConfig("La URL debe ser del tipo https://xxxx.supabase.co");
+      if (/service_role|^sb_secret_/.test(key) || (key.split(".").length === 3 && /c2VydmljZV9yb2xl/.test(key))) return pedirConfig("Esa es una clave secreta (service_role). Usa la publishable o anon.");
+      put("url", url); put("key", key); arrancar();
+    };
+  }
+
+  function pedirLogin(msg) {
+    root.innerHTML = '<form class="conf" id="f-login"><h1>Entrar (sandbox)</h1><p>Usuario creado en Authentication del sandbox.</p>' +
+      '<label>Correo<input name="email" type="email" required autocomplete="username"></label>' +
+      '<label>Contraseña<input name="pass" type="password" required autocomplete="current-password"></label>' +
+      '<div class="err">' + esc(msg) + '</div><button>Entrar</button></form>';
+    document.getElementById("f-login").onsubmit = async function (e) {
+      e.preventDefault();
+      var r = await sb.auth.signInWithPassword({ email: e.target.email.value.trim(), password: e.target.pass.value });
+      if (r.error) return pedirLogin("No se pudo entrar: " + r.error.message);
+      montar();
+    };
+  }
+
+  async function montar() {
+    var u = (await sb.auth.getUser()).data.user;
+    if (!u) return pedirLogin("");
+    var email = String(u.email || "").toLowerCase(), rol = null;
+    var r = await sb.rpc("mi_rol"); if (!r.error) rol = r.data;
+    document.getElementById("quien").textContent = "· " + email + " · rol: " + (rol || "sin rol");
+    window.acllarCloud = { sb: sb, usuario: function () { return email; }, rol: function () { return rol; } };
+    pintar();
+  }
+
+  function pintar() {
+    if (!window.AcllarVentas) { root.textContent = "No se ha cargado ventas-crm.js (debe estar en la misma carpeta que este archivo)."; return; }
+    var dark = get("tema") === "dark";
+    document.body.classList.toggle("dark", dark);
+    root.innerHTML = "";
+    reactRoot = reactRoot || ReactDOM.createRoot(root);
+    reactRoot.render(React.createElement(window.AcllarVentas, { T: dark ? T_DARK : T_LIGHT, F: F }));
+  }
+
+  function arrancar() {
+    var url = get("url"), key = get("key");
+    if (!url || !key || url.indexOf(PRODUCCION) >= 0) return pedirConfig("");
+    sb = window.supabase.createClient(url, key, { auth: { persistSession: true, autoRefreshToken: true, storageKey: "acllar_ventas_prueba_auth" } });
+    montar();
+  }
+
+  document.getElementById("b-tema").onclick = function () { put("tema", get("tema") === "dark" ? "light" : "dark"); if (window.acllarCloud) { reactRoot && reactRoot.unmount(); reactRoot = null; pintar(); } };
+  document.getElementById("b-salir").onclick = async function () { if (sb) await sb.auth.signOut(); if (reactRoot) { reactRoot.unmount(); reactRoot = null; } window.acllarCloud = null; document.getElementById("quien").textContent = ""; pedirLogin(""); };
+  document.getElementById("b-olvidar").onclick = async function () { if (sb) await sb.auth.signOut(); if (reactRoot) { reactRoot.unmount(); reactRoot = null; } del("url"); del("key"); sb = null; window.acllarCloud = null; pedirConfig("Datos del sandbox borrados de este navegador."); };
+  arrancar();
+})();
+</script>
+</body>
+</html>

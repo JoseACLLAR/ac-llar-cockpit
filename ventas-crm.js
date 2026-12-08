@@ -1,0 +1,805 @@
+// ventas-crm.js  ---  CRM de ventas AC-LLAR (autocaravanas). Versión 0.1 (borrador para el sandbox).
+// Módulo independiente: se carga antes que motor.js y expone window.AcllarVentas (un componente React).
+// Recibe { T, F } (paleta y tipografías del cockpit), igual que window.AcllarCRM.
+// Sin build ni JSX: React.createElement. Cliente Supabase: window.acllarCloud.sb (lo crea nube.js).
+// localStorage: solo claves con prefijo acllar_ventas_.
+// Tablas (sql/ventas.sql, bloque 1): ventas_fase, ventas_catalogo, ventas_modelo, ventas_accion,
+//   ventas_ficha, ventas_oportunidad (+ vista ventas_oportunidad_resumen), ventas_oportunidad_catalogo,
+//   ventas_oportunidad_modelo, ventas_actividad, ventas_oferta, ventas_historial.
+// Solo LEE bc_clientes (buscar coincidencias y mostrar datos del cliente vinculado). Nunca escribe en bc_*, crm_* ni BC.
+// Los permisos reales los pone la base de datos (RLS). Ocultar botones aquí es solo comodidad.
+(function () {
+  if (!window.React) return;
+  const h = React.createElement;
+  const { useState, useEffect, useMemo, useRef } = React;
+
+  // ================= utilidades =================
+  const LS = "acllar_ventas_";
+  const lsGet = (k, d) => { try { const v = localStorage.getItem(LS + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
+  const lsSet = (k, v) => { try { localStorage.setItem(LS + k, JSON.stringify(v)); } catch (e) {} };
+  const nube = () => window.acllarCloud || {};
+  const sb = () => nube().sb;
+  const pad = (n) => String(n).padStart(2, "0");
+  const toLocalInput = (iso) => { if (!iso) return ""; const d = new Date(iso); if (isNaN(d)) return ""; return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + "T" + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
+  const fromLocalInput = (v) => (v ? new Date(v).toISOString() : null);
+  const hoyISO = () => { const d = new Date(); return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); };
+  const iniDia = (d) => { const x = new Date(d || Date.now()); x.setHours(0, 0, 0, 0); return x; };
+  const fFecha = (v) => { if (!v) return "—"; const d = new Date(String(v).length === 10 ? v + "T12:00:00" : v); return isNaN(d) ? "—" : d.toLocaleDateString("es-ES", { day: "2-digit", month: "short", year: "2-digit" }); };
+  const fFechaHora = (v) => { if (!v) return "—"; const d = new Date(v); return isNaN(d) ? "—" : d.toLocaleDateString("es-ES", { day: "2-digit", month: "short" }) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
+  const eur = (n) => (n == null || n === "" ? "—" : Number(n).toLocaleString("es-ES", { style: "currency", currency: "EUR", maximumFractionDigits: 0 }));
+  const digitos = (s) => String(s || "").replace(/\D/g, "");
+  const tel9 = (s) => { const d = digitos(s); return d.length >= 9 ? d.slice(-9) : d; };
+  const corto = (email) => (email ? String(email).split("@")[0] : "—");
+  const vacio = (v) => v === "" || v === undefined ? null : v;
+  const likeSeguro = (s) => String(s || "").replace(/[\\%_]/g, (c) => "\\" + c);
+  const norm = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+  const errTxt = (e) => (e && (e.message || e.error_description || e.details)) || String(e || "Error");
+  const trozos = (arr, n) => { const r = []; for (let i = 0; i < arr.length; i += n) r.push(arr.slice(i, i + n)); return r; };
+  async function q(p) { const { data, error } = await p; if (error) throw new Error(errTxt(error)); return data; }
+  // Lee filas con .in() en trozos (las URL de PostgREST tienen límite).
+  async function enTrozos(tabla, cols, campo, ids) {
+    const out = [];
+    for (const t of trozos([...new Set(ids.filter((x) => x != null))], 150)) out.push(...(await q(sb().from(tabla).select(cols).in(campo, t))));
+    return out;
+  }
+
+  // Paleta por defecto (la clara del cockpit) por si el módulo se monta sin T/F.
+  const T0 = { bg: "#F5F7FB", bgAlt: "#EAEFF6", surface: "#FFFFFF", ink: "#0F1B2E", inkSoft: "#5B6B82", inkFaint: "#8B98AB", rust: "#3B5BFF", rustDark: "#2A44D6", border: "#E4E9F1", borderHi: "#CBD5E6", warn: "#B45309", danger: "#DC2626", ok: "#2A5F2E" };
+  const F0 = { display: "'Manrope', system-ui, sans-serif", body: "'Manrope', system-ui, sans-serif", mono: "'JetBrains Mono', ui-monospace, monospace" };
+
+  // Colores de fase por tipo (fondo, borde, texto) — mismos tonos que los chips del taller.
+  const CH = {
+    gris: { bg: "#EDEFF3", bd: "#D5DAE3", fg: "#556274" }, azul: { bg: "#E9EEFC", bd: "#C9D4FB", fg: "#2A44D6" },
+    ambar: { bg: "#FEF1E1", bd: "#F2C48D", fg: "#B45309" }, violeta: { bg: "#F2E9FB", bd: "#D8C3F5", fg: "#6D28D9" },
+    verde: { bg: "#D7EFDA", bd: "#AED8B5", fg: "#1F5E2A" }, rojo: { bg: "#FDECEC", bd: "#F5B5B5", fg: "#B42318" },
+  };
+  const colorFase = (f) => !f ? "gris" : f.tipo === "ganada" ? "verde" : f.tipo === "perdida" ? "rojo" : f.tipo === "aplazada" ? "violeta" : (f.probabilidad || 0) >= 45 ? "ambar" : "azul";
+
+  // Valores fijos de ventas_ficha (checks del SQL)
+  const TIPOS_CLI = [["particular", "Particular"], ["empresa", "Empresa"], ["alquilador", "Alquilador"]];
+  const ANTERIOR = [["desconocido", "Desconocido"], ["si", "Sí"], ["no_sin_referencias", "No, sin referencias"], ["no_recomendado", "No, recomendado"]];
+  const PREFERENCIA = [["desconocido", "Desconocido"], ["telefono", "Teléfono"], ["whatsapp", "WhatsApp"], ["correo", "Correo"], ["indiferente", "Indiferente"]];
+  const SINO = [["", "—"], ["true", "Sí"], ["false", "No"]];
+  const ESTADOS_OFERTA = [["presentada", "Presentada"], ["aceptada", "Aceptada"], ["rechazada", "Rechazada"], ["sustituida", "Sustituida"]];
+  const LISTAS_INTERES = [["estado_vehiculo", "Estado"], ["carroceria", "Carrocería"], ["distribucion", "Distribución"], ["marca", "Marca"]];
+  const lbl = (arr, k) => (arr.find((x) => x[0] === k) || [k, k || "—"])[1];
+
+  // ================= estilos =================
+  const btn = (T, k) => ({
+    cursor: "pointer", borderRadius: "9px", padding: "8px 14px", fontWeight: 700, fontSize: "13px", fontFamily: "inherit", whiteSpace: "nowrap",
+    border: `1px solid ${k === "p" ? T.rust : k === "d" ? T.danger : T.border}`,
+    background: k === "p" ? T.rust : T.surface, color: k === "p" ? "#fff" : k === "d" ? T.danger : T.ink,
+  });
+  const inp = (T) => ({ width: "100%", padding: "8px 10px", borderRadius: "8px", border: `1px solid ${T.borderHi}`, background: T.surface, color: T.ink, fontSize: "14px", fontFamily: "inherit", minWidth: 0 });
+  const caja = (T) => ({ background: T.surface, border: `1px solid ${T.border}`, borderRadius: "14px", padding: "16px" });
+
+  const Chip = ({ c, children, title }) => { const k = CH[c] || CH.gris; return h("span", { title, style: { display: "inline-block", padding: "2px 9px", borderRadius: "999px", fontSize: "12px", fontWeight: 700, background: k.bg, border: `1px solid ${k.bd}`, color: k.fg, whiteSpace: "nowrap" } }, children); };
+  const Lbl = ({ T, children }) => h("div", { style: { fontSize: "11.5px", fontWeight: 700, color: T.inkSoft, textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: "4px" } }, children);
+  const Field = ({ T, label, children, span, req }) => h("label", { style: { display: "block", gridColumn: span ? "span " + span : undefined, minWidth: 0 } }, h(Lbl, { T }, label, req ? h("span", { style: { color: T.danger } }, " *") : null), children);
+  const Grid = ({ min, children }) => h("div", { style: { display: "grid", gridTemplateColumns: `repeat(auto-fill, minmax(${min || 170}px, 1fr))`, gap: "12px" } }, children);
+  const Titulo = ({ T, children, extra }) => h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", marginBottom: "12px" } }, h("div", { style: { fontSize: "13px", fontWeight: 800, color: T.ink, textTransform: "uppercase", letterSpacing: "0.08em" } }, children), extra || null);
+  const Aviso = ({ T, tipo, children }) => children ? h("div", { role: tipo === "error" ? "alert" : "status", style: { padding: "9px 12px", borderRadius: "9px", fontSize: "13px", background: tipo === "error" ? CH.rojo.bg : CH.verde.bg, color: tipo === "error" ? CH.rojo.fg : CH.verde.fg, border: `1px solid ${tipo === "error" ? CH.rojo.bd : CH.verde.bd}` } }, children) : null;
+
+  const Txt = ({ T, value, onChange, type, disabled, placeholder, list, rows, step, autoFocus }) => rows
+    ? h("textarea", { value: value == null ? "" : value, rows, disabled, placeholder, onChange: (e) => onChange(e.target.value), style: { ...inp(T), resize: "vertical" } })
+    : h("input", { value: value == null ? "" : value, type: type || "text", disabled, placeholder, list, step, autoFocus, onChange: (e) => onChange(e.target.value), style: inp(T) });
+  const Sel = ({ T, value, onChange, options, disabled, vacioTxt }) => h("select", { value: value == null ? "" : String(value), disabled, onChange: (e) => onChange(e.target.value === "" ? null : e.target.value), style: inp(T) },
+    vacioTxt !== false ? h("option", { value: "" }, vacioTxt || "—") : null,
+    options.map(([v, l]) => h("option", { key: v, value: String(v) }, l)));
+
+  // Ventana modal y panel lateral
+  function Modal({ T, titulo, onClose, children, ancho }) {
+    useEffect(() => { const f = (e) => { if (e.key === "Escape") onClose(); }; window.addEventListener("keydown", f); return () => window.removeEventListener("keydown", f); }, []);
+    return h("div", { onMouseDown: (e) => { if (e.target === e.currentTarget) onClose(); }, style: { position: "fixed", inset: 0, background: "rgba(15,27,46,.45)", zIndex: 1000, display: "flex", alignItems: "flex-start", justifyContent: "center", padding: "4vh 12px", overflowY: "auto" } },
+      h("div", { role: "dialog", "aria-modal": "true", "aria-label": titulo, style: { ...caja(T), width: "min(" + (ancho || 620) + "px, 100%)", padding: "20px", boxShadow: "0 18px 50px rgba(0,0,0,.25)" } },
+        h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "14px" } },
+          h("div", { style: { fontSize: "18px", fontWeight: 800, color: T.ink } }, titulo),
+          h("button", { onClick: onClose, "aria-label": "Cerrar", style: { ...btn(T), padding: "4px 10px" } }, "✕")),
+        children));
+  }
+  function Panel({ T, onClose, children }) {
+    useEffect(() => { const f = (e) => { if (e.key === "Escape") onClose(); }; window.addEventListener("keydown", f); return () => window.removeEventListener("keydown", f); }, []);
+    return h("div", { onMouseDown: (e) => { if (e.target === e.currentTarget) onClose(); }, style: { position: "fixed", inset: 0, background: "rgba(15,27,46,.45)", zIndex: 900, display: "flex", justifyContent: "flex-end" } },
+      h("div", { role: "dialog", "aria-modal": "true", style: { width: "min(1180px, 100%)", height: "100%", overflowY: "auto", background: T.bg, padding: "18px 20px 60px", boxShadow: "-10px 0 40px rgba(0,0,0,.2)" } }, children));
+  }
+
+  // ================= catálogos =================
+  async function cargarCatalogos() {
+    const [fases, catal, modelos, acciones] = await Promise.all([
+      q(sb().from("ventas_fase").select("*").order("orden")),
+      q(sb().from("ventas_catalogo").select("*").order("lista").order("orden")),
+      q(sb().from("ventas_modelo").select("*").order("orden")),
+      q(sb().from("ventas_accion").select("*").order("orden")),
+    ]);
+    const idx = (arr) => Object.fromEntries(arr.map((x) => [x.id, x]));
+    const porLista = {};
+    for (const c of catal) (porLista[c.lista] = porLista[c.lista] || []).push(c);
+    const abiertas = fases.filter((f) => f.tipo === "abierta" && f.activo);
+    return {
+      fases, fase: idx(fases), catal: idx(catal), porLista, modelos, modelo: idx(modelos), acciones, accion: idx(acciones),
+      faseInicial: abiertas[0] || fases[0],
+      // opciones activas (+ la actual aunque esté desactivada, para no perderla al editar)
+      ops(lista, actual) { return (porLista[lista] || []).filter((c) => c.activo || String(c.id) === String(actual)).map((c) => [c.id, c.nombre]); },
+      nom(id) { return id == null ? "—" : (this.catal[id] || {}).nombre || "#" + id; },
+    };
+  }
+
+  // ================= carga de oportunidades =================
+  // ~1.000 oportunidades/año: se cargan las no anuladas con sus fichas e intereses y se filtra en el navegador.
+  async function cargarOportunidades() {
+    const ops = await q(sb().from("ventas_oportunidad_resumen").select("*").eq("anulada", false).order("fecha_entrada", { ascending: false }).limit(3000));
+    const fichas = await enTrozos("ventas_ficha", "*", "id", ops.map((o) => o.ficha_id));
+    const bcNos = fichas.map((f) => f.bc_no).filter(Boolean);
+    let bcs = [];
+    try { bcs = await enTrozos("bc_clientes", "no,nombre,telefono,movil,email,nif", "no", bcNos); } catch (e) { bcs = []; } // solo lectura
+    const ids = ops.map((o) => o.id);
+    const [icat, imod] = await Promise.all([
+      enTrozos("ventas_oportunidad_catalogo", "oportunidad_id,catalogo_id", "oportunidad_id", ids),
+      enTrozos("ventas_oportunidad_modelo", "oportunidad_id,modelo_id", "oportunidad_id", ids),
+    ]);
+    const fichaIdx = Object.fromEntries(fichas.map((f) => [f.id, f]));
+    const bcIdx = Object.fromEntries(bcs.map((b) => [b.no, b]));
+    const intC = {}, intM = {};
+    for (const r of icat) (intC[r.oportunidad_id] = intC[r.oportunidad_id] || []).push(r.catalogo_id);
+    for (const r of imod) (intM[r.oportunidad_id] = intM[r.oportunidad_id] || []).push(r.modelo_id);
+    return ops.map((o) => { const fi = fichaIdx[o.ficha_id] || null; return { ...o, _ficha: fi, _bc: fi && fi.bc_no ? bcIdx[fi.bc_no] || null : null, _intC: intC[o.id] || [], _intM: intM[o.id] || [] }; });
+  }
+  const nombreCli = (fi, bc) => (bc && bc.nombre) || (fi && (fi.nombre || fi.persona_contacto)) || (fi ? "(ficha sin nombre)" : "(anónimo)");
+  const telCli = (fi, bc) => (bc && (bc.movil || bc.telefono)) || (fi && (fi.telefono || fi.telefono2)) || "";
+  const mailCli = (fi, bc) => (bc && bc.email) || (fi && fi.email) || "";
+
+  // Puede editar la oportunidad (refleja la policy; la base de datos decide de verdad)
+  const puedeEditar = (ctx, o) => ctx.rol === "admin" || ctx.gestor || (ctx.rol === "comercial" && o && o.responsable_email === ctx.yo);
+
+  // ================= agenda =================
+  function clasificar(o, cat, ahora) {
+    const f = cat.fase[o.fase_id] || {};
+    if (f.tipo === "aplazada") return o.fecha_reactivacion && o.fecha_reactivacion <= hoyISO() ? "reactivar" : null;
+    if (f.tipo !== "abierta") return null;
+    if (cat.faseInicial && o.fase_id === cat.faseInicial.id && !o.ultimo_contacto_efectivo && !o.ultimo_intento) return "nuevas";
+    if (!o.fecha_proxima_accion) return "atrasadas";
+    const t = new Date(o.fecha_proxima_accion), ini = iniDia(ahora), fin = new Date(ini.getTime() + 864e5);
+    if (t < ini) return "atrasadas";
+    if (t < fin) return "hoy";
+    return "proximas";
+  }
+  const SECCIONES = [
+    ["nuevas", "Nuevas sin atender", "ambar"], ["atrasadas", "Atrasadas", "rojo"], ["hoy", "Hoy", "azul"],
+    ["proximas", "Próximas", "gris"], ["reactivar", "Aplazadas a reactivar", "violeta"],
+  ];
+  // Orden D-42: próxima acción, fase (más avanzada antes) y horizonte (más cercano antes). Sin prioridad manual.
+  function ordenarAgenda(lista, cat) {
+    const horiz = (o) => (cat.catal[o.horizonte_id] || { orden: 999 }).orden;
+    const fo = (o) => (cat.fase[o.fase_id] || { orden: 0 }).orden;
+    const fecha = (o) => o.fecha_proxima_accion || (o.fecha_reactivacion ? o.fecha_reactivacion + "T00:00:00" : "") || o.fecha_entrada || "";
+    return lista.slice().sort((a, b) => fecha(a).localeCompare(fecha(b)) || fo(b) - fo(a) || horiz(a) - horiz(b));
+  }
+  function textoBusqueda(o, cat) {
+    const fi = o._ficha || {}, bc = o._bc || {};
+    return norm([o.numero, fi.nombre, fi.persona_contacto, fi.email, fi.nif, fi.localidad, bc.nombre, bc.email, bc.nif, fi.bc_no,
+      o.responsable_email, (cat.fase[o.fase_id] || {}).nombre, o.vehiculo_elegido_txt, o.observaciones,
+      ...o._intC.map((id) => cat.nom(id)), ...o._intM.map((id) => (cat.modelo[id] || {}).nombre)].join(" ")) +
+      " " + digitos(fi.telefono) + " " + digitos(fi.telefono2) + " " + digitos(bc.telefono) + " " + digitos(bc.movil);
+  }
+  function coincide(o, cat, texto) {
+    const t = norm(texto).trim(); if (!t) return true;
+    const base = textoBusqueda(o, cat);
+    return t.split(/\s+/).every((p) => { const d = digitos(p); return d.length >= 3 && d.length === p.length ? base.includes(d) : base.includes(p); });
+  }
+
+  function FilaOp({ ctx, o, onAbrir, onActividad, seccion }) {
+    const { T, cat } = ctx;
+    const f = cat.fase[o.fase_id];
+    const atrasada = o.fecha_proxima_accion && new Date(o.fecha_proxima_accion) < iniDia();
+    const intereses = [...o._intC.map((id) => cat.nom(id)), ...o._intM.map((id) => (cat.modelo[id] || {}).nombre)].filter(Boolean);
+    const tel = telCli(o._ficha, o._bc);
+    return h("div", { "data-ventas-op": o.numero, style: { display: "grid", gridTemplateColumns: "minmax(0,2.2fr) minmax(0,1.3fr) minmax(0,1.6fr) auto", gap: "10px", alignItems: "center", padding: "10px 12px", borderTop: `1px solid ${T.border}`, cursor: "pointer" }, onClick: () => onAbrir(o.id) },
+      h("div", { style: { minWidth: 0 } },
+        h("div", { style: { fontWeight: 700, color: T.ink, fontSize: "14px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } },
+          h("span", { style: { color: T.inkFaint, fontFamily: ctx.F.mono, fontSize: "12px", marginRight: "6px" } }, "#" + o.numero), nombreCli(o._ficha, o._bc)),
+        h("div", { style: { fontSize: "12.5px", color: T.inkSoft, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } },
+          [tel, cat.nom(o.canal_id) !== "—" ? cat.nom(o.canal_id) : null, intereses.slice(0, 3).join(", ")].filter(Boolean).join(" · ") || "—")),
+      h("div", { style: { minWidth: 0 } }, h(Chip, { c: colorFase(f) }, f ? f.nombre : "—"),
+        h("div", { style: { fontSize: "12px", color: T.inkSoft, marginTop: "3px" } }, corto(o.responsable_email) + (o.centro_responsable_id ? " · " + cat.nom(o.centro_responsable_id) : ""))),
+      h("div", { style: { minWidth: 0, fontSize: "13px" } },
+        seccion === "reactivar"
+          ? h("span", { style: { color: T.ink } }, "Reactivar: ", h("b", null, fFecha(o.fecha_reactivacion)))
+          : h(React.Fragment, null,
+            h("div", { style: { color: T.ink, fontWeight: 600 } }, (cat.accion[o.accion_siguiente_id] || {}).nombre || "Sin próxima acción"),
+            h("div", { style: { color: atrasada ? T.danger : T.inkSoft, fontWeight: atrasada ? 700 : 500, fontSize: "12.5px" } }, fFechaHora(o.fecha_proxima_accion)))),
+      h("button", { title: "Registrar actividad", "data-ventas-act": o.numero, onClick: (e) => { e.stopPropagation(); onActividad(o); }, style: { ...btn(T), padding: "6px 10px" } }, "+ Actividad"));
+  }
+
+  function Seccion({ ctx, id, titulo, color, lista, onAbrir, onActividad }) {
+    const { T } = ctx;
+    const [abierta, setAbierta] = useState(() => !(lsGet("plegadas", []) || []).includes(id));
+    const [max, setMax] = useState(30);
+    const plegar = () => { const v = !abierta; setAbierta(v); const p = (lsGet("plegadas", []) || []).filter((x) => x !== id); if (!v) p.push(id); lsSet("plegadas", p); };
+    return h("section", { style: { ...caja(T), padding: 0, marginBottom: "14px", overflow: "hidden" } },
+      h("button", { onClick: plegar, "aria-expanded": abierta, style: { width: "100%", display: "flex", alignItems: "center", gap: "10px", padding: "12px 14px", background: "transparent", border: "none", cursor: "pointer", fontFamily: "inherit", textAlign: "left" } },
+        h("span", { style: { color: T.inkSoft, width: "12px" } }, abierta ? "▾" : "▸"),
+        h("span", { style: { fontWeight: 800, color: T.ink, fontSize: "14px" } }, titulo),
+        h(Chip, { c: lista.length ? color : "gris" }, String(lista.length))),
+      abierta ? (lista.length
+        ? h("div", null, lista.slice(0, max).map((o) => h(FilaOp, { key: o.id, ctx, o, onAbrir, onActividad, seccion: id })),
+          lista.length > max ? h("div", { style: { padding: "10px", textAlign: "center", borderTop: `1px solid ${T.border}` } }, h("button", { onClick: () => setMax(max + 50), style: btn(T) }, "Ver más (" + (lista.length - max) + ")")) : null)
+        : h("div", { style: { padding: "4px 14px 14px 36px", color: T.inkFaint, fontSize: "13px" } }, "Nada pendiente.")) : null);
+  }
+
+  // ================= vista principal =================
+  function VentasView(props) {
+    const T = props.T || T0, F = props.F || F0;
+    const [cat, setCat] = useState(null);
+    const [ops, setOps] = useState([]);
+    const [err, setErr] = useState("");
+    const [cargando, setCargando] = useState(true);
+    const [yo, setYo] = useState("");
+    const [rol, setRol] = useState(null);
+    const [gestor, setGestor] = useState(false);
+    const [vista, setVista] = useState(() => lsGet("vista", "agenda"));
+    const [filtro, setFiltro] = useState(() => lsGet("filtro", { resp: "", centro: "", fase: "" }));
+    const [texto, setTexto] = useState("");
+    const [alta, setAlta] = useState(false);
+    const [abierta, setAbierta] = useState(null);
+    const [actDe, setActDe] = useState(null);
+
+    async function recargar() {
+      try { setOps(await cargarOportunidades()); setErr(""); } catch (e) { setErr("No se pudieron cargar las oportunidades: " + errTxt(e)); }
+    }
+    useEffect(() => {
+      let vivo = true;
+      (async () => {
+        if (!sb()) { setErr("No hay conexión con la nube (window.acllarCloud.sb)."); setCargando(false); return; }
+        try {
+          const { data } = await sb().auth.getUser();
+          const email = String((data && data.user && data.user.email) || (nube().usuario ? nube().usuario() : "") || "").toLowerCase();
+          let r = nube().rol ? nube().rol() : null;
+          if (!r) { try { r = await q(sb().rpc("mi_rol")); } catch (e) { r = null; } }
+          let g = false; try { g = !!(await q(sb().rpc("ventas_es_gestor"))); } catch (e) { g = false; }
+          const c = await cargarCatalogos();
+          if (!vivo) return;
+          setYo(email); setRol(r); setGestor(g); setCat(c);
+          await recargar();
+        } catch (e) { if (vivo) setErr("No se pudo abrir el CRM de ventas: " + errTxt(e)); }
+        if (vivo) setCargando(false);
+      })();
+      return () => { vivo = false; };
+    }, []);
+    useEffect(() => lsSet("vista", vista), [vista]);
+    useEffect(() => lsSet("filtro", filtro), [filtro]);
+
+    const ctx = { T, F, cat, yo, rol, gestor, ops, recargar };
+    const responsables = useMemo(() => [...new Set([yo, ...ops.map((o) => o.responsable_email)].filter(Boolean))].sort(), [ops, yo]);
+    const filtradas = useMemo(() => ops.filter((o) =>
+      (!filtro.resp || (filtro.resp === "__yo" ? o.responsable_email === yo : o.responsable_email === filtro.resp)) &&
+      (!filtro.centro || String(o.centro_responsable_id) === String(filtro.centro)) &&
+      (vista !== "buscar" || !filtro.fase || String(o.fase_id) === String(filtro.fase)) &&
+      (!cat || coincide(o, cat, texto))), [ops, filtro, texto, cat, vista, yo]);
+    const grupos = useMemo(() => {
+      const g = { nuevas: [], atrasadas: [], hoy: [], proximas: [], reactivar: [] };
+      if (!cat) return g;
+      const ahora = new Date();
+      for (const o of filtradas) { const s = clasificar(o, cat, ahora); if (s) g[s].push(o); }
+      for (const k of Object.keys(g)) g[k] = ordenarAgenda(g[k], cat);
+      return g;
+    }, [filtradas, cat]);
+
+    if (cargando) return h("div", { style: { padding: "40px", textAlign: "center", color: T.inkSoft, fontFamily: F.body } }, "Cargando CRM de ventas…");
+    if (!cat) return h("div", { style: { fontFamily: F.body } }, h(Aviso, { T, tipo: "error" }, err || "Error desconocido"));
+
+    const tabBtn = (id, l) => h("button", { key: id, role: "tab", "aria-selected": vista === id, onClick: () => setVista(id), style: { ...btn(T, vista === id ? "p" : null) } }, l);
+    return h("div", { style: { fontFamily: F.body, color: T.ink } },
+      h("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px", marginBottom: "14px" } },
+        h("div", { style: { fontSize: "22px", fontWeight: 800, marginRight: "8px" } }, "Ventas"),
+        h("div", { role: "tablist", style: { display: "flex", gap: "6px" } }, tabBtn("agenda", "Agenda"), tabBtn("buscar", "Buscar")),
+        h("div", { style: { flex: 1 } }),
+        h("button", { "data-ventas-nueva": "1", onClick: () => setAlta(true), style: btn(T, "p") }, "+ Nueva oportunidad")),
+      err ? h("div", { style: { marginBottom: "12px" } }, h(Aviso, { T, tipo: "error" }, err)) : null,
+      h("div", { style: { ...caja(T), padding: "12px", marginBottom: "14px", display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))", gap: "10px" } },
+        h(Field, { T, label: vista === "buscar" ? "Buscar (nombre, teléfono, correo, modelo, nº…)" : "Filtrar", span: 2 }, h(Txt, { T, value: texto, onChange: setTexto, placeholder: "Escribe para filtrar…" })),
+        h(Field, { T, label: "Responsable" }, h(Sel, { T, value: filtro.resp, vacioTxt: "Todos", onChange: (v) => setFiltro({ ...filtro, resp: v || "" }), options: [["__yo", "Mías"], ...responsables.map((e) => [e, e])] })),
+        h(Field, { T, label: "Centro" }, h(Sel, { T, value: filtro.centro, vacioTxt: "Todos", onChange: (v) => setFiltro({ ...filtro, centro: v || "" }), options: cat.ops("centro") })),
+        vista === "buscar" ? h(Field, { T, label: "Fase" }, h(Sel, { T, value: filtro.fase, vacioTxt: "Todas", onChange: (v) => setFiltro({ ...filtro, fase: v || "" }), options: cat.fases.map((f) => [f.id, f.nombre]) })) : null),
+      vista === "agenda"
+        ? SECCIONES.map(([id, t, c]) => h(Seccion, { key: id, ctx, id, titulo: t, color: c, lista: grupos[id], onAbrir: setAbierta, onActividad: setActDe }))
+        : h("section", { style: { ...caja(T), padding: 0, overflow: "hidden" } },
+          h("div", { style: { padding: "10px 14px", fontSize: "13px", color: T.inkSoft } }, filtradas.length + " oportunidades (no se muestran las anuladas)"),
+          filtradas.slice(0, 200).map((o) => h(FilaOp, { key: o.id, ctx, o, onAbrir: setAbierta, onActividad: setActDe })),
+          filtradas.length > 200 ? h("div", { style: { padding: "10px 14px", fontSize: "13px", color: T.inkSoft } }, "Hay más resultados: afina la búsqueda.") : null),
+      alta ? h(AltaRapida, { ctx, onClose: () => setAlta(false), onCreada: async (id) => { setAlta(false); await recargar(); setAbierta(id); } }) : null,
+      actDe ? h(Modal, { T, titulo: "Actividad · #" + actDe.numero + " " + nombreCli(actDe._ficha, actDe._bc), onClose: () => setActDe(null) },
+        h(ActividadForm, { ctx, op: actDe, onHecho: async () => { setActDe(null); await recargar(); } })) : null,
+      abierta ? h(Ficha, { ctx, id: abierta, onClose: () => { setAbierta(null); recargar(); } }) : null);
+  }
+
+  // ================= intereses (multiselección) =================
+  function SelectorIntereses({ ctx, valC, valM, onC, onM, disabled }) {
+    const { T, cat } = ctx;
+    const marcasSel = valC.filter((id) => (cat.catal[id] || {}).lista === "marca");
+    const toggle = (arr, id, set) => set(arr.includes(id) ? arr.filter((x) => x !== id) : [...arr, id]);
+    const chipBtn = (on, txt, onClick, key) => h("button", { key, type: "button", disabled, "aria-pressed": on, onClick, style: { cursor: disabled ? "default" : "pointer", padding: "4px 10px", borderRadius: "999px", fontSize: "12.5px", fontWeight: 600, fontFamily: "inherit", border: `1px solid ${on ? T.rust : T.border}`, background: on ? T.rust : T.surface, color: on ? "#fff" : T.inkSoft } }, txt);
+    // Modelos: de las marcas elegidas; si no hay marca elegida, de todas
+    const modelos = cat.modelos.filter((m) => (m.activo || valM.includes(m.id)) && (!marcasSel.length || marcasSel.includes(m.marca_id)));
+    return h("div", { style: { display: "flex", flexDirection: "column", gap: "10px" } },
+      LISTAS_INTERES.map(([lista, l]) => h("div", { key: lista },
+        h(Lbl, { T }, l),
+        h("div", { style: { display: "flex", flexWrap: "wrap", gap: "6px" } }, (cat.porLista[lista] || []).filter((c) => c.activo || valC.includes(c.id)).map((c) => chipBtn(valC.includes(c.id), c.nombre, () => toggle(valC, c.id, onC), c.id))))),
+      h("div", null, h(Lbl, { T }, "Modelo" + (marcasSel.length ? " (de las marcas elegidas)" : "")),
+        h("div", { style: { display: "flex", flexWrap: "wrap", gap: "6px", maxHeight: "150px", overflowY: "auto" } },
+          modelos.map((m) => chipBtn(valM.includes(m.id), m.nombre + (marcasSel.length === 1 ? "" : " · " + cat.nom(m.marca_id)), () => toggle(valM, m.id, onM), m.id)))));
+  }
+
+  // ================= búsqueda de coincidencias (antes de crear o para vincular con BC) =================
+  async function buscarCoincidencias({ telefono, email, nif, soloBC }) {
+    const t = tel9(telefono), e = String(email || "").trim().toLowerCase(), n = String(nif || "").trim().toUpperCase();
+    const res = { fichas: [], bc: [] };
+    const jobs = [];
+    if (!soloBC) {
+      if (t.length >= 6) jobs.push(q(sb().from("ventas_ficha").select("*").ilike("tels", "%" + t + "%").limit(8)).then((r) => res.fichas.push(...r)));
+      if (e.includes("@")) jobs.push(q(sb().from("ventas_ficha").select("*").eq("email_norm", e.replace(/\s/g, "")).limit(8)).then((r) => res.fichas.push(...r)));
+    }
+    // bc_clientes: solo lectura
+    if (t.length >= 6) jobs.push(q(sb().from("bc_clientes").select("no,nombre,telefono,movil,email,nif,ciudad").ilike("tels", "%" + t + "%").limit(8)).then((r) => res.bc.push(...r)).catch(() => {}));
+    if (e.includes("@")) jobs.push(q(sb().from("bc_clientes").select("no,nombre,telefono,movil,email,nif,ciudad").ilike("email", likeSeguro(e)).limit(8)).then((r) => res.bc.push(...r)).catch(() => {}));
+    if (n.length >= 5) jobs.push(q(sb().from("bc_clientes").select("no,nombre,telefono,movil,email,nif,ciudad").eq("nif", n).limit(8)).then((r) => res.bc.push(...r)).catch(() => {}));
+    await Promise.all(jobs);
+    const uniq = (arr, k) => { const s = new Set(); return arr.filter((x) => (s.has(x[k]) ? false : (s.add(x[k]), true))); };
+    return { fichas: uniq(res.fichas, "id"), bc: uniq(res.bc, "no") };
+  }
+
+  // ================= alta rápida =================
+  function AltaRapida({ ctx, onClose, onCreada }) {
+    const { T, cat, yo, ops } = ctx;
+    const [f, setF] = useState(() => ({
+      nombre: "", telefono: "", email: "",
+      canal_id: lsGet("ult_canal", null), campana_id: null, horizonte_id: null,
+      centro_id: lsGet("ult_centro", null), nota: "",
+      accion_id: ((cat.acciones.find((a) => a.activo && a.permitir_proxima_accion && /llamar/i.test(a.nombre)) || cat.acciones.find((a) => a.activo && a.permitir_proxima_accion)) || {}).id || null,
+      fecha: toLocalInput(new Date().toISOString()),
+    }));
+    const [intC, setIntC] = useState([]);
+    const [intM, setIntM] = useState([]);
+    const [verInt, setVerInt] = useState(false);
+    const [coinc, setCoinc] = useState({ fichas: [], bc: [] });
+    const [elegido, setElegido] = useState(null); // {tipo:'ficha', ficha} | {tipo:'bc', bc}
+    const [anonimo, setAnonimo] = useState(false);
+    const [guardando, setGuardando] = useState(false);
+    const [err, setErr] = useState("");
+    const fichaCreada = useRef(null); // si falla la oportunidad, no repetir la ficha al reintentar
+    const set = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
+
+    // Busca duplicados por teléfono y correo mientras se escribe
+    useEffect(() => {
+      if (elegido) return;
+      const t = setTimeout(async () => {
+        try { setCoinc(await buscarCoincidencias({ telefono: f.telefono, email: f.email })); } catch (e) { /* sin coincidencias */ }
+      }, 450);
+      return () => clearTimeout(t);
+    }, [f.telefono, f.email, elegido]);
+
+    const abiertasDe = (fichaId) => ops.filter((o) => o.ficha_id === fichaId && ["abierta", "aplazada"].includes((cat.fase[o.fase_id] || {}).tipo));
+    const hayContacto = f.nombre.trim() || f.telefono.trim() || f.email.trim();
+
+    async function guardar() {
+      setErr("");
+      if (!elegido && !hayContacto && !anonimo) return setErr("Escribe nombre, teléfono o correo, o marca «Interesado anónimo».");
+      if (!elegido && hayContacto && !f.nombre.trim()) return setErr("Falta el nombre (obligatorio en un interesado nuevo).");
+      if (!f.canal_id) return setErr("Elige el canal de entrada.");
+      if (!f.accion_id || !f.fecha) return setErr("Indica la próxima acción y su fecha.");
+      setGuardando(true);
+      try {
+        let fichaId = null;
+        if (elegido && elegido.tipo === "ficha") fichaId = elegido.ficha.id;
+        else if (elegido && elegido.tipo === "bc") {
+          const ya = await q(sb().from("ventas_ficha").select("id").eq("bc_no", elegido.bc.no).maybeSingle());
+          fichaId = ya ? ya.id : (fichaCreada.current || (await q(sb().from("ventas_ficha").insert({ bc_no: elegido.bc.no, vinculado_bc_at: new Date().toISOString(), vinculado_bc_por: yo }).select("id").single())).id);
+        } else if (hayContacto) {
+          fichaId = fichaCreada.current || (await q(sb().from("ventas_ficha").insert({ nombre: f.nombre.trim(), telefono: vacio(f.telefono.trim()), email: vacio(f.email.trim()) }).select("id").single())).id;
+        }
+        fichaCreada.current = fichaId;
+        const op = await q(sb().from("ventas_oportunidad").insert({
+          ficha_id: fichaId, canal_id: f.canal_id, campana_id: f.campana_id, horizonte_id: f.horizonte_id,
+          centro_origen_id: f.centro_id, centro_responsable_id: f.centro_id, responsable_email: yo,
+          fase_id: cat.faseInicial.id, observaciones: vacio(f.nota.trim()),
+          accion_siguiente_id: f.accion_id, fecha_proxima_accion: fromLocalInput(f.fecha),
+        }).select("id,numero").single());
+        if (intC.length) await q(sb().from("ventas_oportunidad_catalogo").insert(intC.map((id) => ({ oportunidad_id: op.id, catalogo_id: id }))));
+        if (intM.length) await q(sb().from("ventas_oportunidad_modelo").insert(intM.map((id) => ({ oportunidad_id: op.id, modelo_id: id }))));
+        lsSet("ult_canal", f.canal_id); lsSet("ult_centro", f.centro_id);
+        onCreada(op.id);
+      } catch (e) { setErr(errTxt(e)); setGuardando(false); }
+    }
+
+    const filaCoinc = (key, titulo, sub, onUsar, nota) => h("div", { key, style: { display: "flex", alignItems: "center", gap: "10px", padding: "8px 10px", borderTop: `1px solid ${T.border}` } },
+      h("div", { style: { flex: 1, minWidth: 0 } }, h("div", { style: { fontWeight: 700, fontSize: "13.5px" } }, titulo), h("div", { style: { fontSize: "12px", color: T.inkSoft } }, sub), nota ? h("div", { style: { fontSize: "12px", color: T.warn, fontWeight: 600 } }, nota) : null),
+      h("button", { type: "button", onClick: onUsar, style: { ...btn(T), padding: "5px 10px" } }, "Usar este"));
+    const nCoinc = coinc.fichas.length + coinc.bc.length;
+
+    return h(Modal, { T, titulo: "Nueva oportunidad", onClose, ancho: 680 },
+      h("div", { style: { display: "flex", flexDirection: "column", gap: "14px" } },
+        elegido
+          ? h("div", { style: { ...caja(T), background: T.bgAlt, padding: "10px 12px", display: "flex", alignItems: "center", gap: "10px" } },
+            h("div", { style: { flex: 1 } }, h("div", { style: { fontWeight: 700 } }, elegido.tipo === "bc" ? elegido.bc.nombre : nombreCli(elegido.ficha)),
+              h("div", { style: { fontSize: "12px", color: T.inkSoft } }, elegido.tipo === "bc" ? "Cliente de BC " + elegido.bc.no + " · se enlaza sin copiar sus datos" : "Ficha existente del CRM" + (elegido.ficha.bc_no ? " · BC " + elegido.ficha.bc_no : ""))),
+            h("button", { type: "button", onClick: () => setElegido(null), style: btn(T) }, "Cambiar"))
+          : h(Grid, { min: 190 },
+            h(Field, { T, label: "Nombre" }, h(Txt, { T, value: f.nombre, onChange: set("nombre"), autoFocus: true })),
+            h(Field, { T, label: "Teléfono" }, h(Txt, { T, value: f.telefono, onChange: set("telefono"), type: "tel" })),
+            h(Field, { T, label: "Correo" }, h(Txt, { T, value: f.email, onChange: set("email"), type: "email" }))),
+        !elegido && nCoinc ? h("div", { style: { border: `1px solid ${CH.ambar.bd}`, background: CH.ambar.bg, borderRadius: "10px", overflow: "hidden" } },
+          h("div", { style: { padding: "8px 10px", fontWeight: 700, fontSize: "13px", color: CH.ambar.fg } }, "Posibles coincidencias: comprueba que no exista ya"),
+          h("div", { style: { background: T.surface } },
+            coinc.fichas.map((fi) => { const ab = abiertasDe(fi.id); return filaCoinc("f" + fi.id, nombreCli(fi) + " · ficha CRM", [fi.telefono, fi.email].filter(Boolean).join(" · "), () => setElegido({ tipo: "ficha", ficha: fi }), ab.length ? "Ya tiene " + ab.length + " oportunidad(es) abierta(s): #" + ab.map((o) => o.numero).join(", #") : null); }),
+            coinc.bc.map((b) => filaCoinc("b" + b.no, b.nombre + " · cliente BC " + b.no, [b.movil || b.telefono, b.email, b.ciudad].filter(Boolean).join(" · "), () => setElegido({ tipo: "bc", bc: b }))))) : null,
+        !elegido && !hayContacto ? h("label", { style: { display: "flex", gap: "8px", alignItems: "center", fontSize: "13px", color: T.inkSoft } },
+          h("input", { type: "checkbox", checked: anonimo, onChange: (e) => setAnonimo(e.target.checked) }), "Interesado anónimo (sin datos de contacto)") : null,
+        h(Grid, { min: 190 },
+          h(Field, { T, label: "Canal", req: true }, h(Sel, { T, value: f.canal_id, onChange: set("canal_id"), options: cat.ops("canal") })),
+          h(Field, { T, label: "Campaña" }, h(Sel, { T, value: f.campana_id, onChange: set("campana_id"), options: cat.ops("campana") })),
+          h(Field, { T, label: "Centro" }, h(Sel, { T, value: f.centro_id, onChange: set("centro_id"), options: cat.ops("centro") })),
+          h(Field, { T, label: "Horizonte de compra" }, h(Sel, { T, value: f.horizonte_id, onChange: set("horizonte_id"), options: cat.ops("horizonte") })),
+          h(Field, { T, label: "Próxima acción", req: true }, h(Sel, { T, value: f.accion_id, onChange: set("accion_id"), options: cat.acciones.filter((a) => a.activo && a.permitir_proxima_accion).map((a) => [a.id, a.nombre]) })),
+          h(Field, { T, label: "Fecha próxima acción", req: true }, h(Txt, { T, type: "datetime-local", value: f.fecha, onChange: set("fecha") }))),
+        h("div", null,
+          h("button", { type: "button", onClick: () => setVerInt(!verInt), style: { ...btn(T), padding: "6px 10px" } }, (verInt ? "▾ " : "▸ ") + "Interés" + (intC.length + intM.length ? " (" + (intC.length + intM.length) + ")" : "")),
+          verInt ? h("div", { style: { marginTop: "10px" } }, h(SelectorIntereses, { ctx, valC: intC, valM: intM, onC: setIntC, onM: setIntM })) : null),
+        h(Field, { T, label: "Nota" }, h(Txt, { T, rows: 2, value: f.nota, onChange: set("nota"), placeholder: "Lo que pide el cliente, barreras, etc." })),
+        h("div", { style: { fontSize: "12px", color: T.inkFaint } }, "Responsable: " + (yo || "—") + " · Fase: " + cat.faseInicial.nombre + " · Fecha de entrada: ahora"),
+        h(Aviso, { T, tipo: "error" }, err),
+        h("div", { style: { display: "flex", justifyContent: "flex-end", gap: "8px" } },
+          h("button", { type: "button", onClick: onClose, style: btn(T) }, "Cancelar"),
+          h("button", { type: "button", "data-ventas-guardar-alta": "1", disabled: guardando, onClick: guardar, style: btn(T, "p") }, guardando ? "Guardando…" : "Crear oportunidad"))));
+  }
+
+  // ================= actividad (seguimiento) =================
+  function ActividadForm({ ctx, op, onHecho }) {
+    const { T, cat } = ctx;
+    const [f, setF] = useState({ accion_id: null, resultado_id: null, efectivo: null, comentario: "", fecha: toLocalInput(new Date().toISOString()), prox_id: null, prox_fecha: "" });
+    const [err, setErr] = useState("");
+    const [guardando, setGuardando] = useState(false);
+    const set = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
+    const abierta = (cat.fase[op.fase_id] || {}).tipo === "abierta";
+    async function guardar() {
+      setErr("");
+      if (!f.accion_id) return setErr("Elige qué has hecho.");
+      if (f.efectivo == null) return setErr("Indica si hubo contacto o fue solo un intento.");
+      if ((f.prox_id && !f.prox_fecha) || (!f.prox_id && f.prox_fecha)) return setErr("Para la próxima acción indica la acción y la fecha.");
+      setGuardando(true);
+      try {
+        await q(sb().from("ventas_actividad").insert({
+          oportunidad_id: op.id, accion_id: f.accion_id, resultado_id: f.resultado_id, contacto_efectivo: f.efectivo,
+          comentario: vacio(f.comentario.trim()), fecha: fromLocalInput(f.fecha) || new Date().toISOString(),
+          proxima_accion_id: f.prox_id, fecha_proxima_accion: fromLocalInput(f.prox_fecha), autor_email: ctx.yo,
+        }));
+        onHecho();
+      } catch (e) { setErr(errTxt(e)); setGuardando(false); }
+    }
+    const seg = (on, txt, onClick) => h("button", { type: "button", "aria-pressed": on, onClick, style: { ...btn(T, on ? "p" : null), flex: 1 } }, txt);
+    return h("div", { style: { display: "flex", flexDirection: "column", gap: "12px" } },
+      h(Grid, { min: 180 },
+        h(Field, { T, label: "Qué has hecho", req: true }, h(Sel, { T, value: f.accion_id, onChange: set("accion_id"), options: cat.acciones.filter((a) => a.activo && a.permitir_actividad).map((a) => [a.id, a.nombre]) })),
+        h(Field, { T, label: "Resultado" }, h(Sel, { T, value: f.resultado_id, onChange: set("resultado_id"), options: cat.ops("resultado_contacto") })),
+        h(Field, { T, label: "Fecha y hora" }, h(Txt, { T, type: "datetime-local", value: f.fecha, onChange: set("fecha") }))),
+      h("div", null, h(Lbl, { T }, "¿Hubo contacto?", h("span", { style: { color: T.danger } }, " *")),
+        h("div", { style: { display: "flex", gap: "8px" } }, seg(f.efectivo === true, "Sí, contacto efectivo", () => set("efectivo")(true)), seg(f.efectivo === false, "No, solo intento", () => set("efectivo")(false)))),
+      h(Field, { T, label: "Comentario" }, h(Txt, { T, rows: 2, value: f.comentario, onChange: set("comentario") })),
+      h(Grid, { min: 180 },
+        h(Field, { T, label: "Próxima acción" + (abierta ? "" : " (opcional)") }, h(Sel, { T, value: f.prox_id, onChange: set("prox_id"), vacioTxt: "Mantener la actual", options: cat.acciones.filter((a) => a.activo && a.permitir_proxima_accion).map((a) => [a.id, a.nombre]) })),
+        h(Field, { T, label: "Fecha próxima acción" }, h(Txt, { T, type: "datetime-local", value: f.prox_fecha, onChange: set("prox_fecha") }))),
+      h("div", { style: { fontSize: "12px", color: T.inkFaint } }, "Actual: " + ((cat.accion[op.accion_siguiente_id] || {}).nombre || "—") + " · " + fFechaHora(op.fecha_proxima_accion) + ". La próxima acción que indiques se copia a la oportunidad; el responsable no cambia."),
+      h(Aviso, { T, tipo: "error" }, err),
+      h("div", { style: { display: "flex", justifyContent: "flex-end" } }, h("button", { type: "button", "data-ventas-guardar-act": "1", disabled: guardando, onClick: guardar, style: btn(T, "p") }, guardando ? "Guardando…" : "Guardar actividad")));
+  }
+
+  // ================= ficha de la oportunidad =================
+  const CAMPOS_OP = ["fase_id", "responsable_email", "centro_responsable_id", "centro_origen_id", "canal_id", "campana_id", "horizonte_id", "fecha_entrada",
+    "presupuesto_cliente", "financiacion", "entrega_usado", "peticiones_especiales", "observaciones", "accion_siguiente_id", "fecha_proxima_accion",
+    "importe_previsto", "fecha_compromiso", "importe_compromiso", "vehiculo_elegido_txt", "fecha_prevista_factura", "fecha_real_factura", "importe_final",
+    "motivo_perdida_id", "fecha_reactivacion"];
+  const CAMPOS_FICHA = ["tipo_cliente", "nombre", "persona_contacto", "telefono", "telefono2", "email", "nif", "localidad", "provincia", "cp", "cliente_anterior", "preferencia_contacto", "observaciones"];
+  const NUM = ["presupuesto_cliente", "importe_previsto", "importe_compromiso", "importe_final"];
+  const IDS = ["fase_id", "centro_responsable_id", "centro_origen_id", "canal_id", "campana_id", "horizonte_id", "accion_siguiente_id", "motivo_perdida_id"];
+  const BOOL = ["financiacion", "entrega_usado"];
+  const TS = ["fecha_entrada", "fecha_proxima_accion"];
+  // Valor del formulario → valor para la base de datos
+  function aBD(k, v) {
+    if (v === "" || v == null) return null;
+    if (NUM.includes(k)) { const n = Number(String(v).replace(",", ".")); return isNaN(n) ? null : n; }
+    if (IDS.includes(k)) return Number(v);
+    if (BOOL.includes(k)) return v === true || v === "true";
+    if (TS.includes(k)) return fromLocalInput(v);
+    if (typeof v === "string") return v.trim() === "" ? null : v.trim();
+    return v;
+  }
+  function aForm(k, v) {
+    if (v == null) return "";
+    if (TS.includes(k)) return toLocalInput(v);
+    if (BOOL.includes(k)) return String(v);
+    return String(v);
+  }
+  const igual = (a, b) => (a == null ? null : String(a)) === (b == null ? null : String(b));
+
+  const NOMBRES_CAMPO = {
+    alta: "Alta", fase_id: "Fase", responsable_email: "Responsable", ficha_id: "Ficha", canal_id: "Canal", campana_id: "Campaña", centro_origen_id: "Centro de origen",
+    centro_responsable_id: "Centro responsable", horizonte_id: "Horizonte", peticiones_especiales: "Peticiones especiales", presupuesto_cliente: "Presupuesto del cliente",
+    financiacion: "Financiación", entrega_usado: "Entrega usado", fecha_reactivacion: "Fecha de reactivación", importe_previsto: "Importe previsto",
+    fecha_compromiso: "Fecha de compromiso", importe_compromiso: "Importe de compromiso", vehiculo_elegido_txt: "Vehículo elegido",
+    fecha_prevista_factura: "Fecha prevista de factura", fecha_real_factura: "Fecha real de factura", importe_final: "Importe final",
+    motivo_perdida_id: "Motivo de pérdida", anulada: "Anulada", observaciones: "Observaciones", interes: "Interés", interes_modelo: "Interés (modelo)",
+  };
+  function valorLegible(cat, campo, v) {
+    if (v == null || v === "") return "—";
+    if (campo === "fase_id") return (cat.fase[v] || {}).nombre || v;
+    if (IDS.includes(campo)) return campo === "accion_siguiente_id" ? (cat.accion[v] || {}).nombre || v : cat.nom(Number(v));
+    if (campo === "financiacion" || campo === "entrega_usado" || campo === "anulada") return v === "true" ? "Sí" : v === "false" ? "No" : v;
+    return v;
+  }
+
+  function Ficha({ ctx, id, onClose }) {
+    const { T, F, cat, yo } = ctx;
+    const [d, setD] = useState(null); // datos cargados
+    const [op, setOp] = useState({});
+    const [fi, setFi] = useState({});
+    const [err, setErr] = useState("");
+    const [ok, setOk] = useState("");
+    const [guardando, setGuardando] = useState(false);
+    const [pest, setPest] = useState("actividad");
+
+    async function cargar() {
+      try {
+        const o = await q(sb().from("ventas_oportunidad_resumen").select("*").eq("id", id).single());
+        const [ficha, icat, imod, acts, ofs, hist] = await Promise.all([
+          o.ficha_id ? q(sb().from("ventas_ficha").select("*").eq("id", o.ficha_id).single()) : Promise.resolve(null),
+          q(sb().from("ventas_oportunidad_catalogo").select("catalogo_id").eq("oportunidad_id", id)),
+          q(sb().from("ventas_oportunidad_modelo").select("modelo_id").eq("oportunidad_id", id)),
+          q(sb().from("ventas_actividad").select("*").eq("oportunidad_id", id).order("fecha", { ascending: false })),
+          q(sb().from("ventas_oferta").select("*").eq("oportunidad_id", id).order("fecha", { ascending: false })),
+          q(sb().from("ventas_historial").select("*").eq("oportunidad_id", id).order("fecha", { ascending: false }).limit(300)),
+        ]);
+        let bc = null;
+        if (ficha && ficha.bc_no) { try { bc = await q(sb().from("bc_clientes").select("no,nombre,telefono,movil,email,nif,direccion,cp,ciudad,provincia").eq("no", ficha.bc_no).maybeSingle()); } catch (e) { bc = null; } }
+        setD({ o, ficha, bc, intC: icat.map((r) => r.catalogo_id), intM: imod.map((r) => r.modelo_id), acts, ofs, hist });
+        setOp(Object.fromEntries(CAMPOS_OP.map((k) => [k, aForm(k, o[k])])));
+        setFi(Object.fromEntries(CAMPOS_FICHA.map((k) => [k, aForm(k, ficha ? ficha[k] : (k === "tipo_cliente" ? "particular" : k === "cliente_anterior" || k === "preferencia_contacto" ? "desconocido" : null))])));
+      } catch (e) { setErr("No se pudo cargar la oportunidad: " + errTxt(e)); }
+    }
+    useEffect(() => { cargar(); }, [id]);
+
+    if (!d) return h(Panel, { T, onClose }, err ? h(Aviso, { T, tipo: "error" }, err) : h("div", { style: { padding: "40px", color: T.inkSoft } }, "Cargando…"));
+    const o = d.o;
+    const editable = puedeEditar(ctx, o);
+    const faseSel = cat.fase[op.fase_id] || {};
+    const so = (k) => (v) => { setOk(""); setOp((x) => ({ ...x, [k]: v == null ? "" : v })); };
+    const sf = (k) => (v) => { setOk(""); setFi((x) => ({ ...x, [k]: v == null ? "" : v })); };
+    const cambiosOp = Object.fromEntries(CAMPOS_OP.filter((k) => !igual(aBD(k, op[k]), o[k] == null ? null : (TS.includes(k) ? fromLocalInput(toLocalInput(o[k])) : o[k]))).map((k) => [k, aBD(k, op[k])]));
+    const cambiosFi = Object.fromEntries(CAMPOS_FICHA.filter((k) => !igual(aBD(k, fi[k]), d.ficha ? d.ficha[k] : (k === "tipo_cliente" ? "particular" : k === "cliente_anterior" || k === "preferencia_contacto" ? "desconocido" : null))).map((k) => [k, aBD(k, fi[k])]));
+    const hayCambios = Object.keys(cambiosOp).length + Object.keys(cambiosFi).length > 0;
+    const bcManda = !!(d.ficha && d.ficha.bc_no);
+
+    async function guardar() {
+      setErr(""); setOk("");
+      if (!d.ficha && Object.keys(cambiosFi).length && !String(fi.nombre || "").trim()) return setErr("Para crear la ficha del cliente hace falta el nombre.");
+      if (d.ficha && !bcManda && !d.ficha.crm_cliente_id && "nombre" in cambiosFi && !cambiosFi.nombre) return setErr("El nombre es obligatorio mientras la ficha no esté vinculada con BC.");
+      setGuardando(true);
+      try {
+        let fichaNueva = null;
+        if (Object.keys(cambiosFi).length) {
+          if (d.ficha) await q(sb().from("ventas_ficha").update(cambiosFi).eq("id", d.ficha.id));
+          else fichaNueva = (await q(sb().from("ventas_ficha").insert(Object.fromEntries(CAMPOS_FICHA.map((k) => [k, aBD(k, fi[k])]).filter(([, v]) => v != null))).select("id").single())).id;
+        }
+        const cambios = { ...cambiosOp };
+        if (fichaNueva) cambios.ficha_id = fichaNueva;
+        if (Object.keys(cambios).length) {
+          const r = await q(sb().from("ventas_oportunidad").update(cambios).eq("id", o.id).select("id"));
+          if (!r || !r.length) throw new Error("No tienes permiso para editar esta oportunidad (solo su responsable o un administrador).");
+        }
+        await cargar(); setOk("Cambios guardados.");
+      } catch (e) { setErr(errTxt(e)); }
+      setGuardando(false);
+    }
+
+    async function toggleInteres(tabla, campo, arr, nuevo) {
+      setErr("");
+      const add = nuevo.filter((x) => !arr.includes(x)), del = arr.filter((x) => !nuevo.includes(x));
+      try {
+        for (const v of add) await q(sb().from(tabla).insert({ oportunidad_id: o.id, [campo]: v }));
+        for (const v of del) await q(sb().from(tabla).delete().eq("oportunidad_id", o.id).eq(campo, v));
+        await cargar();
+      } catch (e) { setErr(errTxt(e)); }
+    }
+
+    const dis = !editable;
+    const accionesProx = cat.acciones.filter((a) => (a.activo && a.permitir_proxima_accion) || String(a.id) === String(op.accion_siguiente_id)).map((a) => [a.id, a.nombre]);
+    const responsables = [...new Set([yo, o.responsable_email, ...ctx.ops.map((x) => x.responsable_email)].filter(Boolean))];
+
+    return h(Panel, { T, onClose },
+      // Cabecera
+      h("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "10px", marginBottom: "14px", position: "sticky", top: "-18px", background: T.bg, padding: "8px 0", zIndex: 2 } },
+        h("button", { onClick: onClose, style: btn(T), "aria-label": "Volver" }, "← Volver"),
+        h("div", { style: { fontSize: "20px", fontWeight: 800 } }, h("span", { style: { color: T.inkFaint, fontFamily: F.mono, fontSize: "15px", marginRight: "8px" } }, "#" + o.numero), nombreCli(d.ficha, d.bc)),
+        h(Chip, { c: colorFase(cat.fase[o.fase_id]) }, (cat.fase[o.fase_id] || {}).nombre || "—"),
+        o.valor_ponderado != null ? h(Chip, { c: "gris", title: "Importe previsto × probabilidad de la fase" }, "Ponderado " + eur(o.valor_ponderado)) : null,
+        h("div", { style: { flex: 1 } }),
+        !editable ? h("span", { style: { fontSize: "12px", color: T.warn, fontWeight: 600 } }, "Solo lectura: no eres el responsable (puedes registrar actividades)") : null,
+        h("button", { "data-ventas-guardar-ficha": "1", disabled: !hayCambios || guardando, onClick: guardar, style: { ...btn(T, "p"), opacity: hayCambios ? 1 : 0.5 } }, guardando ? "Guardando…" : "Guardar cambios")),
+      err ? h("div", { style: { marginBottom: "10px" } }, h(Aviso, { T, tipo: "error" }, err)) : null,
+      ok ? h("div", { style: { marginBottom: "10px" } }, h(Aviso, { T, tipo: "ok" }, ok)) : null,
+      h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))", gap: "14px", alignItems: "start" } },
+        // Oportunidad
+        h("div", { style: caja(T) }, h(Titulo, { T }, "Oportunidad"),
+          h(Grid, { min: 150 },
+            h(Field, { T, label: "Fase" }, h(Sel, { T, disabled: dis, vacioTxt: false, value: op.fase_id, onChange: so("fase_id"), options: cat.fases.filter((f) => f.activo || String(f.id) === String(op.fase_id)).map((f) => [f.id, f.nombre + (f.probabilidad != null ? " (" + Number(f.probabilidad) + " %)" : "")]) })),
+            h(Field, { T, label: "Responsable" }, h(Txt, { T, disabled: dis, value: op.responsable_email, onChange: so("responsable_email"), list: "ventas-responsables" }),
+              h("datalist", { id: "ventas-responsables" }, responsables.map((e) => h("option", { key: e, value: e })))),
+            h(Field, { T, label: "Centro responsable" }, h(Sel, { T, disabled: dis, value: op.centro_responsable_id, onChange: so("centro_responsable_id"), options: cat.ops("centro", op.centro_responsable_id) })),
+            h(Field, { T, label: "Centro de origen" }, h(Sel, { T, disabled: dis, value: op.centro_origen_id, onChange: so("centro_origen_id"), options: cat.ops("centro", op.centro_origen_id) })),
+            h(Field, { T, label: "Canal" }, h(Sel, { T, disabled: dis, value: op.canal_id, onChange: so("canal_id"), options: cat.ops("canal", op.canal_id) })),
+            h(Field, { T, label: "Campaña" }, h(Sel, { T, disabled: dis, value: op.campana_id, onChange: so("campana_id"), options: cat.ops("campana", op.campana_id) })),
+            h(Field, { T, label: "Horizonte" }, h(Sel, { T, disabled: dis, value: op.horizonte_id, onChange: so("horizonte_id"), options: cat.ops("horizonte", op.horizonte_id) })),
+            h(Field, { T, label: "Fecha de entrada" }, h(Txt, { T, disabled: dis, type: "datetime-local", value: op.fecha_entrada, onChange: so("fecha_entrada") })),
+            h(Field, { T, label: "Presupuesto cliente (€)" }, h(Txt, { T, disabled: dis, type: "number", value: op.presupuesto_cliente, onChange: so("presupuesto_cliente") })),
+            h(Field, { T, label: "Financiación" }, h(Sel, { T, disabled: dis, vacioTxt: false, value: op.financiacion, onChange: so("financiacion"), options: SINO })),
+            h(Field, { T, label: "Entrega usado" }, h(Sel, { T, disabled: dis, vacioTxt: false, value: op.entrega_usado, onChange: so("entrega_usado"), options: SINO })),
+            h(Field, { T, label: "Peticiones especiales", span: 2 }, h(Txt, { T, disabled: dis, rows: 2, value: op.peticiones_especiales, onChange: so("peticiones_especiales") })),
+            h(Field, { T, label: "Observaciones", span: 2 }, h(Txt, { T, disabled: dis, rows: 3, value: op.observaciones, onChange: so("observaciones") })))),
+        // Próxima acción y cierre
+        h("div", { style: { display: "flex", flexDirection: "column", gap: "14px" } },
+          h("div", { style: { ...caja(T), borderColor: faseSel.tipo === "abierta" && op.fecha_proxima_accion && new Date(op.fecha_proxima_accion) < iniDia() ? T.danger : T.border } },
+            h(Titulo, { T }, "Próxima acción"),
+            h(Grid, { min: 150 },
+              h(Field, { T, label: "Acción", req: faseSel.tipo === "abierta" }, h(Sel, { T, disabled: dis, value: op.accion_siguiente_id, onChange: so("accion_siguiente_id"), options: accionesProx })),
+              h(Field, { T, label: "Fecha", req: faseSel.tipo === "abierta" }, h(Txt, { T, disabled: dis, type: "datetime-local", value: op.fecha_proxima_accion, onChange: so("fecha_proxima_accion") })),
+              faseSel.tipo === "aplazada" || op.fecha_reactivacion ? h(Field, { T, label: "Fecha de reactivación", req: faseSel.tipo === "aplazada" }, h(Txt, { T, disabled: dis, type: "date", value: op.fecha_reactivacion, onChange: so("fecha_reactivacion") })) : null,
+              faseSel.tipo === "perdida" || op.motivo_perdida_id ? h(Field, { T, label: "Motivo de pérdida", req: faseSel.tipo === "perdida" }, h(Sel, { T, disabled: dis, value: op.motivo_perdida_id, onChange: so("motivo_perdida_id"), options: cat.ops("motivo_perdida", op.motivo_perdida_id) })) : null)),
+          h("div", { style: caja(T) }, h(Titulo, { T }, "Previsión y cierre"),
+            h(Grid, { min: 150 },
+              h(Field, { T, label: "Importe previsto (€)" }, h(Txt, { T, disabled: dis, type: "number", value: op.importe_previsto, onChange: so("importe_previsto") })),
+              h(Field, { T, label: "Vehículo elegido" }, h(Txt, { T, disabled: dis, value: op.vehiculo_elegido_txt, onChange: so("vehiculo_elegido_txt") })),
+              h(Field, { T, label: "Fecha compromiso" }, h(Txt, { T, disabled: dis, type: "date", value: op.fecha_compromiso, onChange: so("fecha_compromiso") })),
+              h(Field, { T, label: "Importe compromiso (€)" }, h(Txt, { T, disabled: dis, type: "number", value: op.importe_compromiso, onChange: so("importe_compromiso") })),
+              h(Field, { T, label: "Fecha prevista factura" }, h(Txt, { T, disabled: dis, type: "date", value: op.fecha_prevista_factura, onChange: so("fecha_prevista_factura") })),
+              h(Field, { T, label: "Fecha real factura", req: faseSel.tipo === "ganada" }, h(Txt, { T, disabled: dis, type: "date", value: op.fecha_real_factura, onChange: so("fecha_real_factura") })),
+              h(Field, { T, label: "Importe final (€)" }, h(Txt, { T, disabled: dis, type: "number", value: op.importe_final, onChange: so("importe_final") }))),
+            faseSel.tipo === "ganada" && !bcManda ? h("div", { style: { marginTop: "10px" } }, h(Aviso, { T, tipo: "error" }, "Para pasar a Ganada la ficha debe estar vinculada con un cliente de BC (bloque Cliente).")) : null),
+          h("div", { style: caja(T) }, h(Titulo, { T }, "Interés del cliente"),
+            h(SelectorIntereses, { ctx, disabled: dis, valC: d.intC, valM: d.intM, onC: (v) => toggleInteres("ventas_oportunidad_catalogo", "catalogo_id", d.intC, v), onM: (v) => toggleInteres("ventas_oportunidad_modelo", "modelo_id", d.intM, v) }))),
+        // Cliente
+        h(BloqueCliente, { ctx, d, fi, sf, bcManda, recargar: cargar, setErr })),
+      // Pestañas inferiores
+      h("div", { style: { ...caja(T), marginTop: "14px" } },
+        h("div", { role: "tablist", style: { display: "flex", gap: "6px", marginBottom: "12px", flexWrap: "wrap" } },
+          [["actividad", "Actividades (" + d.acts.length + ")"], ["ofertas", "Ofertas (" + d.ofs.length + ")"], ["historial", "Historial (" + d.hist.length + ")"]].map(([k, l]) =>
+            h("button", { key: k, role: "tab", "aria-selected": pest === k, onClick: () => setPest(k), style: btn(T, pest === k ? "p" : null) }, l))),
+        pest === "actividad" ? h(BloqueActividades, { ctx, o, acts: d.acts, onHecho: cargar })
+          : pest === "ofertas" ? h(BloqueOfertas, { ctx, o, ofs: d.ofs, onHecho: cargar })
+            : h(BloqueHistorial, { ctx, hist: d.hist })));
+  }
+
+  function BloqueCliente({ ctx, d, fi, sf, bcManda, recargar, setErr }) {
+    const { T, yo } = ctx;
+    const [busq, setBusq] = useState(null);
+    const [buscando, setBuscando] = useState(false);
+    const [confirmar, setConfirmar] = useState(null);
+    async function buscarBC() {
+      setBuscando(true); setErr("");
+      try { setBusq((await buscarCoincidencias({ telefono: [fi.telefono, fi.telefono2].filter(Boolean)[0], email: fi.email, nif: fi.nif, soloBC: true })).bc); }
+      catch (e) { setErr(errTxt(e)); }
+      setBuscando(false);
+    }
+    async function vincular(b) {
+      setErr("");
+      try {
+        await q(sb().from("ventas_ficha").update({ bc_no: b.no, vinculado_bc_at: new Date().toISOString(), vinculado_bc_por: yo }).eq("id", d.ficha.id));
+        setConfirmar(null); setBusq(null); await recargar();
+      } catch (e) { setErr(/ventas_ficha_bc_no_key/.test(errTxt(e)) ? "Ese cliente de BC ya está vinculado a otra ficha del CRM." : errTxt(e)); }
+    }
+    const ver = (k) => !bcManda || !!fi[k]; // vinculada con BC: solo se muestran los datos propios que tengan valor
+    const disF = bcManda; // vinculada con BC: los datos propios quedan como histórico (D-57)
+    return h("div", { style: caja(T) },
+      h(Titulo, { T }, "Cliente"),
+      d.bc ? h("div", { style: { background: T.bgAlt, borderRadius: "10px", padding: "10px 12px", marginBottom: "12px", fontSize: "13px" } },
+        h("div", { style: { fontWeight: 800 } }, d.bc.nombre, h("span", { style: { color: T.inkSoft, fontWeight: 600 } }, " · BC " + d.bc.no)),
+        h("div", { style: { color: T.inkSoft } }, [d.bc.movil, d.bc.telefono, d.bc.email, d.bc.nif].filter(Boolean).join(" · ")),
+        h("div", { style: { color: T.inkSoft } }, [d.bc.direccion, d.bc.cp, d.bc.ciudad, d.bc.provincia].filter(Boolean).join(", ")),
+        h("div", { style: { color: T.inkFaint, fontSize: "12px", marginTop: "4px" } }, "Vinculado por " + (d.ficha.vinculado_bc_por || "—") + " el " + fFecha(d.ficha.vinculado_bc_at) + ". Mandan los datos de BC."))
+        : bcManda ? h("div", { style: { marginBottom: "12px" } }, h(Aviso, { T, tipo: "error" }, "Vinculada con BC " + d.ficha.bc_no + ", pero ese cliente aún no aparece en bc_clientes (espera a la sincronización).")) : null,
+      h(Grid, { min: 150 },
+        h(Field, { T, label: "Tipo de cliente" }, h(Sel, { T, vacioTxt: false, value: fi.tipo_cliente, onChange: sf("tipo_cliente"), options: TIPOS_CLI })),
+        ver("nombre") ? h(Field, { T, label: bcManda ? "Nombre (histórico)" : "Nombre", req: !bcManda }, h(Txt, { T, disabled: disF, value: fi.nombre, onChange: sf("nombre") })) : null,
+        fi.tipo_cliente !== "particular" ? h(Field, { T, label: "Persona de contacto" }, h(Txt, { T, value: fi.persona_contacto, onChange: sf("persona_contacto") })) : null,
+        ver("telefono") ? h(Field, { T, label: "Teléfono" }, h(Txt, { T, disabled: disF, type: "tel", value: fi.telefono, onChange: sf("telefono") })) : null,
+        ver("telefono2") ? h(Field, { T, label: "Teléfono 2" }, h(Txt, { T, disabled: disF, type: "tel", value: fi.telefono2, onChange: sf("telefono2") })) : null,
+        ver("email") ? h(Field, { T, label: "Correo" }, h(Txt, { T, disabled: disF, type: "email", value: fi.email, onChange: sf("email") })) : null,
+        ver("nif") ? h(Field, { T, label: "NIF" }, h(Txt, { T, disabled: disF, value: fi.nif, onChange: sf("nif") })) : null,
+        ver("localidad") ? h(Field, { T, label: "Localidad" }, h(Txt, { T, disabled: disF, value: fi.localidad, onChange: sf("localidad") })) : null,
+        ver("provincia") ? h(Field, { T, label: "Provincia" }, h(Txt, { T, disabled: disF, value: fi.provincia, onChange: sf("provincia") })) : null,
+        ver("cp") ? h(Field, { T, label: "CP" }, h(Txt, { T, disabled: disF, value: fi.cp, onChange: sf("cp") })) : null,
+        h(Field, { T, label: "Cliente anterior" }, h(Sel, { T, vacioTxt: false, value: fi.cliente_anterior, onChange: sf("cliente_anterior"), options: ANTERIOR })),
+        h(Field, { T, label: "Prefiere contacto por" }, h(Sel, { T, vacioTxt: false, value: fi.preferencia_contacto, onChange: sf("preferencia_contacto"), options: PREFERENCIA })),
+        h(Field, { T, label: "Observaciones del cliente", span: 2 }, h(Txt, { T, rows: 2, value: fi.observaciones, onChange: sf("observaciones") }))),
+      !d.ficha ? h("div", { style: { fontSize: "12px", color: T.inkFaint, marginTop: "8px" } }, "Oportunidad sin ficha (anónima). Si rellenas el nombre y guardas, se crea la ficha.") : null,
+      d.ficha && !bcManda ? h("div", { style: { marginTop: "12px", borderTop: `1px solid ${T.border}`, paddingTop: "12px" } },
+        h("div", { style: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" } },
+          h("button", { "data-ventas-buscar-bc": "1", onClick: buscarBC, disabled: buscando, style: btn(T) }, buscando ? "Buscando…" : "Buscar en BC para vincular"),
+          h("span", { style: { fontSize: "12px", color: T.inkFaint } }, "Por teléfono, correo o NIF. Nunca se vincula solo: confirma tú. Obligatorio para Ganada.")),
+        busq ? (busq.length ? busq.map((b) => h("div", { key: b.no, style: { display: "flex", alignItems: "center", gap: "8px", padding: "8px 0", borderTop: `1px solid ${T.border}`, marginTop: "8px", fontSize: "13px" } },
+          h("div", { style: { flex: 1 } }, h("b", null, b.nombre), " · BC " + b.no, h("div", { style: { color: T.inkSoft, fontSize: "12px" } }, [b.movil || b.telefono, b.email, b.nif, b.ciudad].filter(Boolean).join(" · "))),
+          confirmar === b.no
+            ? h(React.Fragment, null, h("button", { onClick: () => vincular(b), style: btn(T, "p") }, "Confirmar vínculo"), h("button", { onClick: () => setConfirmar(null), style: btn(T) }, "No"))
+            : h("button", { onClick: () => setConfirmar(b.no), style: btn(T) }, "Es este")))
+          : h("div", { style: { fontSize: "13px", color: T.inkSoft, marginTop: "8px" } }, "Sin coincidencias en BC. Si el cliente se acaba de dar de alta, puede tardar hasta la próxima sincronización.")) : null) : null);
+  }
+
+  function BloqueActividades({ ctx, o, acts, onHecho }) {
+    const { T, cat } = ctx;
+    const [nueva, setNueva] = useState(false);
+    return h("div", null,
+      nueva ? h("div", { style: { ...caja(T), background: T.bgAlt, marginBottom: "12px" } }, h(ActividadForm, { ctx, op: o, onHecho: () => { setNueva(false); onHecho(); } }))
+        : h("button", { "data-ventas-nueva-act": "1", onClick: () => setNueva(true), style: { ...btn(T, "p"), marginBottom: "12px" } }, "+ Registrar actividad"),
+      acts.length ? acts.map((a) => h("div", { key: a.id, style: { display: "grid", gridTemplateColumns: "120px 1fr", gap: "10px", padding: "9px 0", borderTop: `1px solid ${T.border}`, fontSize: "13px" } },
+        h("div", { style: { color: T.inkSoft } }, fFechaHora(a.fecha), h("div", { style: { fontSize: "12px" } }, corto(a.autor_email))),
+        h("div", null,
+          h("div", null, h("b", null, (cat.accion[a.accion_id] || {}).nombre || "—"), " ", h(Chip, { c: a.contacto_efectivo ? "verde" : "gris" }, a.contacto_efectivo ? "Contacto" : "Intento"),
+            a.resultado_id ? h("span", { style: { color: T.inkSoft } }, " · " + cat.nom(a.resultado_id)) : null),
+          a.comentario ? h("div", { style: { color: T.ink, whiteSpace: "pre-wrap", marginTop: "2px" } }, a.comentario) : null,
+          a.proxima_accion_id || a.fecha_proxima_accion ? h("div", { style: { color: T.inkFaint, fontSize: "12px", marginTop: "2px" } }, "→ " + ((cat.accion[a.proxima_accion_id] || {}).nombre || "") + " " + fFechaHora(a.fecha_proxima_accion)) : null)))
+        : h("div", { style: { color: T.inkFaint, fontSize: "13px" } }, "Sin actividades todavía."));
+  }
+
+  function BloqueOfertas({ ctx, o, ofs, onHecho }) {
+    const { T, cat } = ctx;
+    const vacia = { fecha: hoyISO(), marca: "", modelo: "", estado_vehiculo_id: null, presupuesto_bc: "", importe: "", condiciones: "", estado: "presentada" };
+    const [f, setF] = useState(null);
+    const [err, setErr] = useState("");
+    const set = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
+    async function guardar() {
+      setErr("");
+      if (!f.marca.trim() || !f.modelo.trim()) return setErr("Marca y modelo son obligatorios.");
+      try {
+        await q(sb().from("ventas_oferta").insert({ oportunidad_id: o.id, fecha: f.fecha || hoyISO(), marca: f.marca.trim(), modelo: f.modelo.trim(), estado_vehiculo_id: f.estado_vehiculo_id ? Number(f.estado_vehiculo_id) : null, presupuesto_bc: vacio(f.presupuesto_bc.trim()), importe: aBD("importe_final", f.importe), condiciones: vacio(f.condiciones.trim()), estado: f.estado }));
+        setF(null); onHecho();
+      } catch (e) { setErr(errTxt(e)); }
+    }
+    async function cambiarEstado(of, estado) {
+      setErr("");
+      try { await q(sb().from("ventas_oferta").update({ estado }).eq("id", of.id)); onHecho(); } catch (e) { setErr(errTxt(e)); }
+    }
+    const marcas = (cat.porLista.marca || []).filter((m) => m.activo).map((m) => m.nombre);
+    const marcaId = f && ((cat.porLista.marca || []).find((m) => m.nombre === f.marca) || {}).id;
+    const modelos = f ? cat.modelos.filter((m) => m.activo && (!marcaId || m.marca_id === marcaId)).map((m) => m.nombre) : [];
+    return h("div", null,
+      h(Aviso, { T, tipo: "error" }, err),
+      f ? h("div", { style: { ...caja(T), background: T.bgAlt, marginBottom: "12px", display: "flex", flexDirection: "column", gap: "10px" } },
+        h(Grid, { min: 160 },
+          h(Field, { T, label: "Fecha" }, h(Txt, { T, type: "date", value: f.fecha, onChange: set("fecha") })),
+          h(Field, { T, label: "Marca", req: true }, h(Txt, { T, value: f.marca, onChange: set("marca"), list: "ventas-marcas" }), h("datalist", { id: "ventas-marcas" }, marcas.map((m) => h("option", { key: m, value: m })))),
+          h(Field, { T, label: "Modelo", req: true }, h(Txt, { T, value: f.modelo, onChange: set("modelo"), list: "ventas-modelos" }), h("datalist", { id: "ventas-modelos" }, modelos.map((m) => h("option", { key: m, value: m })))),
+          h(Field, { T, label: "Estado del vehículo" }, h(Sel, { T, value: f.estado_vehiculo_id, onChange: set("estado_vehiculo_id"), options: cat.ops("estado_vehiculo") })),
+          h(Field, { T, label: "Nº presupuesto BC" }, h(Txt, { T, value: f.presupuesto_bc, onChange: set("presupuesto_bc") })),
+          h(Field, { T, label: "Importe (€)" }, h(Txt, { T, type: "number", value: f.importe, onChange: set("importe") })),
+          h(Field, { T, label: "Condiciones", span: 2 }, h(Txt, { T, rows: 2, value: f.condiciones, onChange: set("condiciones") }))),
+        h("div", { style: { fontSize: "12px", color: T.inkFaint } }, "Importe con o sin IVA: pendiente de decisión. El nº de presupuesto BC se escribe a mano; no se consulta BC."),
+        h("div", { style: { display: "flex", gap: "8px", justifyContent: "flex-end" } }, h("button", { onClick: () => setF(null), style: btn(T) }, "Cancelar"), h("button", { onClick: guardar, style: btn(T, "p") }, "Guardar oferta")))
+        : h("button", { onClick: () => setF(vacia), style: { ...btn(T, "p"), marginBottom: "12px" } }, "+ Nueva oferta"),
+      ofs.length ? ofs.map((of) => h("div", { key: of.id, style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "10px", padding: "9px 0", borderTop: `1px solid ${T.border}`, fontSize: "13px" } },
+        h("div", { style: { width: "90px", color: T.inkSoft } }, fFecha(of.fecha)),
+        h("div", { style: { flex: 1, minWidth: "180px" } }, h("b", null, of.marca + " " + of.modelo), of.estado_vehiculo_id ? " · " + cat.nom(of.estado_vehiculo_id) : "", of.presupuesto_bc ? " · Presup. " + of.presupuesto_bc : "",
+          of.condiciones ? h("div", { style: { color: T.inkSoft, fontSize: "12px" } }, of.condiciones) : null),
+        h("div", { style: { fontWeight: 700 } }, eur(of.importe)),
+        h("div", { style: { width: "140px" } }, h(Sel, { T, vacioTxt: false, value: of.estado, onChange: (v) => cambiarEstado(of, v), options: ESTADOS_OFERTA }))))
+        : h("div", { style: { color: T.inkFaint, fontSize: "13px" } }, "Sin ofertas. Una oferta no es una fase: no cambia la fase de la oportunidad."));
+  }
+
+  function BloqueHistorial({ ctx, hist }) {
+    const { T, cat } = ctx;
+    if (!hist.length) return h("div", { style: { color: T.inkFaint, fontSize: "13px" } }, "Sin cambios registrados.");
+    return h("div", null, hist.map((r) => h("div", { key: r.id, style: { display: "grid", gridTemplateColumns: "120px 160px 1fr", gap: "10px", padding: "7px 0", borderTop: `1px solid ${T.border}`, fontSize: "13px" } },
+      h("div", { style: { color: T.inkSoft } }, fFechaHora(r.fecha), h("div", { style: { fontSize: "12px" } }, corto(r.autor_email))),
+      h("div", { style: { fontWeight: 700 } }, NOMBRES_CAMPO[r.campo] || r.campo),
+      h("div", { style: { minWidth: 0, overflowWrap: "anywhere" } }, r.campo === "alta" ? r.valor_nuevo
+        : h(React.Fragment, null, h("span", { style: { color: T.inkFaint, textDecoration: "line-through" } }, valorLegible(cat, r.campo, r.valor_anterior)), "  →  ", h("span", null, valorLegible(cat, r.campo, r.valor_nuevo)))))));
+  }
+
+  window.AcllarVentas = VentasView;
+  window.AcllarVentas._test = { clasificar, ordenarAgenda, coincide, aBD, aForm, tel9 };
+})();
