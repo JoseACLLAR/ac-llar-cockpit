@@ -1,0 +1,60 @@
+-- ======================================================================
+-- CRM de ventas AC-LLAR · sql/ventas_catalogos_propuesta.sql
+-- Valores iniciales de catálogos · SOLO SANDBOX
+-- Estado: PENDIENTE DE AUDITAR (D-50). Proceden del Diccionario V2.0 §6.3-§6.5.
+-- No aplicar en producción hasta que Jose confirme los valores.
+-- Discrepancia abierta: «Alquiler» frente a «Exalquiler» en estado del vehículo.
+-- Solo INSERT en tablas ventas_ nuevas. Ejecutar después de sql/ventas.sql.
+-- ======================================================================
+
+insert into public.ventas_catalogo (lista, nombre, orden)
+select v.lista, v.nombre, v.orden
+  from (values
+  ('centro','Valencia',1),('centro','Castellón',2),('centro','Alicante',3),
+  ('marca','Benimar',1),('marca','Roller Team',2),('marca','Mc Louis',3),('marca','Panamá',4),('marca','Otras',5),
+  ('horizonte','Menos de un mes',1),('horizonte','1-3 meses',2),('horizonte','3-6 meses',3),
+  ('horizonte','6-12 meses',4),('horizonte','Más de 12 meses',5),('horizonte','Sin determinar',6),
+  ('canal','WhatsApp IA',1),('canal','WhatsApp directo',2),('canal','Correo',3),('canal','Correo Web',4),
+  ('canal','Exposición',5),('canal','Feria',6),('canal','Teléfono',7),('canal','Facebook Ads',8),
+  ('canal','Instagram',9),('canal','Otro',10),
+  ('campana','Sin campaña / orgánico',1),('campana','Puertas Abiertas',2),('campana','Feria Caravaning Valencia',3),
+  ('campana','Salón Internacional Caravaning Barcelona',4),('campana','Benidays',5),
+  ('estado_vehiculo','Nuevo',1),('estado_vehiculo','Ocasión',2),('estado_vehiculo','Exalquiler',3),
+  ('estado_vehiculo','Gestión de venta',4),('estado_vehiculo','Indiferente',5),('estado_vehiculo','Desconocido',6),
+  ('carroceria','Camper',1),('carroceria','Capuchina',2),('carroceria','Perfilada',3),('carroceria','Integral',4),
+  ('carroceria','Urban Van',5),('carroceria','Caravana',6),
+  ('distribucion','Literas',1),('distribucion','Camas gemelas',2),('distribucion','Cama central',3),
+  ('distribucion','Cama transversal',4),('distribucion','Cama francesa',5),('distribucion','Cama basculante',6),
+  ('distribucion','Otra',7),
+  ('resultado_contacto','Contactado',1),('resultado_contacto','No responde',2),('resultado_contacto','Solicita información',3),
+  ('resultado_contacto','Solicita oferta',4),('resultado_contacto','Visita concertada',5),
+  ('resultado_contacto','Pendiente financiación',6),('resultado_contacto','Pendiente valoración vehículo',7),
+  ('resultado_contacto','No interesado actualmente',8),
+  ('motivo_perdida','Precio',1),('motivo_perdida','Financiación',2),('motivo_perdida','Competencia',3),
+  ('motivo_perdida','No responde',4),('motivo_perdida','Sin disponibilidad',5),('motivo_perdida','Otro',6)
+  ) as v(lista, nombre, orden);
+
+-- Modelos por marca (asociaciones sin auditar salvo Sport 325 → Benimar)
+insert into public.ventas_modelo (marca_id, nombre, orden)
+select c.id, v.nombre, v.orden
+  from (values
+  ('Benimar','Tessoro 440 UP',1),('Benimar','Tessoro 440 ES',2),('Benimar','Tessoro 444',3),('Benimar','Tessoro 463',4),
+  ('Benimar','Tessoro 463 Up',5),('Benimar','Tessoro 468',6),('Benimar','Tessoro 481',7),('Benimar','Benivan 120 Up',8),
+  ('Benimar','Benivan 144 UP',9),('Benimar','Mileo 263',10),('Benimar','Sport 325',11),('Benimar','Otros',99),
+  ('Roller Team','Kr 235',1),('Roller Team','Kr 267',2),('Roller Team','Kr 279 M',3),('Roller Team','KR 288TL SE',4),
+  ('Roller Team','Kr 295 TL',5),('Roller Team','Kr 298 TL',6),('Roller Team','Sport 340 Up',7),('Roller Team','Sport 344',8),
+  ('Roller Team','Livingstone 2 Adv',9),('Roller Team','Otros',99),
+  ('Mc Louis','Mc4 373',1),('Mc Louis','Otros',99),
+  ('Panamá','P10+ LIMITED',1),('Panamá','P50 +',2),('Panamá','Otros',99),
+  ('Otras','Peugeot boxer 335 (provisional)',1),('Otras','Otros',99)
+  ) as v(marca, nombre, orden)
+  join public.ventas_catalogo c on c.lista = 'marca' and c.nombre = v.marca;
+
+-- Acciones comerciales (D-47). «Esperar decisión» y «Reactivar más adelante» no valen como actividad.
+insert into public.ventas_accion (nombre, orden, permitir_actividad, permitir_proxima_accion) values
+  ('Llamar',1,true,true),('Enviar información',2,true,true),('Preparar oferta',3,true,true),
+  ('Enviar oferta',4,true,true),('Seguimiento oferta',5,true,true),('Concertar visita',6,true,true),
+  ('Concertar prueba',7,true,true),('Consultar financiación',8,true,true),('Valorar vehículo usado',9,true,true),
+  ('Esperar decisión',10,false,true),('Reactivar más adelante',11,false,true),('WhatsApp',12,true,true),
+  ('Correo electrónico',13,true,true),('Realizar visita',14,true,true),('Realizar prueba',15,true,true),
+  ('Seguimiento de pedido',16,true,true),('Otros',17,true,true);
