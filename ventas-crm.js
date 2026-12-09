@@ -47,6 +47,14 @@
   const T0 = { bg: "#F5F7FB", bgAlt: "#EAEFF6", surface: "#FFFFFF", ink: "#0F1B2E", inkSoft: "#5B6B82", inkFaint: "#8B98AB", rust: "#3B5BFF", rustDark: "#2A44D6", border: "#E4E9F1", borderHi: "#CBD5E6", warn: "#B45309", danger: "#DC2626", ok: "#2A5F2E" };
   const F0 = { display: "'Manrope', system-ui, sans-serif", body: "'Manrope', system-ui, sans-serif", mono: "'JetBrains Mono', ui-monospace, monospace" };
 
+  // Colores corporativos AC-LLAR (naranja del logo). El módulo conserva fondos, textos y bordes del tema
+  // del cockpit (claro/oscuro) y solo cambia el color de acento a naranja.
+  const MARCA = "#FE7802";
+  const esOscuro = (T) => { const m = /^#?([0-9a-f]{6})$/i.exec(T.bg || ""); if (!m) return false; const n = parseInt(m[1], 16); return ((n >> 16) + ((n >> 8) & 255) + (n & 255)) / 3 < 100; };
+  const conMarca = (T) => esOscuro(T)
+    ? { ...T, rust: MARCA, rustDark: "#E8640A", rustGlow: "#FF9A40", onRust: "#0E1420" }   // texto oscuro sobre naranja (contraste 6,9)
+    : { ...T, rust: "#C2540A", rustDark: "#A84808", rustGlow: MARCA, onRust: "#FFFFFF" };  // naranja oscurecido para texto blanco (contraste 4,6)
+
   // Colores de fase por tipo (fondo, borde, texto) — mismos tonos que los chips del taller.
   const CH = {
     gris: { bg: "#EDEFF3", bd: "#D5DAE3", fg: "#556274" }, azul: { bg: "#E9EEFC", bd: "#C9D4FB", fg: "#2A44D6" },
@@ -68,7 +76,7 @@
   const btn = (T, k) => ({
     cursor: "pointer", borderRadius: "9px", padding: "8px 14px", fontWeight: 700, fontSize: "13px", fontFamily: "inherit", whiteSpace: "nowrap",
     border: `1px solid ${k === "p" ? T.rust : k === "d" ? T.danger : T.border}`,
-    background: k === "p" ? T.rust : T.surface, color: k === "p" ? "#fff" : k === "d" ? T.danger : T.ink,
+    background: k === "p" ? T.rust : T.surface, color: k === "p" ? (T.onRust || "#fff") : k === "d" ? T.danger : T.ink,
   });
   const inp = (T) => ({ width: "100%", padding: "8px 10px", borderRadius: "8px", border: `1px solid ${T.borderHi}`, background: T.surface, color: T.ink, fontSize: "14px", fontFamily: "inherit", minWidth: 0 });
   const caja = (T) => ({ background: T.surface, border: `1px solid ${T.border}`, borderRadius: "14px", padding: "16px" });
@@ -187,48 +195,49 @@
     return t.split(/\s+/).every((p) => { const d = digitos(p); return d.length >= 3 && d.length === p.length ? base.includes(d) : base.includes(p); });
   }
 
+  // Fila compacta (una línea): nº y cliente · fase · próxima acción y fecha · responsable · botón de actividad.
   function FilaOp({ ctx, o, onAbrir, onActividad, seccion }) {
     const { T, cat } = ctx;
     const f = cat.fase[o.fase_id];
     const atrasada = o.fecha_proxima_accion && new Date(o.fecha_proxima_accion) < iniDia();
     const intereses = [...o._intC.map((id) => cat.nom(id)), ...o._intM.map((id) => (cat.modelo[id] || {}).nombre)].filter(Boolean);
     const tel = telCli(o._ficha, o._bc);
-    return h("div", { "data-ventas-op": o.numero, style: { display: "grid", gridTemplateColumns: "minmax(0,2.2fr) minmax(0,1.3fr) minmax(0,1.6fr) auto", gap: "10px", alignItems: "center", padding: "10px 12px", borderTop: `1px solid ${T.border}`, cursor: "pointer" }, onClick: () => onAbrir(o.id) },
-      h("div", { style: { minWidth: 0 } },
-        h("div", { style: { fontWeight: 700, color: T.ink, fontSize: "14px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } },
-          h("span", { style: { color: T.inkFaint, fontFamily: ctx.F.mono, fontSize: "12px", marginRight: "6px" } }, "#" + o.numero), nombreCli(o._ficha, o._bc)),
-        h("div", { style: { fontSize: "12.5px", color: T.inkSoft, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } },
-          [tel, cat.nom(o.canal_id) !== "—" ? cat.nom(o.canal_id) : null, intereses.slice(0, 3).join(", ")].filter(Boolean).join(" · ") || "—")),
-      h("div", { style: { minWidth: 0 } }, h(Chip, { c: colorFase(f) }, f ? f.nombre : "—"),
-        h("div", { style: { fontSize: "12px", color: T.inkSoft, marginTop: "3px" } }, corto(o.responsable_email) + (o.centro_responsable_id ? " · " + cat.nom(o.centro_responsable_id) : ""))),
-      h("div", { style: { minWidth: 0, fontSize: "13px" } },
-        seccion === "reactivar"
-          ? h("span", { style: { color: T.ink } }, "Reactivar: ", h("b", null, fFecha(o.fecha_reactivacion)))
-          : h(React.Fragment, null,
-            h("div", { style: { color: T.ink, fontWeight: 600 } }, (cat.accion[o.accion_siguiente_id] || {}).nombre || "Sin próxima acción"),
-            h("div", { style: { color: atrasada ? T.danger : T.inkSoft, fontWeight: atrasada ? 700 : 500, fontSize: "12.5px" } }, fFechaHora(o.fecha_proxima_accion)))),
-      h("button", { title: "Registrar actividad", "data-ventas-act": o.numero, onClick: (e) => { e.stopPropagation(); onActividad(o); }, style: { ...btn(T), padding: "6px 10px" } }, "+ Actividad"));
+    const detalle = [tel, cat.nom(o.canal_id) !== "—" ? cat.nom(o.canal_id) : null, o.centro_responsable_id ? cat.nom(o.centro_responsable_id) : null, intereses.slice(0, 3).join(", ")].filter(Boolean).join(" · ");
+    const una = { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 };
+    return h("div", { "data-ventas-op": o.numero, title: detalle, onClick: () => onAbrir(o.id),
+      style: { display: "grid", gridTemplateColumns: "minmax(0,1fr) 152px minmax(0,150px) 64px 26px", gap: "8px", alignItems: "center", padding: "4px 8px 4px 10px", borderTop: `1px solid ${T.border}`, cursor: "pointer", fontSize: "13px", lineHeight: "20px" } },
+      h("div", { style: una },
+        h("span", { style: { color: T.inkFaint, fontFamily: ctx.F.mono, fontSize: "11.5px", marginRight: "5px" } }, o.numero),
+        h("b", { style: { color: T.ink } }, nombreCli(o._ficha, o._bc)),
+        detalle ? h("span", { style: { color: T.inkSoft, fontSize: "12px" } }, "  " + detalle) : null),
+      h("div", { style: { ...una, textAlign: "right" }, title: f ? f.nombre : "" }, h(Chip, { c: colorFase(f) }, f ? f.nombre : "—")),
+      seccion === "reactivar"
+        ? h("div", { style: { ...una, color: T.ink } }, "Reactivar ", h("b", null, fFecha(o.fecha_reactivacion)))
+        : h("div", { style: una },
+          h("span", { style: { color: T.ink, fontWeight: 600 } }, (cat.accion[o.accion_siguiente_id] || {}).nombre || "Sin acción"),
+          h("span", { style: { color: atrasada ? T.danger : T.inkSoft, fontWeight: atrasada ? 700 : 500, fontSize: "12px" } }, " " + fFechaHora(o.fecha_proxima_accion))),
+      h("div", { style: { ...una, color: T.inkSoft, fontSize: "12px" } }, corto(o.responsable_email)),
+      h("button", { title: "Registrar actividad", "aria-label": "Registrar actividad", "data-ventas-act": o.numero, onClick: (e) => { e.stopPropagation(); onActividad(o); }, style: { ...btn(T), padding: "0", width: "26px", height: "24px", lineHeight: "22px", fontSize: "15px" } }, "+"));
   }
 
-  function Seccion({ ctx, id, titulo, color, lista, onAbrir, onActividad }) {
+  // Sección de la agenda: cabecera fina y lista con scroll propio para que la agenda quepa en una pantalla.
+  function Seccion({ ctx, id, titulo, color, lista, onAbrir, onActividad, alto }) {
     const { T } = ctx;
     const [abierta, setAbierta] = useState(() => !(lsGet("plegadas", []) || []).includes(id));
-    const [max, setMax] = useState(30);
     const plegar = () => { const v = !abierta; setAbierta(v); const p = (lsGet("plegadas", []) || []).filter((x) => x !== id); if (!v) p.push(id); lsSet("plegadas", p); };
-    return h("section", { style: { ...caja(T), padding: 0, marginBottom: "14px", overflow: "hidden" } },
-      h("button", { onClick: plegar, "aria-expanded": abierta, style: { width: "100%", display: "flex", alignItems: "center", gap: "10px", padding: "12px 14px", background: "transparent", border: "none", cursor: "pointer", fontFamily: "inherit", textAlign: "left" } },
-        h("span", { style: { color: T.inkSoft, width: "12px" } }, abierta ? "▾" : "▸"),
-        h("span", { style: { fontWeight: 800, color: T.ink, fontSize: "14px" } }, titulo),
+    return h("section", { style: { ...caja(T), padding: 0, overflow: "hidden", display: "flex", flexDirection: "column", minWidth: 0 } },
+      h("button", { onClick: plegar, "aria-expanded": abierta, style: { width: "100%", display: "flex", alignItems: "center", gap: "8px", padding: "6px 10px", background: "transparent", border: "none", cursor: "pointer", fontFamily: "inherit", textAlign: "left" } },
+        h("span", { style: { color: T.inkSoft, width: "10px", fontSize: "11px" } }, abierta ? "▾" : "▸"),
+        h("span", { style: { fontWeight: 800, color: T.ink, fontSize: "13px" } }, titulo),
         h(Chip, { c: lista.length ? color : "gris" }, String(lista.length))),
       abierta ? (lista.length
-        ? h("div", null, lista.slice(0, max).map((o) => h(FilaOp, { key: o.id, ctx, o, onAbrir, onActividad, seccion: id })),
-          lista.length > max ? h("div", { style: { padding: "10px", textAlign: "center", borderTop: `1px solid ${T.border}` } }, h("button", { onClick: () => setMax(max + 50), style: btn(T) }, "Ver más (" + (lista.length - max) + ")")) : null)
-        : h("div", { style: { padding: "4px 14px 14px 36px", color: T.inkFaint, fontSize: "13px" } }, "Nada pendiente.")) : null);
+        ? h("div", { style: { maxHeight: alto || "none", overflowY: "auto" } }, lista.map((o) => h(FilaOp, { key: o.id, ctx, o, onAbrir, onActividad, seccion: id })))
+        : h("div", { style: { padding: "0 10px 6px 28px", color: T.inkFaint, fontSize: "12px" } }, "Nada pendiente.")) : null);
   }
 
   // ================= vista principal =================
   function VentasView(props) {
-    const T = props.T || T0, F = props.F || F0;
+    const T = conMarca(props.T || T0), F = props.F || F0;
     const [cat, setCat] = useState(null);
     const [ops, setOps] = useState([]);
     const [err, setErr] = useState("");
@@ -287,25 +296,27 @@
     if (cargando) return h("div", { style: { padding: "40px", textAlign: "center", color: T.inkSoft, fontFamily: F.body } }, "Cargando CRM de ventas…");
     if (!cat) return h("div", { style: { fontFamily: F.body } }, h(Aviso, { T, tipo: "error" }, err || "Error desconocido"));
 
-    const tabBtn = (id, l) => h("button", { key: id, role: "tab", "aria-selected": vista === id, onClick: () => setVista(id), style: { ...btn(T, vista === id ? "p" : null) } }, l);
+    const tabBtn = (id, l) => h("button", { key: id, role: "tab", "aria-selected": vista === id, onClick: () => setVista(id), style: { ...btn(T, vista === id ? "p" : null), padding: "6px 12px" } }, l);
+    const filtroSel = (val, vacioTxt, onChange, options) => h("div", { style: { width: "150px" } }, h(Sel, { T, value: val, vacioTxt, onChange, options }));
+    // Alto de cada lista: la agenda (2 columnas, 3 filas de secciones) cabe en una pantalla; si una lista es larga, scroll dentro.
+    const altoLista = "calc((100vh - 260px) / 3)";
     return h("div", { style: { fontFamily: F.body, color: T.ink } },
-      h("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px", marginBottom: "14px" } },
-        h("div", { style: { fontSize: "22px", fontWeight: 800, marginRight: "8px" } }, "Ventas"),
-        h("div", { role: "tablist", style: { display: "flex", gap: "6px" } }, tabBtn("agenda", "Agenda"), tabBtn("buscar", "Buscar")),
-        h("div", { style: { flex: 1 } }),
+      h("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px", marginBottom: "10px" } },
+        h("div", { style: { fontSize: "18px", fontWeight: 800, marginRight: "4px", borderLeft: `4px solid ${MARCA}`, paddingLeft: "8px" } }, "Ventas"),
+        h("div", { role: "tablist", style: { display: "flex", gap: "4px" } }, tabBtn("agenda", "Agenda"), tabBtn("buscar", "Buscar")),
+        h("div", { style: { flex: "1 1 200px", minWidth: "160px" } }, h(Txt, { T, value: texto, onChange: setTexto, placeholder: vista === "buscar" ? "Buscar: nombre, teléfono, correo, modelo, nº…" : "Filtrar…" })),
+        filtroSel(filtro.resp, "Responsable: todos", (v) => setFiltro({ ...filtro, resp: v || "" }), [["__yo", "Mías"], ...responsables.map((e) => [e, e])]),
+        filtroSel(filtro.centro, "Centro: todos", (v) => setFiltro({ ...filtro, centro: v || "" }), cat.ops("centro")),
+        vista === "buscar" ? filtroSel(filtro.fase, "Fase: todas", (v) => setFiltro({ ...filtro, fase: v || "" }), cat.fases.map((f) => [f.id, f.nombre])) : null,
         h("button", { "data-ventas-nueva": "1", onClick: () => setAlta(true), style: btn(T, "p") }, "+ Nueva oportunidad")),
-      err ? h("div", { style: { marginBottom: "12px" } }, h(Aviso, { T, tipo: "error" }, err)) : null,
-      h("div", { style: { ...caja(T), padding: "12px", marginBottom: "14px", display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))", gap: "10px" } },
-        h(Field, { T, label: vista === "buscar" ? "Buscar (nombre, teléfono, correo, modelo, nº…)" : "Filtrar", span: 2 }, h(Txt, { T, value: texto, onChange: setTexto, placeholder: "Escribe para filtrar…" })),
-        h(Field, { T, label: "Responsable" }, h(Sel, { T, value: filtro.resp, vacioTxt: "Todos", onChange: (v) => setFiltro({ ...filtro, resp: v || "" }), options: [["__yo", "Mías"], ...responsables.map((e) => [e, e])] })),
-        h(Field, { T, label: "Centro" }, h(Sel, { T, value: filtro.centro, vacioTxt: "Todos", onChange: (v) => setFiltro({ ...filtro, centro: v || "" }), options: cat.ops("centro") })),
-        vista === "buscar" ? h(Field, { T, label: "Fase" }, h(Sel, { T, value: filtro.fase, vacioTxt: "Todas", onChange: (v) => setFiltro({ ...filtro, fase: v || "" }), options: cat.fases.map((f) => [f.id, f.nombre]) })) : null),
+      err ? h("div", { style: { marginBottom: "10px" } }, h(Aviso, { T, tipo: "error" }, err)) : null,
       vista === "agenda"
-        ? SECCIONES.map(([id, t, c]) => h(Seccion, { key: id, ctx, id, titulo: t, color: c, lista: grupos[id], onAbrir: setAbierta, onActividad: setActDe }))
+        ? h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(560px, 100%), 1fr))", gap: "10px", alignItems: "start" } },
+          SECCIONES.map(([id, t, c]) => h(Seccion, { key: id, ctx, id, titulo: t, color: c, lista: grupos[id], onAbrir: setAbierta, onActividad: setActDe, alto: altoLista })))
         : h("section", { style: { ...caja(T), padding: 0, overflow: "hidden" } },
-          h("div", { style: { padding: "10px 14px", fontSize: "13px", color: T.inkSoft } }, filtradas.length + " oportunidades (no se muestran las anuladas)"),
-          filtradas.slice(0, 200).map((o) => h(FilaOp, { key: o.id, ctx, o, onAbrir: setAbierta, onActividad: setActDe })),
-          filtradas.length > 200 ? h("div", { style: { padding: "10px 14px", fontSize: "13px", color: T.inkSoft } }, "Hay más resultados: afina la búsqueda.") : null),
+          h("div", { style: { padding: "6px 10px", fontSize: "12px", color: T.inkSoft } }, filtradas.length + " oportunidades (no se muestran las anuladas)"),
+          filtradas.slice(0, 300).map((o) => h(FilaOp, { key: o.id, ctx, o, onAbrir: setAbierta, onActividad: setActDe })),
+          filtradas.length > 300 ? h("div", { style: { padding: "6px 10px", fontSize: "12px", color: T.inkSoft } }, "Hay más resultados: afina la búsqueda.") : null),
       alta ? h(AltaRapida, { ctx, onClose: () => setAlta(false), onCreada: async (id) => { setAlta(false); await recargar(); setAbierta(id); } }) : null,
       actDe ? h(Modal, { T, titulo: "Actividad · #" + actDe.numero + " " + nombreCli(actDe._ficha, actDe._bc), onClose: () => setActDe(null) },
         h(ActividadForm, { ctx, op: actDe, onHecho: async () => { setActDe(null); await recargar(); } })) : null,
@@ -317,7 +328,7 @@
     const { T, cat } = ctx;
     const marcasSel = valC.filter((id) => (cat.catal[id] || {}).lista === "marca");
     const toggle = (arr, id, set) => set(arr.includes(id) ? arr.filter((x) => x !== id) : [...arr, id]);
-    const chipBtn = (on, txt, onClick, key) => h("button", { key, type: "button", disabled, "aria-pressed": on, onClick, style: { cursor: disabled ? "default" : "pointer", padding: "4px 10px", borderRadius: "999px", fontSize: "12.5px", fontWeight: 600, fontFamily: "inherit", border: `1px solid ${on ? T.rust : T.border}`, background: on ? T.rust : T.surface, color: on ? "#fff" : T.inkSoft } }, txt);
+    const chipBtn = (on, txt, onClick, key) => h("button", { key, type: "button", disabled, "aria-pressed": on, onClick, style: { cursor: disabled ? "default" : "pointer", padding: "4px 10px", borderRadius: "999px", fontSize: "12.5px", fontWeight: 600, fontFamily: "inherit", border: `1px solid ${on ? T.rust : T.border}`, background: on ? T.rust : T.surface, color: on ? (T.onRust || "#fff") : T.inkSoft } }, txt);
     // Modelos: de las marcas elegidas; si no hay marca elegida, de todas
     const modelos = cat.modelos.filter((m) => (m.activo || valM.includes(m.id)) && (!marcasSel.length || marcasSel.includes(m.marca_id)));
     return h("div", { style: { display: "flex", flexDirection: "column", gap: "10px" } },
