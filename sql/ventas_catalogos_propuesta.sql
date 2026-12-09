@@ -20,7 +20,7 @@ select v.lista, v.nombre, v.orden
   ('campana','Sin campaña / orgánico',1),('campana','Puertas Abiertas',2),('campana','Feria Caravaning Valencia',3),
   ('campana','Salón Internacional Caravaning Barcelona',4),('campana','Benidays',5),
   ('estado_vehiculo','Nuevo',1),('estado_vehiculo','Ocasión',2),('estado_vehiculo','Exalquiler',3),
-  ('estado_vehiculo','Gestión de venta',4),('estado_vehiculo','Indiferente',5),('estado_vehiculo','Desconocido',6),
+  ('estado_vehiculo','Gestión de venta',4),   -- 09/12/2026: Jose quita «Indiferente» y «Desconocido»
   ('carroceria','Camper',1),('carroceria','Capuchina',2),('carroceria','Perfilada',3),('carroceria','Integral',4),
   ('carroceria','Urban Van',5),('carroceria','Caravana',6),
   ('distribucion','Literas',1),('distribucion','Camas gemelas',2),('distribucion','Cama central',3),

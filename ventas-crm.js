@@ -158,6 +158,7 @@
     for (const r of imod) (intM[r.oportunidad_id] = intM[r.oportunidad_id] || []).push(r.modelo_id);
     return ops.map((o) => { const fi = fichaIdx[o.ficha_id] || null; return { ...o, _ficha: fi, _bc: fi && fi.bc_no ? bcIdx[fi.bc_no] || null : null, _intC: intC[o.id] || [], _intM: intM[o.id] || [] }; });
   }
+  const nombreModelo = (cat, id) => { const m = cat.modelo[id]; if (!m) return null; const marca = cat.nom(m.marca_id); return (marca && marca !== "—" && !/^otras$/i.test(marca) ? marca + " " : "") + m.nombre; };
   const nombreCli = (fi, bc) => (bc && bc.nombre) || (fi && (fi.nombre || fi.persona_contacto)) || (fi ? "(ficha sin nombre)" : "(anónimo)");
   const telCli = (fi, bc) => (bc && (bc.movil || bc.telefono)) || (fi && (fi.telefono || fi.telefono2)) || "";
   const mailCli = (fi, bc) => (bc && bc.email) || (fi && fi.email) || "";
@@ -370,7 +371,7 @@
     const [f, setF] = useState(() => ({
       nombre: "", telefono: "", email: "",
       canal_id: lsGet("ult_canal", null), campana_id: null, horizonte_id: null,
-      centro_id: lsGet("ult_centro", null), nota: "",
+      centro_id: lsGet("ult_centro", null), peticiones: "", obs: "",
       accion_id: ((cat.acciones.find((a) => a.activo && a.permitir_proxima_accion && /llamar/i.test(a.nombre)) || cat.acciones.find((a) => a.activo && a.permitir_proxima_accion)) || {}).id || null,
       fecha: toLocalInput(new Date().toISOString()),
     }));
@@ -417,7 +418,8 @@
         const op = await q(sb().from("ventas_oportunidad").insert({
           ficha_id: fichaId, canal_id: f.canal_id, campana_id: f.campana_id, horizonte_id: f.horizonte_id,
           centro_origen_id: f.centro_id, centro_responsable_id: f.centro_id, responsable_email: yo,
-          fase_id: cat.faseInicial.id, observaciones: vacio(f.nota.trim()),
+          fase_id: cat.faseInicial.id, peticiones_especiales: vacio(f.peticiones.trim()), observaciones: vacio(f.obs.trim()),
+          vehiculo_elegido_txt: intM.length === 1 ? nombreModelo(cat, intM[0]) : null, // por defecto, el modelo que pidió el cliente (si eligió uno)
           accion_siguiente_id: f.accion_id, fecha_proxima_accion: fromLocalInput(f.fecha),
         }).select("id,numero").single());
         if (intC.length) await q(sb().from("ventas_oportunidad_catalogo").insert(intC.map((id) => ({ oportunidad_id: op.id, catalogo_id: id }))));
@@ -460,7 +462,9 @@
         h("div", null,
           h("button", { type: "button", onClick: () => setVerInt(!verInt), style: { ...btn(T), padding: "6px 10px" } }, (verInt ? "▾ " : "▸ ") + "Interés" + (intC.length + intM.length ? " (" + (intC.length + intM.length) + ")" : "")),
           verInt ? h("div", { style: { marginTop: "10px" } }, h(SelectorIntereses, { ctx, valC: intC, valM: intM, onC: setIntC, onM: setIntM })) : null),
-        h(Field, { T, label: "Nota" }, h(Txt, { T, rows: 2, value: f.nota, onChange: set("nota"), placeholder: "Lo que pide el cliente, barreras, etc." })),
+        h(Grid, { min: 260 },
+          h(Field, { T, label: "Peticiones especiales" }, h(Txt, { T, rows: 2, value: f.peticiones, onChange: set("peticiones"), placeholder: "Lo que pide el cliente" })),
+          h(Field, { T, label: "Observaciones" }, h(Txt, { T, rows: 2, value: f.obs, onChange: set("obs"), placeholder: "Notas del comercial para más adelante" }))),
         h("div", { style: { fontSize: "12px", color: T.inkFaint } }, "Responsable: " + (yo || "—") + " · Fase: " + cat.faseInicial.nombre + " · Fecha de entrada: ahora"),
         h(Aviso, { T, tipo: "error" }, err),
         h("div", { style: { display: "flex", justifyContent: "flex-end", gap: "8px" } },
@@ -513,7 +517,7 @@
     "presupuesto_cliente", "financiacion", "entrega_usado", "peticiones_especiales", "observaciones", "accion_siguiente_id", "fecha_proxima_accion",
     "importe_previsto", "fecha_compromiso", "importe_compromiso", "vehiculo_elegido_txt", "fecha_prevista_factura", "fecha_real_factura", "importe_final",
     "motivo_perdida_id", "fecha_reactivacion"];
-  const CAMPOS_FICHA = ["tipo_cliente", "nombre", "persona_contacto", "telefono", "telefono2", "email", "nif", "localidad", "provincia", "cp", "cliente_anterior", "preferencia_contacto", "observaciones"];
+  const CAMPOS_FICHA = ["tipo_cliente", "nombre", "persona_contacto", "telefono", "telefono2", "email", "nif", "localidad", "provincia", "cp", "cliente_anterior", "preferencia_contacto"]; // ventas_ficha.observaciones: sin uso en pantalla (decisión de Jose 09/12)
   const NUM = ["presupuesto_cliente", "importe_previsto", "importe_compromiso", "importe_final"];
   const IDS = ["fase_id", "centro_responsable_id", "centro_origen_id", "canal_id", "campana_id", "horizonte_id", "accion_siguiente_id", "motivo_perdida_id"];
   const BOOL = ["financiacion", "entrega_usado"];
@@ -657,8 +661,7 @@
             h(Field, { T, label: "Presupuesto cliente (€)" }, h(Txt, { T, disabled: dis, type: "number", value: op.presupuesto_cliente, onChange: so("presupuesto_cliente") })),
             h(Field, { T, label: "Financiación" }, h(Sel, { T, disabled: dis, vacioTxt: false, value: op.financiacion, onChange: so("financiacion"), options: SINO })),
             h(Field, { T, label: "Entrega usado" }, h(Sel, { T, disabled: dis, vacioTxt: false, value: op.entrega_usado, onChange: so("entrega_usado"), options: SINO })),
-            h(Field, { T, label: "Peticiones especiales", span: 2 }, h(Txt, { T, disabled: dis, rows: 2, value: op.peticiones_especiales, onChange: so("peticiones_especiales") })),
-            h(Field, { T, label: "Observaciones", span: 2 }, h(Txt, { T, disabled: dis, rows: 3, value: op.observaciones, onChange: so("observaciones") })))),
+            h(Field, { T, label: "Observaciones (notas del comercial)", span: 2 }, h(Txt, { T, disabled: dis, rows: 3, value: op.observaciones, onChange: so("observaciones") })))),
         // Próxima acción y cierre
         h("div", { style: { display: "flex", flexDirection: "column", gap: "14px" } },
           h("div", { style: { ...caja(T), borderColor: faseSel.tipo === "abierta" && op.fecha_proxima_accion && new Date(op.fecha_proxima_accion) < iniDia() ? T.danger : T.border } },
@@ -671,7 +674,10 @@
           h("div", { style: caja(T) }, h(Titulo, { T }, "Previsión y cierre"),
             h(Grid, { min: 150 },
               h(Field, { T, label: "Importe previsto (€)" }, h(Txt, { T, disabled: dis, type: "number", value: op.importe_previsto, onChange: so("importe_previsto") })),
-              h(Field, { T, label: "Vehículo elegido" }, h(Txt, { T, disabled: dis, value: op.vehiculo_elegido_txt, onChange: so("vehiculo_elegido_txt") })),
+              h(Field, { T, label: "Vehículo elegido" }, h(Txt, { T, disabled: dis, value: op.vehiculo_elegido_txt, onChange: so("vehiculo_elegido_txt"), list: "ventas-vehiculos", placeholder: d.intM.length ? nombreModelo(cat, d.intM[0]) : "Elige o escribe" }),
+                // Sugerencias: primero los modelos que pidió el cliente y luego el resto del catálogo.
+                // Pendiente bloque 2: buscar en la tabla de vehículos (ventas_vehiculo) cuando exista.
+                h("datalist", { id: "ventas-vehiculos" }, [...new Set([...d.intM, ...cat.modelos.filter((m) => m.activo).map((m) => m.id)])].map((mid) => nombreModelo(cat, mid)).filter(Boolean).map((n, i) => h("option", { key: n + i, value: n })))),
               h(Field, { T, label: "Fecha compromiso" }, h(Txt, { T, disabled: dis, type: "date", value: op.fecha_compromiso, onChange: so("fecha_compromiso") })),
               h(Field, { T, label: "Importe compromiso (€)" }, h(Txt, { T, disabled: dis, type: "number", value: op.importe_compromiso, onChange: so("importe_compromiso") })),
               h(Field, { T, label: "Fecha prevista factura" }, h(Txt, { T, disabled: dis, type: "date", value: op.fecha_prevista_factura, onChange: so("fecha_prevista_factura") })),
@@ -681,7 +687,7 @@
           h("div", { style: caja(T) }, h(Titulo, { T }, "Interés del cliente"),
             h(SelectorIntereses, { ctx, disabled: dis, valC: d.intC, valM: d.intM, onC: (v) => toggleInteres("ventas_oportunidad_catalogo", "catalogo_id", d.intC, v), onM: (v) => toggleInteres("ventas_oportunidad_modelo", "modelo_id", d.intM, v) }))),
         // Cliente
-        h(BloqueCliente, { ctx, d, fi, sf, bcManda, recargar: cargar, setErr })),
+        h(BloqueCliente, { ctx, d, fi, sf, op, so, editable, bcManda, recargar: cargar, setErr })),
       // Pestañas inferiores
       h("div", { style: { ...caja(T), marginTop: "14px" } },
         h("div", { role: "tablist", style: { display: "flex", gap: "6px", marginBottom: "12px", flexWrap: "wrap" } },
@@ -692,7 +698,7 @@
             : h(BloqueHistorial, { ctx, hist: d.hist })));
   }
 
-  function BloqueCliente({ ctx, d, fi, sf, bcManda, recargar, setErr }) {
+  function BloqueCliente({ ctx, d, fi, sf, op, so, editable, bcManda, recargar, setErr }) {
     const { T, yo } = ctx;
     const [busq, setBusq] = useState(null);
     const [buscando, setBuscando] = useState(false);
@@ -733,7 +739,7 @@
         ver("cp") ? h(Field, { T, label: "CP" }, h(Txt, { T, disabled: disF, value: fi.cp, onChange: sf("cp") })) : null,
         h(Field, { T, label: "Cliente anterior" }, h(Sel, { T, vacioTxt: false, value: fi.cliente_anterior, onChange: sf("cliente_anterior"), options: ANTERIOR })),
         h(Field, { T, label: "Prefiere contacto por" }, h(Sel, { T, vacioTxt: false, value: fi.preferencia_contacto, onChange: sf("preferencia_contacto"), options: PREFERENCIA })),
-        h(Field, { T, label: "Observaciones del cliente", span: 2 }, h(Txt, { T, rows: 2, value: fi.observaciones, onChange: sf("observaciones") }))),
+        h(Field, { T, label: "Peticiones especiales (lo que pide el cliente)", span: 2 }, h(Txt, { T, disabled: !editable, rows: 3, value: op.peticiones_especiales, onChange: so("peticiones_especiales") }))),
       !d.ficha ? h("div", { style: { fontSize: "12px", color: T.inkFaint, marginTop: "8px" } }, "Oportunidad sin ficha (anónima). Si rellenas el nombre y guardas, se crea la ficha.") : null,
       d.ficha && !bcManda ? h("div", { style: { marginTop: "12px", borderTop: `1px solid ${T.border}`, paddingTop: "12px" } },
         h("div", { style: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" } },
