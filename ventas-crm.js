@@ -54,6 +54,8 @@
   // porque el blanco no llega al contraste mínimo de lectura (2,7 frente a 6,1). En tema claro el texto
   // principal es el gris secundario #37424A. Fondos y bordes siguen el tema claro/oscuro del cockpit.
   const MARCA = { principal: "#E98300", secundario: "#37424A", complementario: "#878800", negro: "#1E1E1E" };
+  // Tipografía (Manual de marca, 1.5): la corporativa es Trade Gothic LT, pero para la web el manual indica Arial.
+  const FMARCA = { display: "Arial, Helvetica, sans-serif", body: "Arial, Helvetica, sans-serif", mono: "Arial, Helvetica, sans-serif" };
   const esOscuro = (T) => { const m = /^#?([0-9a-f]{6})$/i.exec(T.bg || ""); if (!m) return false; const n = parseInt(m[1], 16); return ((n >> 16) + ((n >> 8) & 255) + (n & 255)) / 3 < 100; };
   const conMarca = (T) => esOscuro(T)
     ? { ...T, rust: MARCA.principal, rustDark: "#C96F00", rustGlow: "#F5A040", onRust: MARCA.negro }
@@ -241,7 +243,7 @@
 
   // ================= vista principal =================
   function VentasView(props) {
-    const T = conMarca(props.T || T0), F = props.F || F0;
+    const T = conMarca(props.T || T0), F = FMARCA;
     const [cat, setCat] = useState(null);
     const [ops, setOps] = useState([]);
     const [err, setErr] = useState("");
