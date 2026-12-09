@@ -68,11 +68,12 @@
     ambar: { bg: "#FEF1E1", bd: "#F2C48D", fg: "#B45309" }, violeta: { bg: "#F2E9FB", bd: "#D8C3F5", fg: "#6D28D9" },
     verde: { bg: "#D7EFDA", bd: "#AED8B5", fg: "#1F5E2A" }, rojo: { bg: "#FDECEC", bd: "#F5B5B5", fg: "#B42318" },
   };
-  // Fases de frío a caliente (Jose 09/12/2026): azules → verde agua → amarillos → naranjas → coral (compromiso).
+  // Fases de frío a caliente (Jose 09/12/2026): azules → amarillos → naranjas → coral (compromiso).
+  // Cualificada en azul intenso, no verde, para no confundirla con Ganada (Jose 09/12/2026).
   // Ganada verde, Perdida gris oscuro, Aplazada gris claro.
   Object.assign(CH, {
     f1: { bg: "#DCEBFB", bd: "#C3DBF6", fg: "#1D4E89" }, f2: { bg: "#B9D8F7", bd: "#9CC6F1", fg: "#174A7C" },
-    f3: { bg: "#BFE8E2", bd: "#9FD9D0", fg: "#0F5E55" }, f4: { bg: "#FCEFB4", bd: "#F3DE85", fg: "#7A5B00" },
+    f3: { bg: "#8FBCEB", bd: "#6FA6E0", fg: "#0F3B66" }, f4: { bg: "#FCEFB4", bd: "#F3DE85", fg: "#7A5B00" },
     f5: { bg: "#FDD9A8", bd: "#F7C07A", fg: "#8A4B00" }, f6: { bg: "#F9B97A", bd: "#F09E4F", fg: "#6E3000" },
     f7: { bg: "#F4A08A", bd: "#EA8468", fg: "#6E1A05" }, fg: { bg: "#CDEBD0", bd: "#A9D8AF", fg: "#1F5E2A" },
     fp: { bg: "#5B6670", bd: "#4A545D", fg: "#FFFFFF" }, fa: { bg: "#E6E9ED", bd: "#D3D8DE", fg: "#556274" },
@@ -772,10 +773,12 @@
   // Editables en la ficha. La fase, la próxima acción y los datos de compromiso y cierre cambian solo con una actividad.
   const CAMPOS_OP = ["responsable_email", "centro_responsable_id", "centro_origen_id", "canal_id", "campana_id", "horizonte_id", "fecha_entrada",
     "presupuesto_cliente", "financiacion", "entrega_usado", "peticiones_especiales", "observaciones",
-    "importe_previsto", "vehiculo_elegido_txt", "fecha_prevista_factura", "fecha_reactivacion"];
+    "importe_previsto", "vehiculo_elegido_txt", "fecha_prevista_factura", "fecha_reactivacion",
+    // Corrección de datos ya registrados (Jose 09/12/2026): quien puede editar la oportunidad; queda en el historial.
+    "fecha_compromiso", "importe_compromiso", "vehiculo_modelo_id", "tipo_vehiculo_id", "fecha_real_factura", "importe_final", "fecha_perdida", "motivo_perdida_id"];
   const CAMPOS_FICHA = ["tipo_cliente", "nombre", "persona_contacto", "telefono", "telefono2", "email", "nif", "localidad", "provincia", "cp", "cliente_anterior", "preferencia_contacto"]; // ventas_ficha.observaciones: sin uso en pantalla (decisión de Jose 09/12)
   const NUM = ["presupuesto_cliente", "importe_previsto", "importe_compromiso", "importe_final"];
-  const IDS = ["fase_id", "centro_responsable_id", "centro_origen_id", "canal_id", "campana_id", "horizonte_id", "accion_siguiente_id", "motivo_perdida_id"];
+  const IDS = ["fase_id", "vehiculo_modelo_id", "tipo_vehiculo_id", "centro_responsable_id", "centro_origen_id", "canal_id", "campana_id", "horizonte_id", "accion_siguiente_id", "motivo_perdida_id"];
   const BOOL = ["financiacion", "entrega_usado"];
   const TS = ["fecha_entrada", "fecha_proxima_accion"];
   // Valor del formulario → valor para la base de datos
@@ -952,15 +955,22 @@
                 atrasada ? h("span", { style: { color: T.danger, fontWeight: 700 } }, " atrasada") : null),
           h("div", { style: { fontSize: "11.5px", color: T.inkFaint, marginTop: "-4px" } }, "Se cambia registrando una actividad."),
           h(Titulo, { T }, "Compromiso y cierre"),
-          hayCompromiso || fa.compromiso || fa.tipo === "ganada" ? h(React.Fragment, null,
-            ro("Fecha señal · precio pactado", o.fecha_compromiso || o.importe_compromiso != null ? h(React.Fragment, null, fFecha(o.fecha_compromiso) + " · ", h("b", null, eur(o.importe_compromiso))) : null),
-            ro("Modelo exacto · tipo", o.vehiculo_modelo_id || o.tipo_vehiculo_id ? h(React.Fragment, null, (nombreModelo(cat, o.vehiculo_modelo_id) || "—") + " · ", h("b", null, cat.nom(o.tipo_vehiculo_id))) : null))
+          hayCompromiso || fa.compromiso || fa.tipo === "ganada" ? h(Grid, { min: 110 },
+            h(Field, { T, label: "Fecha señal" }, h(Txt, { T, disabled: dis, type: "date", value: op.fecha_compromiso, onChange: so("fecha_compromiso") })),
+            h(Field, { T, label: "Precio pactado (€)" }, h("span", { "data-ventas-precio-ficha": "1" }, h(Txt, { T, disabled: dis, type: "number", value: op.importe_compromiso, onChange: so("importe_compromiso") }))),
+            h(Field, { T, label: "Modelo exacto" }, h(Sel, { T, disabled: dis, value: op.vehiculo_modelo_id, onChange: so("vehiculo_modelo_id"), options: cat.modelos.filter((m) => m.activo || String(m.id) === String(op.vehiculo_modelo_id)).map((m) => [m.id, nombreModelo(cat, m.id)]) })),
+            h(Field, { T, label: "Tipo de vehículo" }, h(Sel, { T, disabled: dis, value: op.tipo_vehiculo_id, onChange: so("tipo_vehiculo_id"), options: cat.ops("estado_vehiculo", op.tipo_vehiculo_id) })))
             : h("div", { style: { fontSize: "12.5px", color: T.inkFaint } }, "Sin compromiso de compra todavía. Se rellena al pasar a «Compromiso de compra» desde una actividad."),
           h(Field, { T, label: "Detalle del vehículo" }, h(Txt, { T, disabled: dis, value: op.vehiculo_elegido_txt, onChange: so("vehiculo_elegido_txt"), placeholder: "Versión, color, extras" })),
           ro("Producto BC", o.vehiculo_bc_no || h("span", { style: { color: T.inkFaint } }, "(cuando BC esté conectado)")),
           h(Field, { T, label: "Fecha prevista factura" }, h(Txt, { T, disabled: dis, type: "date", value: op.fecha_prevista_factura, onChange: so("fecha_prevista_factura") })),
-          fa.tipo === "ganada" || o.fecha_real_factura ? ro("Factura · importe final", fFecha(o.fecha_real_factura) + " · " + eur(o.importe_final)) : null,
-          fa.tipo === "perdida" || o.motivo_perdida_id ? ro("Pérdida · motivo", fFecha(o.fecha_perdida) + " · " + cat.nom(o.motivo_perdida_id)) : null,
+          fa.tipo === "ganada" || o.fecha_real_factura ? h(Grid, { min: 110 },
+            h(Field, { T, label: "Fecha real factura" }, h(Txt, { T, disabled: dis, type: "date", value: op.fecha_real_factura, onChange: so("fecha_real_factura") })),
+            h(Field, { T, label: "Importe final (€)" }, h(Txt, { T, disabled: dis, type: "number", value: op.importe_final, onChange: so("importe_final") }))) : null,
+          fa.tipo === "perdida" || o.motivo_perdida_id ? h(Grid, { min: 110 },
+            h(Field, { T, label: "Fecha de pérdida" }, h(Txt, { T, disabled: dis, type: "date", value: op.fecha_perdida, onChange: so("fecha_perdida") })),
+            h(Field, { T, label: "Motivo de pérdida" }, h(Sel, { T, disabled: dis, value: op.motivo_perdida_id, onChange: so("motivo_perdida_id"), options: cat.ops("motivo_perdida", op.motivo_perdida_id) }))) : null,
+          (hayCompromiso || ["ganada", "perdida"].includes(fa.tipo)) && editable ? h("div", { style: { fontSize: "11.5px", color: T.inkFaint } }, "Corregir estos datos queda registrado en el historial.") : null,
           !bcManda && (fa.compromiso || fa.tipo === "abierta") ? h("div", { style: { fontSize: "12px", color: T.warn } }, "Para «Facturada» (Ganada) la ficha debe estar vinculada con BC (bloque Cliente).") : null),
         // 3. Cliente
         h(BloqueCliente, { ctx, d, fi, sf, op, so, editable, bcManda, recargar: cargar, setErr }),

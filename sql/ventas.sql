@@ -327,6 +327,17 @@ begin
     if new.importe_compromiso is null then
       raise exception '%: falta el precio de venta pactado', f.nombre; end if;
   end if;
+  -- 5 bis. Corrección posterior (Jose 09/12/2026): en Compromiso o Ganada se pueden corregir los datos
+  -- (quien puede editar la oportunidad; queda en ventas_historial), pero no dejarlos vacíos.
+  if tg_op = 'UPDATE' and not entra and (f.compromiso or f.tipo = 'ganada') then
+    if (old.fecha_compromiso is not null and new.fecha_compromiso is null)
+       or (old.vehiculo_modelo_id is not null and new.vehiculo_modelo_id is null)
+       or (old.tipo_vehiculo_id is not null and new.tipo_vehiculo_id is null)
+       or (old.importe_compromiso is not null and new.importe_compromiso is null) then
+      raise exception '%: la fecha de la señal, el modelo, el tipo y el precio pactado no se pueden dejar vacíos', f.nombre; end if;
+    if f.tipo = 'ganada' and new.fecha_real_factura is null then
+      raise exception 'Ganada: la fecha real de factura no se puede dejar vacía'; end if;
+  end if;
   -- 6. Ganada: factura real y ficha vinculada a un cliente que ya está en bc_clientes (D-13, D-55, D-56)
   if f.tipo = 'ganada' and entra then
     if new.fecha_real_factura is null then
