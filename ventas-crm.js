@@ -47,13 +47,17 @@
   const T0 = { bg: "#F5F7FB", bgAlt: "#EAEFF6", surface: "#FFFFFF", ink: "#0F1B2E", inkSoft: "#5B6B82", inkFaint: "#8B98AB", rust: "#3B5BFF", rustDark: "#2A44D6", border: "#E4E9F1", borderHi: "#CBD5E6", warn: "#B45309", danger: "#DC2626", ok: "#2A5F2E" };
   const F0 = { display: "'Manrope', system-ui, sans-serif", body: "'Manrope', system-ui, sans-serif", mono: "'JetBrains Mono', ui-monospace, monospace" };
 
-  // Colores corporativos AC-LLAR (naranja del logo). El módulo conserva fondos, textos y bordes del tema
-  // del cockpit (claro/oscuro) y solo cambia el color de acento a naranja.
-  const MARCA = "#FE7802";
+  // Colores corporativos AC-LLAR (Manual básico de marca, 1.4):
+  //   principal  Pantone 144 C  #E98300 · secundario Pantone 432 C #37424A
+  //   complementario Pantone 582 C #878800 · B/N Pantone Black C #1E1E1E
+  // El naranja principal es el acento (botones, pestañas, selecciones). Sobre naranja se escribe en #1E1E1E,
+  // porque el blanco no llega al contraste mínimo de lectura (2,7 frente a 6,1). En tema claro el texto
+  // principal es el gris secundario #37424A. Fondos y bordes siguen el tema claro/oscuro del cockpit.
+  const MARCA = { principal: "#E98300", secundario: "#37424A", complementario: "#878800", negro: "#1E1E1E" };
   const esOscuro = (T) => { const m = /^#?([0-9a-f]{6})$/i.exec(T.bg || ""); if (!m) return false; const n = parseInt(m[1], 16); return ((n >> 16) + ((n >> 8) & 255) + (n & 255)) / 3 < 100; };
   const conMarca = (T) => esOscuro(T)
-    ? { ...T, rust: MARCA, rustDark: "#E8640A", rustGlow: "#FF9A40", onRust: "#0E1420" }   // texto oscuro sobre naranja (contraste 6,9)
-    : { ...T, rust: "#C2540A", rustDark: "#A84808", rustGlow: MARCA, onRust: "#FFFFFF" };  // naranja oscurecido para texto blanco (contraste 4,6)
+    ? { ...T, rust: MARCA.principal, rustDark: "#C96F00", rustGlow: "#F5A040", onRust: MARCA.negro }
+    : { ...T, ink: MARCA.secundario, rust: MARCA.principal, rustDark: "#C96F00", rustGlow: "#F5A040", onRust: MARCA.negro };
 
   // Colores de fase por tipo (fondo, borde, texto) — mismos tonos que los chips del taller.
   const CH = {
@@ -302,7 +306,7 @@
     const altoLista = "calc((100vh - 260px) / 3)";
     return h("div", { style: { fontFamily: F.body, color: T.ink } },
       h("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px", marginBottom: "10px" } },
-        h("div", { style: { fontSize: "18px", fontWeight: 800, marginRight: "4px", borderLeft: `4px solid ${MARCA}`, paddingLeft: "8px" } }, "Ventas"),
+        h("div", { style: { fontSize: "18px", fontWeight: 800, marginRight: "4px", borderLeft: `4px solid ${MARCA.principal}`, paddingLeft: "8px" } }, "Ventas"),
         h("div", { role: "tablist", style: { display: "flex", gap: "4px" } }, tabBtn("agenda", "Agenda"), tabBtn("buscar", "Buscar")),
         h("div", { style: { flex: "1 1 200px", minWidth: "160px" } }, h(Txt, { T, value: texto, onChange: setTexto, placeholder: vista === "buscar" ? "Buscar: nombre, teléfono, correo, modelo, nº…" : "Filtrar…" })),
         filtroSel(filtro.resp, "Responsable: todos", (v) => setFiltro({ ...filtro, resp: v || "" }), [["__yo", "Mías"], ...responsables.map((e) => [e, e])]),
