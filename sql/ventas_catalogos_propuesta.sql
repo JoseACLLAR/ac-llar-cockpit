@@ -3,7 +3,6 @@
 -- Valores iniciales de catálogos · SOLO SANDBOX
 -- Estado: PENDIENTE DE AUDITAR (D-50). Proceden del Diccionario V2.0 §6.3-§6.5.
 -- No aplicar en producción hasta que Jose confirme los valores.
--- Discrepancia abierta: «Alquiler» frente a «Exalquiler» en estado del vehículo.
 -- Solo INSERT en tablas ventas_ nuevas. Ejecutar después de sql/ventas.sql.
 -- ======================================================================
 
@@ -51,9 +50,10 @@ select c.id, v.nombre, v.orden
 -- Acciones comerciales (D-47). «Esperar decisión» y «Reactivar más adelante» no valen como actividad.
 -- 09/12/2026 (Jose): añadida «Dar por perdida»; fuera «Preparar oferta», «Concertar prueba», «Realizar prueba», «Seguimiento oferta» y «Concertar visita»
 -- (ya existe «Realizar visita»); «Seguimiento de pedido» pasa a «Realizar pedido». Orden según el proceso de venta.
-insert into public.ventas_accion (nombre, orden, permitir_actividad, permitir_proxima_accion) values
-  ('Llamar',1,true,true),('WhatsApp',2,true,true),('Correo electrónico',3,true,true),
-  ('Enviar información',4,true,true),('Realizar visita',5,true,true),('Valorar vehículo usado',6,true,true),
-  ('Consultar financiación',7,true,true),('Enviar oferta',8,true,true),
-  ('Esperar decisión',9,false,true),('Realizar pedido',10,true,true),('Reactivar más adelante',11,false,true),
-  ('Dar por perdida',12,true,true),('Otros',13,true,true);
+-- Acciones de cierre (Jose 09/12/2026): «Facturada» pasa la oportunidad a Ganada (8) y «Dar por perdida» a Perdida (9).
+insert into public.ventas_accion (nombre, orden, permitir_actividad, permitir_proxima_accion, fase_destino_id) values
+  ('Llamar',1,true,true,null),('WhatsApp',2,true,true,null),('Correo electrónico',3,true,true,null),
+  ('Enviar información',4,true,true,null),('Realizar visita',5,true,true,null),('Valorar vehículo usado',6,true,true,null),
+  ('Consultar financiación',7,true,true,null),('Enviar oferta',8,true,true,null),
+  ('Esperar decisión',9,false,true,null),('Realizar pedido',10,true,true,null),('Facturada',11,true,true,8),
+  ('Reactivar más adelante',12,false,true,null),('Dar por perdida',13,true,true,9),('Otros',14,true,true,null);

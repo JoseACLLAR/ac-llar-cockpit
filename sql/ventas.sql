@@ -4,6 +4,10 @@
 -- Versión: PROPUESTA 0.1 (08/12/2026) · PENDIENTE DE APROBACIÓN POR JOSE
 -- 09/12/2026 (Jose): sin ventas_ficha.observaciones; actividades editables (autor o admin), sin «resultado»
 --   y con valoración del contacto (positivo / indeterminado / negativo → próxima acción «Dar por perdida»).
+-- 09/12/2026 noche (Jose, propuesta v3): la fase solo cambia registrando una actividad; criterios por fase;
+--   Compromiso de compra exige señal, modelo exacto, tipo de vehículo y precio pactado; acciones de cierre
+--   «Facturada» (→ Ganada) y «Dar por perdida» (→ Perdida); próxima acción obligatoria; Aplazada 5 %;
+--   enlaces preparados con BC (vehiculo_bc_no, oferta_bc_no); objetivos de dirección (ventas_objetivo).
 -- Base: Diccionario de datos V2.0 (aprobado 07/12/2026)
 --
 -- Dónde se ejecuta: SOLO en el sandbox «AC-LLAR Sandbox CRM» (SQL Editor),
@@ -70,6 +74,8 @@ create table public.ventas_fase (
   orden integer not null,
   probabilidad numeric(5,2),            -- puntos porcentuales 0-100 (pendiente 4)
   tipo text not null,
+  criterio text,                        -- criterio para estar en la fase (Análisis funcional §3)
+  compromiso boolean default false not null,   -- fase de señal: cuenta como objetivo conseguido
   activo boolean default true not null,
   constraint ventas_fase_pkey primary key (id),
   constraint ventas_fase_nombre_key unique (nombre),
@@ -116,23 +122,26 @@ create table public.ventas_accion (
   activo boolean default true not null,
   permitir_actividad boolean default true not null,
   permitir_proxima_accion boolean default true not null,
+  fase_destino_id smallint,             -- acción de cierre: al registrarla la oportunidad pasa a esta fase
   constraint ventas_accion_pkey primary key (id),
-  constraint ventas_accion_nombre_key unique (nombre)
+  constraint ventas_accion_nombre_key unique (nombre),
+  constraint ventas_accion_fase_fkey foreign key (fase_destino_id) references public.ventas_fase(id)
 );
 
 -- Fases (D-41): confirmadas, se cargan aquí. El resto de catálogos están
 -- sin auditar (D-50) y van en sql/ventas_catalogos_propuesta.sql (solo sandbox).
-insert into public.ventas_fase (id, nombre, orden, probabilidad, tipo) values
-  (1,  'Nueva',                1,    5, 'abierta'),
-  (2,  'En exploración',       2,   15, 'abierta'),
-  (3,  'Cualificada',          3,   35, 'abierta'),
-  (4,  'Negociación I',        4,   45, 'abierta'),
-  (5,  'Negociación II',       5,   60, 'abierta'),
-  (6,  'Negociación III',      6,   75, 'abierta'),
-  (7,  'Compromiso de compra', 7,   95, 'abierta'),
-  (8,  'Ganada',               8,  100, 'ganada'),
-  (9,  'Perdida',              9,    0, 'perdida'),
-  (10, 'Aplazada',            10, null, 'aplazada');
+-- Aplazada: 5 % (Jose 09/12/2026). Compromiso de compra = el cliente ha dado señal.
+insert into public.ventas_fase (id, nombre, orden, probabilidad, tipo, compromiso, criterio) values
+  (1,  'Nueva',                1,    5, 'abierta',  false, 'Interés registrado, pendiente de valorar'),
+  (2,  'En exploración',       2,   15, 'abierta',  false, 'Posible compra; necesidades o viabilidad inciertas'),
+  (3,  'Cualificada',          3,   35, 'abierta',  false, 'Intención y viabilidad razonables; necesidades conocidas'),
+  (4,  'Negociación I',        4,   45, 'abierta',  false, 'Interés concreto en uno o varios vehículos; empieza a valorar condiciones económicas'),
+  (5,  'Negociación II',       5,   60, 'abierta',  false, 'Alternativas reducidas; negocia precio, financiación, usado u otras condiciones'),
+  (6,  'Negociación III',      6,   75, 'abierta',  false, 'Vehículo prácticamente decidido; últimas condiciones por formalizar'),
+  (7,  'Compromiso de compra', 7,   95, 'abierta',  true, 'El cliente ha dado señal; reserva o pedido formalizado'),
+  (8,  'Ganada',               8,  100, 'ganada',   false, 'Vehículo facturado'),
+  (9,  'Perdida',              9,    0, 'perdida',  false, 'Sin venta; motivo obligatorio'),
+  (10, 'Aplazada',            10,    5, 'aplazada', false, 'Compra pospuesta; reactivación obligatoria');
 
 
 -- ----------------------------------------------------------------------
@@ -209,11 +218,15 @@ create table public.ventas_oportunidad (
   importe_previsto numeric(12,2),
   fecha_compromiso date,
   importe_compromiso numeric(12,2),
-  vehiculo_elegido_txt text,
+  vehiculo_elegido_txt text,            -- detalle del vehículo (opcional)
+  vehiculo_modelo_id bigint,            -- marca y modelo exacto (obligatorio en Compromiso de compra)
+  tipo_vehiculo_id bigint,              -- lista «estado_vehiculo» (Nuevo, Alquiler, Ocasión, Gestión de venta)
+  vehiculo_bc_no text,                  -- nº de producto en BC cuando se sincronice el stock (solo lectura)
   fecha_prevista_factura date,
   fecha_real_factura date,
   importe_final numeric(12,2),
   motivo_perdida_id bigint,
+  fecha_perdida date,
   anulada boolean default false not null,
   created_at timestamptz default now() not null,
   created_by text not null,
@@ -229,7 +242,9 @@ create table public.ventas_oportunidad (
   constraint ventas_oportunidad_cresp_fkey foreign key (centro_responsable_id) references public.ventas_catalogo(id),
   constraint ventas_oportunidad_horizonte_fkey foreign key (horizonte_id) references public.ventas_catalogo(id),
   constraint ventas_oportunidad_motivo_fkey foreign key (motivo_perdida_id) references public.ventas_catalogo(id),
-  constraint ventas_oportunidad_accion_fkey foreign key (accion_siguiente_id) references public.ventas_accion(id)
+  constraint ventas_oportunidad_accion_fkey foreign key (accion_siguiente_id) references public.ventas_accion(id),
+  constraint ventas_oportunidad_modelo_fkey foreign key (vehiculo_modelo_id) references public.ventas_modelo(id),
+  constraint ventas_oportunidad_tipoveh_fkey foreign key (tipo_vehiculo_id) references public.ventas_catalogo(id)
 );
 create index ventas_oportunidad_ficha_idx on public.ventas_oportunidad (ficha_id);
 create index ventas_oportunidad_fase_idx on public.ventas_oportunidad (fase_id);
@@ -245,10 +260,17 @@ create function public.ventas_oportunidad_reglas()
  set search_path to 'public'
 as $$
 declare
-  v_tipo text;
+  f record;
   v_bc text;
+  entra boolean;
 begin
   new.responsable_email := lower(nullif(trim(new.responsable_email), ''));
+
+  -- La fase solo cambia registrando una actividad (Jose 09/12/2026). El alta puede fijar la fase inicial.
+  if tg_op = 'UPDATE' and old.fase_id is distinct from new.fase_id
+     and coalesce(current_setting('ventas.cambio_fase', true), '') <> 'actividad' then
+    raise exception 'La fase solo se cambia registrando una actividad';
+  end if;
 
   -- Cada id de catálogo debe ser de su lista
   if new.canal_id is not null and not public.ventas_catalogo_es(new.canal_id, 'canal') then
@@ -263,26 +285,50 @@ begin
     raise exception 'horizonte_id no es de la lista horizonte'; end if;
   if new.motivo_perdida_id is not null and not public.ventas_catalogo_es(new.motivo_perdida_id, 'motivo_perdida') then
     raise exception 'motivo_perdida_id no es de la lista motivo_perdida'; end if;
+  if new.tipo_vehiculo_id is not null and not public.ventas_catalogo_es(new.tipo_vehiculo_id, 'estado_vehiculo') then
+    raise exception 'tipo_vehiculo_id no es de la lista de tipos de vehículo'; end if;
   if new.accion_siguiente_id is not null and not exists (
        select 1 from public.ventas_accion a where a.id = new.accion_siguiente_id and a.permitir_proxima_accion) then
     raise exception 'La acción elegida no se permite como próxima acción'; end if;
 
   if new.anulada then return new; end if;   -- una anulada no se valida
 
-  select f.tipo into v_tipo from public.ventas_fase f where f.id = new.fase_id;
+  select * into f from public.ventas_fase where id = new.fase_id;
+  entra := (tg_op = 'INSERT' or old.fase_id is distinct from new.fase_id);
+
+  -- Al salir de Perdida se borra la fecha de pérdida
+  if f.tipo <> 'perdida' then new.fecha_perdida := null; end if;
 
   -- 1. Activa: responsable, próxima acción y fecha (D-14)
-  if v_tipo = 'abierta' and (new.responsable_email is null or new.accion_siguiente_id is null
+  if f.tipo = 'abierta' and (new.responsable_email is null or new.accion_siguiente_id is null
                              or new.fecha_proxima_accion is null) then
     raise exception 'Oportunidad activa: faltan responsable, próxima acción o su fecha';
   end if;
-  -- 2. Aplazada: fecha de reactivación. Perdida: motivo (D-13)
-  if v_tipo = 'aplazada' and new.fecha_reactivacion is null then
+  -- 2. Aplazada: fecha de reactivación (D-13)
+  if f.tipo = 'aplazada' and new.fecha_reactivacion is null then
     raise exception 'Aplazada: falta la fecha de reactivación'; end if;
-  if v_tipo = 'perdida' and new.motivo_perdida_id is null then
-    raise exception 'Perdida: falta el motivo de pérdida'; end if;
-  -- 3. Ganada: factura real y ficha vinculada a un cliente que ya está en bc_clientes (D-13, D-55, D-56)
-  if v_tipo = 'ganada' and (tg_op = 'INSERT' or old.fase_id is distinct from new.fase_id) then
+  -- 3. Perdida: motivo y fecha de pérdida (por defecto, hoy)
+  if f.tipo = 'perdida' then
+    if new.motivo_perdida_id is null then raise exception 'Perdida: falta el motivo de pérdida'; end if;
+    if entra and new.fecha_perdida is null then new.fecha_perdida := current_date; end if;
+  end if;
+  -- 4. Ganada sin pasar por Compromiso (paga todo de golpe): cuenta como compromiso en la fecha de factura
+  if f.tipo = 'ganada' and entra and new.fecha_compromiso is null then
+    new.fecha_compromiso := new.fecha_real_factura;
+  end if;
+  -- 5. Compromiso de compra (y Ganada): señal, modelo exacto, tipo de vehículo y precio pactado (Jose 09/12/2026)
+  if (f.compromiso or f.tipo = 'ganada') and entra then
+    if new.fecha_compromiso is null and f.compromiso then
+      raise exception 'Compromiso de compra: falta la fecha de la señal'; end if;
+    if new.vehiculo_modelo_id is null then
+      raise exception '%: falta la marca y el modelo exacto', f.nombre; end if;
+    if new.tipo_vehiculo_id is null then
+      raise exception '%: falta el tipo de vehículo', f.nombre; end if;
+    if new.importe_compromiso is null then
+      raise exception '%: falta el precio de venta pactado', f.nombre; end if;
+  end if;
+  -- 6. Ganada: factura real y ficha vinculada a un cliente que ya está en bc_clientes (D-13, D-55, D-56)
+  if f.tipo = 'ganada' and entra then
     if new.fecha_real_factura is null then
       raise exception 'Ganada: falta la fecha real de factura'; end if;
     select fi.bc_no into v_bc from public.ventas_ficha fi where fi.id = new.ficha_id;
@@ -390,7 +436,8 @@ begin
     'centro_responsable_id','horizonte_id','peticiones_especiales','presupuesto_cliente',
     'financiacion','entrega_usado','fecha_reactivacion','importe_previsto','fecha_compromiso',
     'importe_compromiso','vehiculo_elegido_txt','fecha_prevista_factura','fecha_real_factura',
-    'importe_final','motivo_perdida_id','anulada','observaciones']
+    'importe_final','motivo_perdida_id','anulada','observaciones',
+    'fecha_perdida','vehiculo_modelo_id','tipo_vehiculo_id','vehiculo_bc_no']
   loop
     if o -> c is distinct from n -> c then
       insert into public.ventas_historial (oportunidad_id, autor_email, campo, valor_anterior, valor_nuevo)
@@ -450,11 +497,16 @@ create table public.ventas_actividad (
   comentario text,
   proxima_accion_id bigint,
   fecha_proxima_accion timestamptz,
+  fase_anterior_id smallint,                      -- fase de la oportunidad al registrar
+  fase_nueva_id smallint,                         -- fase en que la deja (igual = se mantiene)
+  datos_fase jsonb,                               -- datos que pide la fase nueva (señal, modelo, precio, factura, motivo…)
   created_at timestamptz default now() not null,
   constraint ventas_actividad_pkey primary key (id),
   constraint ventas_actividad_op_fkey foreign key (oportunidad_id) references public.ventas_oportunidad(id),
   constraint ventas_actividad_accion_fkey foreign key (accion_id) references public.ventas_accion(id),
   constraint ventas_actividad_proxima_fkey foreign key (proxima_accion_id) references public.ventas_accion(id),
+  constraint ventas_actividad_fant_fkey foreign key (fase_anterior_id) references public.ventas_fase(id),
+  constraint ventas_actividad_fnueva_fkey foreign key (fase_nueva_id) references public.ventas_fase(id),
   constraint ventas_actividad_valoracion_check check (
     (contacto_efectivo and valoracion in ('positivo','indeterminado','negativo'))
     or (not contacto_efectivo and valoracion is null))
@@ -468,7 +520,11 @@ create function public.ventas_actividad_antes()
  language plpgsql
  set search_path to 'public'
 as $$
-declare e text := public.ventas_email(); v_perdida bigint;
+declare
+  e text := public.ventas_email();
+  v_perdida bigint;
+  a_hecha record; a_prox record; f_nueva record;
+  v_fase_actual smallint;
 begin
   if tg_op = 'INSERT' then
     -- Autor real: el usuario conectado. Solo admin puede indicar otro (migración del Excel).
@@ -477,36 +533,63 @@ begin
     end if;
     new.autor_email := lower(new.autor_email);
     new.created_at := now();
+    select o.fase_id into v_fase_actual from public.ventas_oportunidad o where o.id = new.oportunidad_id;
+    new.fase_anterior_id := v_fase_actual;
   else
-    -- Al editar no cambian la oportunidad, el autor ni la fecha de registro.
+    -- Al editar no cambian la oportunidad, el autor, la fecha de registro ni el cambio de fase.
     new.oportunidad_id := old.oportunidad_id;
     new.autor_email := old.autor_email;
     new.created_at := old.created_at;
+    new.fase_anterior_id := old.fase_anterior_id;
+    new.fase_nueva_id := old.fase_nueva_id;
+    new.datos_fase := old.datos_fase;
   end if;
-  -- Valoración del contacto (Jose 09/12/2026): intento = sin valoración.
+
+  select * into a_hecha from public.ventas_accion a where a.id = new.accion_id;
+  if not found or not a_hecha.permitir_actividad then
+    raise exception 'La acción elegida no se permite como actividad'; end if;
+
+  -- Acciones de cierre (Facturada → Ganada, Dar por perdida → Perdida): fijan la fase
+  if tg_op = 'INSERT' then
+    if a_hecha.fase_destino_id is not null then new.fase_nueva_id := a_hecha.fase_destino_id; end if;
+    if new.fase_nueva_id is null then new.fase_nueva_id := new.fase_anterior_id; end if;
+  end if;
+  select * into f_nueva from public.ventas_fase where id = new.fase_nueva_id;
+
+  -- Valoración del contacto (09/12/2026): intento = sin valoración.
   if not new.contacto_efectivo then new.valoracion := null; end if;
   if new.contacto_efectivo and new.valoracion is null then
     raise exception 'Indica cómo fue el contacto: positivo, indeterminado o negativo'; end if;
-  -- «Sí, negativo» lleva aparejada la próxima acción «Dar por perdida»
-  if new.valoracion = 'negativo' and new.proxima_accion_id is null then
+  -- «Sí, negativo» propone la próxima acción «Dar por perdida»
+  if new.valoracion = 'negativo' and new.proxima_accion_id is null and f_nueva.tipo in ('abierta','aplazada') then
     select a.id into v_perdida from public.ventas_accion a where a.nombre = 'Dar por perdida' and a.activo;
-    if v_perdida is not null then
-      new.proxima_accion_id := v_perdida;
-      new.fecha_proxima_accion := coalesce(new.fecha_proxima_accion, now());
+    new.proxima_accion_id := v_perdida;
+  end if;
+
+  -- Próxima acción obligatoria (Jose 09/12/2026), salvo si la oportunidad queda Ganada o Perdida.
+  if f_nueva.tipo in ('ganada','perdida') then
+    null;
+  elsif new.proxima_accion_id is null then
+    if tg_op = 'INSERT' or old.proxima_accion_id is not null then
+      raise exception 'Indica la próxima acción'; end if;
+  else
+    select * into a_prox from public.ventas_accion a where a.id = new.proxima_accion_id;
+    if not found or not a_prox.permitir_proxima_accion then
+      raise exception 'La acción elegida no se permite como próxima acción'; end if;
+    -- Las acciones de cierre no piden fecha: se toma la de hoy para que salgan en la agenda
+    if new.fecha_proxima_accion is null then
+      if a_prox.fase_destino_id is not null then new.fecha_proxima_accion := now();
+      else raise exception 'Indica la fecha de la próxima acción'; end if;
     end if;
   end if;
-  if not exists (select 1 from public.ventas_accion a where a.id = new.accion_id and a.permitir_actividad) then
-    raise exception 'La acción elegida no se permite como actividad'; end if;
-  if new.proxima_accion_id is not null and not exists (
-       select 1 from public.ventas_accion a where a.id = new.proxima_accion_id and a.permitir_proxima_accion) then
-    raise exception 'La acción elegida no se permite como próxima acción'; end if;
   return new;
 end $$;
 
 create trigger ventas_actividad_antes before insert or update on public.ventas_actividad
   for each row execute function public.ventas_actividad_antes();
 
--- Si la actividad indica próxima acción, se copia a la oportunidad, la registre quien la registre
+-- Si la actividad cambia la fase, la cambia en la oportunidad (única vía, Jose 09/12/2026) con los datos
+-- que pide la fase nueva. Si indica próxima acción, se copia a la oportunidad, la registre quien la registre
 -- (decisión de Jose 08/12/2026). El responsable NO cambia.
 -- Solo se copia si es la actividad más reciente de la oportunidad (registrar o editar una antigua no
 -- pisa la próxima acción vigente). Al editar, el cambio queda en ventas_historial (campo «actividad»).
@@ -519,6 +602,8 @@ as $$
 declare
   v_ultima boolean := true;
   txt text;
+  d jsonb;
+  cambia_fase boolean := false;
 begin
   -- Solo manda la actividad más reciente (por fecha): registrar o editar una antigua no pisa la vigente.
   select not exists (select 1 from public.ventas_actividad x
@@ -539,8 +624,31 @@ begin
             (select a.nombre from public.ventas_accion a where a.id = new.accion_id) || ' · ' ||
             case when new.contacto_efectivo then 'contacto ' || new.valoracion else 'intento' end ||
             coalesce(' · ' || new.comentario, ''));
+  else
+    cambia_fase := new.fase_nueva_id is distinct from new.fase_anterior_id;
   end if;
-  if v_ultima and (new.proxima_accion_id is not null or new.fecha_proxima_accion is not null) then
+
+  if cambia_fase then
+    -- Cambio de fase desde la actividad (única vía permitida). Los datos que pide la fase llegan en datos_fase.
+    d := coalesce(new.datos_fase, '{}'::jsonb);
+    perform set_config('ventas.cambio_fase', 'actividad', true);
+    update public.ventas_oportunidad o set
+      fase_id              = new.fase_nueva_id,
+      fecha_compromiso     = coalesce((d ->> 'fecha_compromiso')::date, o.fecha_compromiso),
+      vehiculo_modelo_id   = coalesce((d ->> 'vehiculo_modelo_id')::bigint, o.vehiculo_modelo_id),
+      tipo_vehiculo_id     = coalesce((d ->> 'tipo_vehiculo_id')::bigint, o.tipo_vehiculo_id),
+      importe_compromiso   = coalesce((d ->> 'importe_compromiso')::numeric, o.importe_compromiso),
+      vehiculo_elegido_txt = coalesce(d ->> 'vehiculo_elegido_txt', o.vehiculo_elegido_txt),
+      fecha_real_factura   = coalesce((d ->> 'fecha_real_factura')::date, o.fecha_real_factura),
+      importe_final        = coalesce((d ->> 'importe_final')::numeric, o.importe_final),
+      fecha_perdida        = coalesce((d ->> 'fecha_perdida')::date, o.fecha_perdida),
+      motivo_perdida_id    = coalesce((d ->> 'motivo_perdida_id')::bigint, o.motivo_perdida_id),
+      fecha_reactivacion   = coalesce((d ->> 'fecha_reactivacion')::date, o.fecha_reactivacion),
+      accion_siguiente_id  = case when v_ultima and new.proxima_accion_id is not null then new.proxima_accion_id else o.accion_siguiente_id end,
+      fecha_proxima_accion = case when v_ultima and new.fecha_proxima_accion is not null then new.fecha_proxima_accion else o.fecha_proxima_accion end
+     where o.id = new.oportunidad_id;
+    perform set_config('ventas.cambio_fase', '', true);
+  elsif v_ultima and (new.proxima_accion_id is not null or new.fecha_proxima_accion is not null) then
     update public.ventas_oportunidad o
        set accion_siguiente_id  = coalesce(new.proxima_accion_id, o.accion_siguiente_id),
            fecha_proxima_accion = coalesce(new.fecha_proxima_accion, o.fecha_proxima_accion)
@@ -565,6 +673,7 @@ create table public.ventas_oferta (
   modelo text not null,
   estado_vehiculo_id bigint,
   presupuesto_bc text,                  -- número manual, no se consulta ni escribe en BC
+  oferta_bc_no text,                    -- nº de la oferta de venta en BC cuando se sincronice (solo lectura)
   importe numeric(12,2),                -- con o sin IVA: pendiente
   condiciones text,
   estado text default 'presentada' not null,
@@ -606,8 +715,9 @@ select o.*,
        f.nombre       as fase_nombre,
        f.tipo         as fase_tipo,
        f.probabilidad as fase_probabilidad,
-       case when f.tipo = 'abierta' and not o.anulada
-            then round(coalesce(o.importe_previsto, 0) * f.probabilidad / 100, 2) end as valor_ponderado,
+       -- Ponderado: precio pactado si lo hay, si no el importe previsto; abiertas y aplazadas (09/12/2026)
+       case when f.tipo in ('abierta','aplazada') and not o.anulada
+            then round(coalesce(o.importe_compromiso, o.importe_previsto, 0) * coalesce(f.probabilidad, 0) / 100, 2) end as valor_ponderado,
        (select max(a.fecha) from public.ventas_actividad a
          where a.oportunidad_id = o.id and a.contacto_efectivo)     as ultimo_contacto_efectivo,
        (select max(a.fecha) from public.ventas_actividad a
@@ -857,5 +967,48 @@ revoke all on public.ventas_gestor from anon;
 revoke execute on function public.ventas_es_gestor() from anon;
 
 -- Fin de la sección 10
+
+
+-- ----------------------------------------------------------------------
+-- 11. OBJETIVOS DE DIRECCIÓN (Jose 09/12/2026)
+-- Nº de compromisos de compra previstos por mes y tipo de vehículo. Hoy, de toda
+-- la empresa (centro y responsable vacíos); preparado para centro y comercial.
+-- Leen admin y comercial; escriben admin y gestores.
+-- ----------------------------------------------------------------------
+
+create table public.ventas_objetivo (
+  id bigint generated by default as identity not null,
+  mes date not null,                         -- primer día del mes
+  tipo_vehiculo_id bigint not null,          -- lista «estado_vehiculo» (tipo de vehículo)
+  centro_id bigint,                          -- vacío = toda la empresa (preparado para el futuro)
+  responsable_email text,                    -- vacío = toda la empresa (preparado para el futuro)
+  unidades integer default 0 not null,       -- nº de compromisos de compra previstos
+  created_at timestamptz default now() not null,
+  created_by text not null,
+  updated_at timestamptz default now() not null,
+  updated_by text not null,
+  constraint ventas_objetivo_pkey primary key (id),
+  constraint ventas_objetivo_mes_check check (extract(day from mes) = 1),
+  constraint ventas_objetivo_unidades_check check (unidades >= 0),
+  constraint ventas_objetivo_tipo_fkey foreign key (tipo_vehiculo_id) references public.ventas_catalogo(id),
+  constraint ventas_objetivo_centro_fkey foreign key (centro_id) references public.ventas_catalogo(id),
+  constraint ventas_objetivo_unico unique nulls not distinct (mes, tipo_vehiculo_id, centro_id, responsable_email)
+);
+create trigger ventas_objetivo_sello before insert or update on public.ventas_objetivo
+  for each row execute function public.ventas_sello();
+alter table public.ventas_objetivo enable row level security;
+create policy "ventas_objetivo leer" on public.ventas_objetivo for select to authenticated
+  using ((select public.mi_rol()) in ('admin','comercial'));
+create policy "ventas_objetivo crear" on public.ventas_objetivo for insert to authenticated
+  with check ((select public.mi_rol()) in ('admin'));
+create policy "ventas_objetivo editar" on public.ventas_objetivo for update to authenticated
+  using ((select public.mi_rol()) in ('admin')) with check ((select public.mi_rol()) in ('admin'));
+create policy "ventas_objetivo gestor leer" on public.ventas_objetivo for select to authenticated
+  using ((select public.ventas_es_gestor()));
+create policy "ventas_objetivo gestor crear" on public.ventas_objetivo for insert to authenticated
+  with check ((select public.ventas_es_gestor()));
+create policy "ventas_objetivo gestor editar" on public.ventas_objetivo for update to authenticated
+  using ((select public.ventas_es_gestor())) with check ((select public.ventas_es_gestor()));
+revoke all on public.ventas_objetivo from anon;
 
 -- Fin del bloque 1
