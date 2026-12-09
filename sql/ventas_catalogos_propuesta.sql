@@ -53,11 +53,11 @@ select c.id, v.nombre, v.orden
   join public.ventas_catalogo c on c.lista = 'marca' and c.nombre = v.marca;
 
 -- Acciones comerciales (D-47). «Esperar decisión» y «Reactivar más adelante» no valen como actividad.
--- 09/12/2026 (Jose): fuera «Preparar oferta», «Concertar prueba», «Realizar prueba» y «Concertar visita»
+-- 09/12/2026 (Jose): fuera «Preparar oferta», «Concertar prueba», «Realizar prueba», «Seguimiento oferta» y «Concertar visita»
 -- (ya existe «Realizar visita»); «Seguimiento de pedido» pasa a «Realizar pedido». Orden según el proceso de venta.
 insert into public.ventas_accion (nombre, orden, permitir_actividad, permitir_proxima_accion) values
   ('Llamar',1,true,true),('WhatsApp',2,true,true),('Correo electrónico',3,true,true),
   ('Enviar información',4,true,true),('Realizar visita',5,true,true),('Valorar vehículo usado',6,true,true),
-  ('Consultar financiación',7,true,true),('Enviar oferta',8,true,true),('Seguimiento oferta',9,true,true),
-  ('Esperar decisión',10,false,true),('Realizar pedido',11,true,true),('Reactivar más adelante',12,false,true),
-  ('Otros',13,true,true);
+  ('Consultar financiación',7,true,true),('Enviar oferta',8,true,true),
+  ('Esperar decisión',9,false,true),('Realizar pedido',10,true,true),('Reactivar más adelante',11,false,true),
+  ('Otros',12,true,true);

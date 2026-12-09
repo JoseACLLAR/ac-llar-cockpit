@@ -32,10 +32,10 @@ update public.ventas_catalogo c set orden = v.orden
                ('Se lo está pensando',8),('No interesado actualmente',9)) as v(nombre, orden)
  where c.lista = 'resultado_contacto' and c.nombre = v.nombre;
 
--- 3. ACCIONES: fuera «Preparar oferta», «Concertar prueba», «Realizar prueba» y «Concertar visita»
+-- 3. ACCIONES: fuera «Preparar oferta», «Concertar prueba», «Realizar prueba», «Seguimiento oferta» y «Concertar visita»
 --    («Realizar visita» ya existe); «Seguimiento de pedido» pasa a «Realizar pedido»
 update public.ventas_accion set activo = false
- where nombre in ('Preparar oferta', 'Concertar prueba', 'Realizar prueba', 'Concertar visita');
+ where nombre in ('Preparar oferta', 'Concertar prueba', 'Realizar prueba', 'Seguimiento oferta', 'Concertar visita');
 update public.ventas_accion set nombre = 'Realizar pedido'
  where nombre = 'Seguimiento de pedido'
    and not exists (select 1 from public.ventas_accion where nombre = 'Realizar pedido');
@@ -44,8 +44,8 @@ update public.ventas_accion set nombre = 'Realizar pedido'
 update public.ventas_accion a set orden = v.orden
   from (values ('Llamar',1),('WhatsApp',2),('Correo electrónico',3),('Enviar información',4),
                ('Realizar visita',5),('Valorar vehículo usado',6),('Consultar financiación',7),
-               ('Enviar oferta',8),('Seguimiento oferta',9),('Esperar decisión',10),
-               ('Realizar pedido',11),('Reactivar más adelante',12),('Otros',13)) as v(nombre, orden)
+               ('Enviar oferta',8),('Esperar decisión',9),
+               ('Realizar pedido',10),('Reactivar más adelante',11),('Otros',12)) as v(nombre, orden)
  where a.nombre = v.nombre;
 update public.ventas_accion set orden = 90 + orden where not activo and orden < 90;
 
