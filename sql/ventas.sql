@@ -2,6 +2,7 @@
 -- CRM de ventas AC-LLAR · sql/ventas.sql
 -- BLOQUE 1: catálogos, fichas, oportunidades, actividades, ofertas e historial
 -- Versión: PROPUESTA 0.1 (08/12/2026) · PENDIENTE DE APROBACIÓN POR JOSE
+-- 09/12/2026: quitada la columna ventas_ficha.observaciones (sin uso; decisión de Jose).
 -- Base: Diccionario de datos V2.0 (aprobado 07/12/2026)
 --
 -- Dónde se ejecuta: SOLO en el sandbox «AC-LLAR Sandbox CRM» (SQL Editor),
@@ -151,7 +152,6 @@ create table public.ventas_ficha (
   cp text,
   cliente_anterior text default 'desconocido' not null,
   preferencia_contacto text default 'desconocido' not null,
-  observaciones text,
   bc_no text,                    -- enlace a bc_clientes.no (sin clave foránea)
   crm_cliente_id uuid,           -- enlace a crm_clientes.id (sin clave foránea)
   vinculado_bc_at timestamptz,

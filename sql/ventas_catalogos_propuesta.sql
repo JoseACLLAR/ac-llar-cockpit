@@ -19,17 +19,19 @@ select v.lista, v.nombre, v.orden
   ('canal','Instagram',9),('canal','Otro',10),
   ('campana','Sin campaña / orgánico',1),('campana','Puertas Abiertas',2),('campana','Feria Caravaning Valencia',3),
   ('campana','Salón Internacional Caravaning Barcelona',4),('campana','Benidays',5),
-  ('estado_vehiculo','Nuevo',1),('estado_vehiculo','Ocasión',2),('estado_vehiculo','Exalquiler',3),
-  ('estado_vehiculo','Gestión de venta',4),   -- 09/12/2026: Jose quita «Indiferente» y «Desconocido»
+  -- 09/12/2026 (Jose): sin «Indiferente» ni «Desconocido»; «Exalquiler» pasa a «Alquiler», detrás de Nuevo
+  ('estado_vehiculo','Nuevo',1),('estado_vehiculo','Alquiler',2),('estado_vehiculo','Ocasión',3),
+  ('estado_vehiculo','Gestión de venta',4),
   ('carroceria','Camper',1),('carroceria','Capuchina',2),('carroceria','Perfilada',3),('carroceria','Integral',4),
   ('carroceria','Urban Van',5),('carroceria','Caravana',6),
   ('distribucion','Literas',1),('distribucion','Camas gemelas',2),('distribucion','Cama central',3),
   ('distribucion','Cama transversal',4),('distribucion','Cama francesa',5),('distribucion','Cama basculante',6),
   ('distribucion','Otra',7),
+  -- 09/12/2026 (Jose): se añade «Se lo está pensando»; orden según el proceso de venta
   ('resultado_contacto','Contactado',1),('resultado_contacto','No responde',2),('resultado_contacto','Solicita información',3),
-  ('resultado_contacto','Solicita oferta',4),('resultado_contacto','Visita concertada',5),
-  ('resultado_contacto','Pendiente financiación',6),('resultado_contacto','Pendiente valoración vehículo',7),
-  ('resultado_contacto','No interesado actualmente',8),
+  ('resultado_contacto','Visita concertada',4),('resultado_contacto','Pendiente valoración vehículo',5),
+  ('resultado_contacto','Pendiente financiación',6),('resultado_contacto','Solicita oferta',7),
+  ('resultado_contacto','Se lo está pensando',8),('resultado_contacto','No interesado actualmente',9),
   ('motivo_perdida','Precio',1),('motivo_perdida','Financiación',2),('motivo_perdida','Competencia',3),
   ('motivo_perdida','No responde',4),('motivo_perdida','Sin disponibilidad',5),('motivo_perdida','Otro',6)
   ) as v(lista, nombre, orden);
@@ -51,10 +53,11 @@ select c.id, v.nombre, v.orden
   join public.ventas_catalogo c on c.lista = 'marca' and c.nombre = v.marca;
 
 -- Acciones comerciales (D-47). «Esperar decisión» y «Reactivar más adelante» no valen como actividad.
+-- 09/12/2026 (Jose): fuera «Preparar oferta», «Concertar prueba», «Realizar prueba» y «Concertar visita»
+-- (ya existe «Realizar visita»); «Seguimiento de pedido» pasa a «Realizar pedido». Orden según el proceso de venta.
 insert into public.ventas_accion (nombre, orden, permitir_actividad, permitir_proxima_accion) values
-  ('Llamar',1,true,true),('Enviar información',2,true,true),('Preparar oferta',3,true,true),
-  ('Enviar oferta',4,true,true),('Seguimiento oferta',5,true,true),('Concertar visita',6,true,true),
-  ('Concertar prueba',7,true,true),('Consultar financiación',8,true,true),('Valorar vehículo usado',9,true,true),
-  ('Esperar decisión',10,false,true),('Reactivar más adelante',11,false,true),('WhatsApp',12,true,true),
-  ('Correo electrónico',13,true,true),('Realizar visita',14,true,true),('Realizar prueba',15,true,true),
-  ('Seguimiento de pedido',16,true,true),('Otros',17,true,true);
+  ('Llamar',1,true,true),('WhatsApp',2,true,true),('Correo electrónico',3,true,true),
+  ('Enviar información',4,true,true),('Realizar visita',5,true,true),('Valorar vehículo usado',6,true,true),
+  ('Consultar financiación',7,true,true),('Enviar oferta',8,true,true),('Seguimiento oferta',9,true,true),
+  ('Esperar decisión',10,false,true),('Realizar pedido',11,true,true),('Reactivar más adelante',12,false,true),
+  ('Otros',13,true,true);
