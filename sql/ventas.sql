@@ -2,7 +2,8 @@
 -- CRM de ventas AC-LLAR · sql/ventas.sql
 -- BLOQUE 1: catálogos, fichas, oportunidades, actividades, ofertas e historial
 -- Versión: PROPUESTA 0.1 (08/12/2026) · PENDIENTE DE APROBACIÓN POR JOSE
--- 09/12/2026: quitada la columna ventas_ficha.observaciones (sin uso; decisión de Jose).
+-- 09/12/2026 (Jose): sin ventas_ficha.observaciones; actividades editables (autor o admin), sin «resultado»
+--   y con valoración del contacto (positivo / indeterminado / negativo → próxima acción «Dar por perdida»).
 -- Base: Diccionario de datos V2.0 (aprobado 07/12/2026)
 --
 -- Dónde se ejecuta: SOLO en el sandbox «AC-LLAR Sandbox CRM» (SQL Editor),
@@ -86,7 +87,7 @@ create table public.ventas_catalogo (
   constraint ventas_catalogo_lista_nombre_key unique (lista, nombre),
   constraint ventas_catalogo_lista_check check (lista in (
     'centro','marca','horizonte','canal','campana','estado_vehiculo',
-    'carroceria','distribucion','resultado_contacto','motivo_perdida'))
+    'carroceria','distribucion','motivo_perdida'))
 );
 
 -- ¿El id de catálogo pertenece a la lista indicada?
@@ -444,8 +445,8 @@ create table public.ventas_actividad (
   fecha timestamptz default now() not null,       -- modificable (D-27)
   autor_email text not null,
   accion_id bigint not null,
-  resultado_id bigint,
   contacto_efectivo boolean not null,             -- falso = intento (D-14)
+  valoracion text,                                -- si hubo contacto: positivo / indeterminado / negativo (Jose 09/12/2026)
   comentario text,
   proxima_accion_id bigint,
   fecha_proxima_accion timestamptz,
@@ -453,48 +454,93 @@ create table public.ventas_actividad (
   constraint ventas_actividad_pkey primary key (id),
   constraint ventas_actividad_op_fkey foreign key (oportunidad_id) references public.ventas_oportunidad(id),
   constraint ventas_actividad_accion_fkey foreign key (accion_id) references public.ventas_accion(id),
-  constraint ventas_actividad_resultado_fkey foreign key (resultado_id) references public.ventas_catalogo(id),
-  constraint ventas_actividad_proxima_fkey foreign key (proxima_accion_id) references public.ventas_accion(id)
+  constraint ventas_actividad_proxima_fkey foreign key (proxima_accion_id) references public.ventas_accion(id),
+  constraint ventas_actividad_valoracion_check check (
+    (contacto_efectivo and valoracion in ('positivo','indeterminado','negativo'))
+    or (not contacto_efectivo and valoracion is null))
 );
 create index ventas_actividad_op_idx on public.ventas_actividad (oportunidad_id, fecha);
 create index ventas_actividad_autor_idx on public.ventas_actividad (autor_email);
 
+-- Antes de guardar (alta o edición): autor real, validaciones y regla «Sí, negativo».
 create function public.ventas_actividad_antes()
  returns trigger
  language plpgsql
  set search_path to 'public'
 as $$
-declare e text := public.ventas_email();
+declare e text := public.ventas_email(); v_perdida bigint;
 begin
-  -- Autor real: el usuario conectado. Solo admin puede indicar otro (migración del Excel).
-  if e is not null and ((select public.mi_rol()) is distinct from 'admin' or new.autor_email is null) then
-    new.autor_email := e;
+  if tg_op = 'INSERT' then
+    -- Autor real: el usuario conectado. Solo admin puede indicar otro (migración del Excel).
+    if e is not null and ((select public.mi_rol()) is distinct from 'admin' or new.autor_email is null) then
+      new.autor_email := e;
+    end if;
+    new.autor_email := lower(new.autor_email);
+    new.created_at := now();
+  else
+    -- Al editar no cambian la oportunidad, el autor ni la fecha de registro.
+    new.oportunidad_id := old.oportunidad_id;
+    new.autor_email := old.autor_email;
+    new.created_at := old.created_at;
   end if;
-  new.autor_email := lower(new.autor_email);
-  new.created_at := now();
+  -- Valoración del contacto (Jose 09/12/2026): intento = sin valoración.
+  if not new.contacto_efectivo then new.valoracion := null; end if;
+  if new.contacto_efectivo and new.valoracion is null then
+    raise exception 'Indica cómo fue el contacto: positivo, indeterminado o negativo'; end if;
+  -- «Sí, negativo» lleva aparejada la próxima acción «Dar por perdida»
+  if new.valoracion = 'negativo' and new.proxima_accion_id is null then
+    select a.id into v_perdida from public.ventas_accion a where a.nombre = 'Dar por perdida' and a.activo;
+    if v_perdida is not null then
+      new.proxima_accion_id := v_perdida;
+      new.fecha_proxima_accion := coalesce(new.fecha_proxima_accion, now());
+    end if;
+  end if;
   if not exists (select 1 from public.ventas_accion a where a.id = new.accion_id and a.permitir_actividad) then
     raise exception 'La acción elegida no se permite como actividad'; end if;
   if new.proxima_accion_id is not null and not exists (
        select 1 from public.ventas_accion a where a.id = new.proxima_accion_id and a.permitir_proxima_accion) then
     raise exception 'La acción elegida no se permite como próxima acción'; end if;
-  if new.resultado_id is not null and not public.ventas_catalogo_es(new.resultado_id, 'resultado_contacto') then
-    raise exception 'resultado_id no es de la lista resultado_contacto'; end if;
   return new;
 end $$;
 
-create trigger ventas_actividad_antes before insert on public.ventas_actividad
+create trigger ventas_actividad_antes before insert or update on public.ventas_actividad
   for each row execute function public.ventas_actividad_antes();
 
 -- Si la actividad indica próxima acción, se copia a la oportunidad, la registre quien la registre
 -- (decisión de Jose 08/12/2026). El responsable NO cambia.
+-- Solo se copia si es la actividad más reciente de la oportunidad (registrar o editar una antigua no
+-- pisa la próxima acción vigente). Al editar, el cambio queda en ventas_historial (campo «actividad»).
 create function public.ventas_actividad_despues()
  returns trigger
  language plpgsql
  security definer
  set search_path to 'public'
 as $$
+declare
+  v_ultima boolean := true;
+  txt text;
 begin
-  if new.proxima_accion_id is not null or new.fecha_proxima_accion is not null then
+  -- Solo manda la actividad más reciente (por fecha): registrar o editar una antigua no pisa la vigente.
+  select not exists (select 1 from public.ventas_actividad x
+                      where x.oportunidad_id = new.oportunidad_id and x.id <> new.id
+                        and (x.fecha, x.created_at) > (new.fecha, new.created_at)) into v_ultima;
+  if tg_op = 'UPDATE' then
+    if (old.proxima_accion_id is not distinct from new.proxima_accion_id
+        and old.fecha_proxima_accion is not distinct from new.fecha_proxima_accion) then
+      v_ultima := false;   -- no cambió la próxima acción: no se copia nada
+    end if;
+    txt := (select a.nombre from public.ventas_accion a where a.id = old.accion_id) || ' · ' ||
+           case when old.contacto_efectivo then 'contacto ' || old.valoracion else 'intento' end ||
+           coalesce(' · ' || old.comentario, '');
+    insert into public.ventas_historial (oportunidad_id, autor_email, campo, valor_anterior, valor_nuevo)
+    values (new.oportunidad_id, coalesce(public.ventas_email(), 'sistema'), 'actividad',
+            to_char(old.fecha at time zone 'Europe/Madrid', 'DD/MM/YYYY HH24:MI') || ' ' || txt,
+            to_char(new.fecha at time zone 'Europe/Madrid', 'DD/MM/YYYY HH24:MI') || ' ' ||
+            (select a.nombre from public.ventas_accion a where a.id = new.accion_id) || ' · ' ||
+            case when new.contacto_efectivo then 'contacto ' || new.valoracion else 'intento' end ||
+            coalesce(' · ' || new.comentario, ''));
+  end if;
+  if v_ultima and (new.proxima_accion_id is not null or new.fecha_proxima_accion is not null) then
     update public.ventas_oportunidad o
        set accion_siguiente_id  = coalesce(new.proxima_accion_id, o.accion_siguiente_id),
            fecha_proxima_accion = coalesce(new.fecha_proxima_accion, o.fecha_proxima_accion)
@@ -503,7 +549,7 @@ begin
   return null;
 end $$;
 
-create trigger ventas_actividad_despues after insert on public.ventas_actividad
+create trigger ventas_actividad_despues after insert or update on public.ventas_actividad
   for each row execute function public.ventas_actividad_despues();
 
 
@@ -655,10 +701,15 @@ create policy "ventas_op_mod quitar" on public.ventas_oportunidad_modelo for del
 create policy "ventas_historial leer" on public.ventas_historial for select to authenticated
   using ((select public.mi_rol()) in ('admin','comercial'));
 
--- Actividades: leen todos; crean admin y comercial en cualquier oportunidad; no se editan
+-- Actividades: leen todos; crean admin y comercial en cualquier oportunidad.
+-- Editar (Jose 09/12/2026): el autor de la actividad o admin. Sin borrado.
 create policy "ventas_actividad leer" on public.ventas_actividad for select to authenticated
   using ((select public.mi_rol()) in ('admin','comercial'));
 create policy "ventas_actividad crear" on public.ventas_actividad for insert to authenticated
+  with check ((select public.mi_rol()) in ('admin','comercial'));
+create policy "ventas_actividad editar" on public.ventas_actividad for update to authenticated
+  using ((select public.mi_rol()) in ('admin')
+         or ((select public.mi_rol()) in ('comercial') and autor_email = (select public.ventas_email())))
   with check ((select public.mi_rol()) in ('admin','comercial'));
 
 -- Ofertas: admin y comercial leen, crean y editan
@@ -788,6 +839,8 @@ create policy "ventas_actividad gestor leer" on public.ventas_actividad for sele
   using ((select public.ventas_es_gestor()));
 create policy "ventas_actividad gestor crear" on public.ventas_actividad for insert to authenticated
   with check ((select public.ventas_es_gestor()));
+create policy "ventas_actividad gestor editar" on public.ventas_actividad for update to authenticated
+  using ((select public.ventas_es_gestor())) with check ((select public.ventas_es_gestor()));
 
 create policy "ventas_gestor gestor leer" on public.ventas_gestor for select to authenticated
   using ((select public.ventas_es_gestor()));

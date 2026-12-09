@@ -473,43 +473,66 @@
   }
 
   // ================= actividad (seguimiento) =================
-  function ActividadForm({ ctx, op, onHecho }) {
+  // Cómo fue el contacto (Jose 09/12/2026). «Sí, negativo» lleva aparejada la próxima acción «Dar por perdida».
+  const CONTACTO = [["positivo", "Sí, positivo", "verde"], ["indeterminado", "Sí, indeterminado", "ambar"], ["negativo", "Sí, negativo", "rojo"], ["intento", "No, solo intento", "gris"]];
+  const contactoDe = (a) => (a.contacto_efectivo ? a.valoracion || "indeterminado" : "intento");
+  const accionPerdida = (cat) => cat.acciones.find((a) => a.activo && /^dar por perdida$/i.test(a.nombre));
+  const puedeEditarAct = (ctx, a) => ctx.rol === "admin" || ctx.gestor || (ctx.rol === "comercial" && a.autor_email === ctx.yo);
+
+  // Registrar una actividad nueva o, si llega «act», editarla.
+  function ActividadForm({ ctx, op, act, onHecho, onCancelar }) {
     const { T, cat } = ctx;
-    const [f, setF] = useState({ accion_id: null, resultado_id: null, efectivo: null, comentario: "", fecha: toLocalInput(new Date().toISOString()), prox_id: null, prox_fecha: "" });
+    const [f, setF] = useState(() => act
+      ? { accion_id: act.accion_id, contacto: contactoDe(act), comentario: act.comentario || "", fecha: toLocalInput(act.fecha), prox_id: act.proxima_accion_id, prox_fecha: toLocalInput(act.fecha_proxima_accion) }
+      : { accion_id: null, contacto: null, comentario: "", fecha: toLocalInput(new Date().toISOString()), prox_id: null, prox_fecha: "" });
     const [err, setErr] = useState("");
     const [guardando, setGuardando] = useState(false);
     const set = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
     const abierta = (cat.fase[op.fase_id] || {}).tipo === "abierta";
+    const perdida = accionPerdida(cat);
+    function elegirContacto(k) {
+      setF((x) => {
+        const n = { ...x, contacto: k };
+        if (k === "negativo" && perdida) { n.prox_id = perdida.id; n.prox_fecha = n.prox_fecha || toLocalInput(new Date().toISOString()); }
+        else if (x.contacto === "negativo" && perdida && String(x.prox_id) === String(perdida.id)) { n.prox_id = null; n.prox_fecha = ""; }
+        return n;
+      });
+    }
     async function guardar() {
       setErr("");
       if (!f.accion_id) return setErr("Elige qué has hecho.");
-      if (f.efectivo == null) return setErr("Indica si hubo contacto o fue solo un intento.");
+      if (!f.contacto) return setErr("Indica si hubo contacto y cómo fue.");
       if ((f.prox_id && !f.prox_fecha) || (!f.prox_id && f.prox_fecha)) return setErr("Para la próxima acción indica la acción y la fecha.");
       setGuardando(true);
+      const fila = {
+        accion_id: Number(f.accion_id), contacto_efectivo: f.contacto !== "intento", valoracion: f.contacto === "intento" ? null : f.contacto,
+        comentario: vacio(String(f.comentario || "").trim()), fecha: fromLocalInput(f.fecha) || new Date().toISOString(),
+        proxima_accion_id: f.prox_id ? Number(f.prox_id) : null, fecha_proxima_accion: fromLocalInput(f.prox_fecha),
+      };
       try {
-        await q(sb().from("ventas_actividad").insert({
-          oportunidad_id: op.id, accion_id: f.accion_id, resultado_id: f.resultado_id, contacto_efectivo: f.efectivo,
-          comentario: vacio(f.comentario.trim()), fecha: fromLocalInput(f.fecha) || new Date().toISOString(),
-          proxima_accion_id: f.prox_id, fecha_proxima_accion: fromLocalInput(f.prox_fecha), autor_email: ctx.yo,
-        }));
+        if (act) {
+          const r = await q(sb().from("ventas_actividad").update(fila).eq("id", act.id).select("id"));
+          if (!r || !r.length) throw new Error("No tienes permiso para editar esta actividad (solo su autor o un administrador).");
+        } else await q(sb().from("ventas_actividad").insert({ ...fila, oportunidad_id: op.id, autor_email: ctx.yo }));
         onHecho();
       } catch (e) { setErr(errTxt(e)); setGuardando(false); }
     }
-    const seg = (on, txt, onClick) => h("button", { type: "button", "aria-pressed": on, onClick, style: { ...btn(T, on ? "p" : null), flex: 1 } }, txt);
+    const seg = (on, txt, onClick) => h("button", { type: "button", "aria-pressed": on, onClick, style: { ...btn(T, on ? "p" : null), flex: "1 1 120px", padding: "7px 8px" } }, txt);
     return h("div", { style: { display: "flex", flexDirection: "column", gap: "12px" } },
-      h(Grid, { min: 180 },
-        h(Field, { T, label: "Qué has hecho", req: true }, h(Sel, { T, value: f.accion_id, onChange: set("accion_id"), options: cat.acciones.filter((a) => a.activo && a.permitir_actividad).map((a) => [a.id, a.nombre]) })),
-        h(Field, { T, label: "Resultado" }, h(Sel, { T, value: f.resultado_id, onChange: set("resultado_id"), options: cat.ops("resultado_contacto") })),
+      h(Grid, { min: 200 },
+        h(Field, { T, label: "Qué has hecho", req: true }, h(Sel, { T, value: f.accion_id, onChange: set("accion_id"), options: cat.acciones.filter((a) => (a.activo && a.permitir_actividad) || String(a.id) === String(f.accion_id)).map((a) => [a.id, a.nombre]) })),
         h(Field, { T, label: "Fecha y hora" }, h(Txt, { T, type: "datetime-local", value: f.fecha, onChange: set("fecha") }))),
       h("div", null, h(Lbl, { T }, "¿Hubo contacto?", h("span", { style: { color: T.danger } }, " *")),
-        h("div", { style: { display: "flex", gap: "8px" } }, seg(f.efectivo === true, "Sí, contacto efectivo", () => set("efectivo")(true)), seg(f.efectivo === false, "No, solo intento", () => set("efectivo")(false)))),
+        h("div", { style: { display: "flex", gap: "6px", flexWrap: "wrap" } }, CONTACTO.map(([k, l, c]) => h(React.Fragment, { key: k }, seg(f.contacto === k, l, () => elegirContacto(k)))))),
       h(Field, { T, label: "Comentario" }, h(Txt, { T, rows: 2, value: f.comentario, onChange: set("comentario") })),
-      h(Grid, { min: 180 },
-        h(Field, { T, label: "Próxima acción" + (abierta ? "" : " (opcional)") }, h(Sel, { T, value: f.prox_id, onChange: set("prox_id"), vacioTxt: "Mantener la actual", options: cat.acciones.filter((a) => a.activo && a.permitir_proxima_accion).map((a) => [a.id, a.nombre]) })),
+      h(Grid, { min: 200 },
+        h(Field, { T, label: "Próxima acción" + (abierta ? "" : " (opcional)") }, h(Sel, { T, value: f.prox_id, onChange: set("prox_id"), vacioTxt: act ? "—" : "Mantener la actual", options: cat.acciones.filter((a) => (a.activo && a.permitir_proxima_accion) || String(a.id) === String(f.prox_id)).map((a) => [a.id, a.nombre]) })),
         h(Field, { T, label: "Fecha próxima acción" }, h(Txt, { T, type: "datetime-local", value: f.prox_fecha, onChange: set("prox_fecha") }))),
-      h("div", { style: { fontSize: "12px", color: T.inkFaint } }, "Actual: " + ((cat.accion[op.accion_siguiente_id] || {}).nombre || "—") + " · " + fFechaHora(op.fecha_proxima_accion) + ". La próxima acción que indiques se copia a la oportunidad; el responsable no cambia."),
+      h("div", { style: { fontSize: "12px", color: T.inkFaint } }, "Actual de la oportunidad: " + ((cat.accion[op.accion_siguiente_id] || {}).nombre || "—") + " · " + fFechaHora(op.fecha_proxima_accion) + ". La próxima acción que indiques se copia a la oportunidad si esta es la actividad más reciente; el responsable no cambia."),
       h(Aviso, { T, tipo: "error" }, err),
-      h("div", { style: { display: "flex", justifyContent: "flex-end" } }, h("button", { type: "button", "data-ventas-guardar-act": "1", disabled: guardando, onClick: guardar, style: btn(T, "p") }, guardando ? "Guardando…" : "Guardar actividad")));
+      h("div", { style: { display: "flex", justifyContent: "flex-end", gap: "8px" } },
+        onCancelar ? h("button", { type: "button", onClick: onCancelar, style: btn(T) }, "Cancelar") : null,
+        h("button", { type: "button", "data-ventas-guardar-act": "1", disabled: guardando, onClick: guardar, style: btn(T, "p") }, guardando ? "Guardando…" : act ? "Guardar cambios" : "Guardar actividad")));
   }
 
   // ================= ficha de la oportunidad =================
@@ -546,7 +569,7 @@
     financiacion: "Financiación", entrega_usado: "Entrega usado", fecha_reactivacion: "Fecha de reactivación", importe_previsto: "Importe previsto",
     fecha_compromiso: "Fecha de compromiso", importe_compromiso: "Importe de compromiso", vehiculo_elegido_txt: "Vehículo elegido",
     fecha_prevista_factura: "Fecha prevista de factura", fecha_real_factura: "Fecha real de factura", importe_final: "Importe final",
-    motivo_perdida_id: "Motivo de pérdida", anulada: "Anulada", observaciones: "Observaciones", interes: "Interés", interes_modelo: "Interés (modelo)",
+    motivo_perdida_id: "Motivo de pérdida", anulada: "Anulada", observaciones: "Observaciones", interes: "Interés", interes_modelo: "Interés (modelo)", actividad: "Actividad editada",
   };
   function valorLegible(cat, campo, v) {
     if (v == null || v === "") return "—";
@@ -756,16 +779,25 @@
   function BloqueActividades({ ctx, o, acts, onHecho }) {
     const { T, cat } = ctx;
     const [nueva, setNueva] = useState(false);
+    const [editando, setEditando] = useState(null);
     return h("div", null,
-      nueva ? h("div", { style: { ...caja(T), background: T.bgAlt, marginBottom: "12px" } }, h(ActividadForm, { ctx, op: o, onHecho: () => { setNueva(false); onHecho(); } }))
-        : h("button", { "data-ventas-nueva-act": "1", onClick: () => setNueva(true), style: { ...btn(T, "p"), marginBottom: "12px" } }, "+ Registrar actividad"),
-      acts.length ? acts.map((a) => h("div", { key: a.id, style: { display: "grid", gridTemplateColumns: "120px 1fr", gap: "10px", padding: "9px 0", borderTop: `1px solid ${T.border}`, fontSize: "13px" } },
-        h("div", { style: { color: T.inkSoft } }, fFechaHora(a.fecha), h("div", { style: { fontSize: "12px" } }, corto(a.autor_email))),
-        h("div", null,
-          h("div", null, h("b", null, (cat.accion[a.accion_id] || {}).nombre || "—"), " ", h(Chip, { c: a.contacto_efectivo ? "verde" : "gris" }, a.contacto_efectivo ? "Contacto" : "Intento"),
-            a.resultado_id ? h("span", { style: { color: T.inkSoft } }, " · " + cat.nom(a.resultado_id)) : null),
-          a.comentario ? h("div", { style: { color: T.ink, whiteSpace: "pre-wrap", marginTop: "2px" } }, a.comentario) : null,
-          a.proxima_accion_id || a.fecha_proxima_accion ? h("div", { style: { color: T.inkFaint, fontSize: "12px", marginTop: "2px" } }, "→ " + ((cat.accion[a.proxima_accion_id] || {}).nombre || "") + " " + fFechaHora(a.fecha_proxima_accion)) : null)))
+      nueva ? h("div", { style: { ...caja(T), background: T.bgAlt, marginBottom: "12px" } }, h(ActividadForm, { ctx, op: o, onHecho: () => { setNueva(false); onHecho(); }, onCancelar: () => setNueva(false) }))
+        : h("button", { "data-ventas-nueva-act": "1", onClick: () => { setNueva(true); setEditando(null); }, style: { ...btn(T, "p"), marginBottom: "12px" } }, "+ Registrar actividad"),
+      acts.length ? acts.map((a) => {
+        if (editando === a.id) return h("div", { key: a.id, style: { ...caja(T), background: T.bgAlt, margin: "8px 0" } },
+          h("div", { style: { fontSize: "12px", color: T.inkSoft, marginBottom: "8px" } }, "Editando actividad de " + corto(a.autor_email) + " · registrada el " + fFechaHora(a.created_at)),
+          h(ActividadForm, { ctx, op: o, act: a, onHecho: () => { setEditando(null); onHecho(); }, onCancelar: () => setEditando(null) }));
+        const c = CONTACTO.find((x) => x[0] === contactoDe(a)) || CONTACTO[3];
+        const editable = puedeEditarAct(ctx, a);
+        return h("div", { key: a.id, "data-ventas-act-fila": "1", onClick: editable ? () => { setEditando(a.id); setNueva(false); } : undefined, title: editable ? "Pulsa para editar" : "Solo su autor o un administrador puede editarla",
+          style: { display: "grid", gridTemplateColumns: "120px 1fr auto", gap: "10px", padding: "9px 4px", borderTop: `1px solid ${T.border}`, fontSize: "13px", cursor: editable ? "pointer" : "default" } },
+          h("div", { style: { color: T.inkSoft } }, fFechaHora(a.fecha), h("div", { style: { fontSize: "12px" } }, corto(a.autor_email))),
+          h("div", null,
+            h("div", null, h("b", null, (cat.accion[a.accion_id] || {}).nombre || "—"), " ", h(Chip, { c: c[2] }, c[1])),
+            a.comentario ? h("div", { style: { color: T.ink, whiteSpace: "pre-wrap", marginTop: "2px" } }, a.comentario) : null,
+            a.proxima_accion_id || a.fecha_proxima_accion ? h("div", { style: { color: T.inkFaint, fontSize: "12px", marginTop: "2px" } }, "→ " + ((cat.accion[a.proxima_accion_id] || {}).nombre || "") + " " + fFechaHora(a.fecha_proxima_accion)) : null),
+          editable ? h("span", { style: { color: T.inkFaint, fontSize: "12px", alignSelf: "center" } }, "✎ Editar") : h("span"));
+      })
         : h("div", { style: { color: T.inkFaint, fontSize: "13px" } }, "Sin actividades todavía."));
   }
 

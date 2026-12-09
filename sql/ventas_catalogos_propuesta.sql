@@ -27,11 +27,7 @@ select v.lista, v.nombre, v.orden
   ('distribucion','Literas',1),('distribucion','Camas gemelas',2),('distribucion','Cama central',3),
   ('distribucion','Cama transversal',4),('distribucion','Cama francesa',5),('distribucion','Cama basculante',6),
   ('distribucion','Otra',7),
-  -- 09/12/2026 (Jose): se añade «Se lo está pensando»; orden según el proceso de venta
-  ('resultado_contacto','Contactado',1),('resultado_contacto','No responde',2),('resultado_contacto','Solicita información',3),
-  ('resultado_contacto','Visita concertada',4),('resultado_contacto','Pendiente valoración vehículo',5),
-  ('resultado_contacto','Pendiente financiación',6),('resultado_contacto','Solicita oferta',7),
-  ('resultado_contacto','Se lo está pensando',8),('resultado_contacto','No interesado actualmente',9),
+  -- 09/12/2026 (Jose): la lista «resultado_contacto» desaparece (sustituida por la valoración del contacto)
   ('motivo_perdida','Precio',1),('motivo_perdida','Financiación',2),('motivo_perdida','Competencia',3),
   ('motivo_perdida','No responde',4),('motivo_perdida','Sin disponibilidad',5),('motivo_perdida','Otro',6)
   ) as v(lista, nombre, orden);
@@ -53,11 +49,11 @@ select c.id, v.nombre, v.orden
   join public.ventas_catalogo c on c.lista = 'marca' and c.nombre = v.marca;
 
 -- Acciones comerciales (D-47). «Esperar decisión» y «Reactivar más adelante» no valen como actividad.
--- 09/12/2026 (Jose): fuera «Preparar oferta», «Concertar prueba», «Realizar prueba», «Seguimiento oferta» y «Concertar visita»
+-- 09/12/2026 (Jose): añadida «Dar por perdida»; fuera «Preparar oferta», «Concertar prueba», «Realizar prueba», «Seguimiento oferta» y «Concertar visita»
 -- (ya existe «Realizar visita»); «Seguimiento de pedido» pasa a «Realizar pedido». Orden según el proceso de venta.
 insert into public.ventas_accion (nombre, orden, permitir_actividad, permitir_proxima_accion) values
   ('Llamar',1,true,true),('WhatsApp',2,true,true),('Correo electrónico',3,true,true),
   ('Enviar información',4,true,true),('Realizar visita',5,true,true),('Valorar vehículo usado',6,true,true),
   ('Consultar financiación',7,true,true),('Enviar oferta',8,true,true),
   ('Esperar decisión',9,false,true),('Realizar pedido',10,true,true),('Reactivar más adelante',11,false,true),
-  ('Otros',12,true,true);
+  ('Dar por perdida',12,true,true),('Otros',13,true,true);
