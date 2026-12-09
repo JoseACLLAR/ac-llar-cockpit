@@ -4,6 +4,7 @@
 -- Qué hace: sustituye la función de reglas de la oportunidad (es del CRM) para que, en Compromiso
 --   de compra o Ganada, los datos se puedan corregir pero no dejar vacíos. Quién corrige: quien puede
 --   editar la oportunidad (responsable o admin, y gestores). Cada cambio queda en el historial.
+--   Además, solo admin y gestores pueden cambiar el comercial responsable (Jose 09/12/2026).
 -- No toca nada del cockpit. No borra nada.
 -- En producción no hace falta: sql/ventas.sql ya lo lleva.
 -- ======================================================================
@@ -24,6 +25,14 @@ begin
   if tg_op = 'UPDATE' and old.fase_id is distinct from new.fase_id
      and coalesce(current_setting('ventas.cambio_fase', true), '') <> 'actividad' then
     raise exception 'La fase solo se cambia registrando una actividad';
+  end if;
+
+  -- Reasignar el comercial responsable: solo admin y gestores del CRM (Jose 09/12/2026; jefe de ventas y
+  -- gerente cuando exista su rol). Sin usuario conectado (SQL Editor, procesos) se permite.
+  if tg_op = 'UPDATE' and old.responsable_email is distinct from new.responsable_email
+     and public.ventas_email() is not null
+     and (select public.mi_rol()) is distinct from 'admin' and not public.ventas_es_gestor() then
+    raise exception 'Solo el jefe de ventas, el gerente o un administrador pueden cambiar el comercial responsable';
   end if;
 
   -- Cada id de catálogo debe ser de su lista

@@ -892,6 +892,7 @@
     }
 
     const dis = !editable;
+    const puedeReasignar = ctx.rol === "admin" || ctx.gestor; // jefe de ventas y gerente: cuando exista su rol
     const responsables = [...new Set([yo, o.responsable_email, ...ctx.ops.map((x) => x.responsable_email)].filter(Boolean))];
     const fa = cat.fase[o.fase_id] || {};
     const ck = CH[colorFase(fa)] || CH.gris;
@@ -931,7 +932,7 @@
       h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(250px, 1fr))", gap: "12px", alignItems: "start" } },
         // 1. Oportunidad
         col("Oportunidad",
-          h(Field, { T, label: "Responsable" }, h(Txt, { T, disabled: dis, value: op.responsable_email, onChange: so("responsable_email"), list: "ventas-responsables" }),
+          h(Field, { T, label: "Responsable" + (puedeReasignar ? "" : " (lo cambia jefe de ventas, gerente o admin)") }, h(Txt, { T, disabled: dis || !puedeReasignar, value: op.responsable_email, onChange: so("responsable_email"), list: "ventas-responsables" }),
             h("datalist", { id: "ventas-responsables" }, responsables.map((e) => h("option", { key: e, value: e })))),
           h(Grid, { min: 110 },
             h(Field, { T, label: "Centro responsable" }, h(Sel, { T, disabled: dis, value: op.centro_responsable_id, onChange: so("centro_responsable_id"), options: cat.ops("centro", op.centro_responsable_id) })),

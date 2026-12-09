@@ -272,6 +272,14 @@ begin
     raise exception 'La fase solo se cambia registrando una actividad';
   end if;
 
+  -- Reasignar el comercial responsable: solo admin y gestores del CRM (Jose 09/12/2026; jefe de ventas y
+  -- gerente cuando exista su rol). Sin usuario conectado (SQL Editor, procesos) se permite.
+  if tg_op = 'UPDATE' and old.responsable_email is distinct from new.responsable_email
+     and public.ventas_email() is not null
+     and (select public.mi_rol()) is distinct from 'admin' and not public.ventas_es_gestor() then
+    raise exception 'Solo el jefe de ventas, el gerente o un administrador pueden cambiar el comercial responsable';
+  end if;
+
   -- Cada id de catálogo debe ser de su lista
   if new.canal_id is not null and not public.ventas_catalogo_es(new.canal_id, 'canal') then
     raise exception 'canal_id no es de la lista canal'; end if;
@@ -793,7 +801,7 @@ create policy "ventas_ficha editar" on public.ventas_ficha for update to authent
   with check ((select public.mi_rol()) in ('admin','comercial'));
 
 -- Oportunidades: leen todos; edita admin o el comercial responsable.
--- El with check no exige seguir siendo responsable: permite reasignar (D-53).
+-- Reasignar el responsable: solo admin y gestores (Jose 09/12/2026; lo controla ventas_oportunidad_reglas).
 create policy "ventas_oportunidad leer" on public.ventas_oportunidad for select to authenticated
   using ((select public.mi_rol()) in ('admin','comercial'));
 create policy "ventas_oportunidad crear" on public.ventas_oportunidad for insert to authenticated
