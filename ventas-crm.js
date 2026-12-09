@@ -205,7 +205,7 @@
     const detalle = [tel, cat.nom(o.canal_id) !== "—" ? cat.nom(o.canal_id) : null, o.centro_responsable_id ? cat.nom(o.centro_responsable_id) : null, intereses.slice(0, 3).join(", ")].filter(Boolean).join(" · ");
     const una = { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 };
     return h("div", { "data-ventas-op": o.numero, title: detalle, onClick: () => onAbrir(o.id),
-      style: { display: "grid", gridTemplateColumns: "minmax(0,1fr) 152px minmax(0,150px) 64px 26px", gap: "8px", alignItems: "center", padding: "4px 8px 4px 10px", borderTop: `1px solid ${T.border}`, cursor: "pointer", fontSize: "13px", lineHeight: "20px" } },
+      style: { display: "grid", gridTemplateColumns: "minmax(0,1fr) 162px minmax(0,140px) 64px 26px", gap: "8px", alignItems: "center", padding: "4px 8px 4px 10px", borderTop: `1px solid ${T.border}`, cursor: "pointer", fontSize: "13px", lineHeight: "20px" } },
       h("div", { style: una },
         h("span", { style: { color: T.inkFaint, fontFamily: ctx.F.mono, fontSize: "11.5px", marginRight: "5px" } }, o.numero),
         h("b", { style: { color: T.ink } }, nombreCli(o._ficha, o._bc)),
