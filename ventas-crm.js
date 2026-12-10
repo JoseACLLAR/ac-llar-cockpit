@@ -114,9 +114,10 @@
     options.map(([v, l]) => h("option", { key: v, value: String(v) }, l)));
 
   // Ventana modal y panel lateral
-  function Modal({ T, titulo, onClose, children, ancho }) {
+  // opaco: fondo liso que tapa lo de detrás (alta rápida, Jose 10/12/2026)
+  function Modal({ T, titulo, onClose, children, ancho, opaco }) {
     useEffect(() => { const f = (e) => { if (e.key === "Escape") onClose(); }; window.addEventListener("keydown", f); return () => window.removeEventListener("keydown", f); }, []);
-    return h("div", { onMouseDown: (e) => { if (e.target === e.currentTarget) onClose(); }, style: { position: "fixed", inset: 0, background: "rgba(15,27,46,.45)", zIndex: 1000, display: "flex", alignItems: "flex-start", justifyContent: "center", padding: "4vh 12px", overflowY: "auto" } },
+    return h("div", { onMouseDown: (e) => { if (!opaco && e.target === e.currentTarget) onClose(); }, style: { position: "fixed", inset: 0, background: opaco ? T.bg : "rgba(15,27,46,.45)", zIndex: 1000, display: "flex", alignItems: "flex-start", justifyContent: "center", padding: "4vh 12px", overflowY: "auto" } },
       h("div", { role: "dialog", "aria-modal": "true", "aria-label": titulo, style: { ...caja(T), width: "min(" + (ancho || 620) + "px, 100%)", padding: "20px", boxShadow: "0 18px 50px rgba(0,0,0,.25)" } },
         h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "14px" } },
           h("div", { style: { fontSize: "18px", fontWeight: 800, color: T.ink } }, titulo),
@@ -565,7 +566,7 @@
       h("button", { type: "button", onClick: onUsar, style: { ...btn(T), padding: "5px 10px" } }, "Usar este"));
     const nCoinc = coinc.fichas.length + coinc.bc.length;
 
-    return h(Modal, { T, titulo: "Nueva oportunidad", onClose, ancho: 680 },
+    return h(Modal, { T, titulo: "Nueva oportunidad", onClose, ancho: 680, opaco: true },
       h("div", { style: { display: "flex", flexDirection: "column", gap: "14px" } },
         elegido
           ? h("div", { style: { ...caja(T), background: T.bgAlt, padding: "10px 12px", display: "flex", alignItems: "center", gap: "10px" } },
