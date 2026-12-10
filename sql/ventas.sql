@@ -8,6 +8,9 @@
 --   Compromiso de compra exige señal, modelo exacto, tipo de vehículo y precio pactado; acciones de cierre
 --   «Facturada» (→ Ganada) y «Dar por perdida» (→ Perdida); próxima acción obligatoria; Aplazada 5 %;
 --   enlaces preparados con BC (vehiculo_bc_no, oferta_bc_no); objetivos de dirección (ventas_objetivo).
+-- 10/12/2026 (Jose): Compromiso y Ganada sobre un vehículo concreto de la copia de BC (marca, modelo y tipo salen
+--   de él); importe de la señal; Ganada con la factura de venta de BC (fecha e importe salen de ella).
+--   Copias de BC y HQ (ventas_bc_producto, ventas_hq_vehiculo, ventas_bc_factura) y vista ventas_vehiculo_venta.
 -- Base: Diccionario de datos V2.0 (aprobado 07/12/2026)
 --
 -- Dónde se ejecuta: SOLO en el sandbox «AC-LLAR Sandbox CRM» (SQL Editor),
@@ -221,7 +224,9 @@ create table public.ventas_oportunidad (
   vehiculo_elegido_txt text,            -- detalle del vehículo (opcional)
   vehiculo_modelo_id bigint,            -- marca y modelo exacto (obligatorio en Compromiso de compra)
   tipo_vehiculo_id bigint,              -- lista «estado_vehiculo» (Nuevo, Alquiler, Ocasión, Gestión de venta)
-  vehiculo_bc_no text,                  -- nº de producto en BC cuando se sincronice el stock (solo lectura)
+  vehiculo_bc_no text,                  -- vehículo concreto: nº de producto de BC (ventas_bc_producto). Obligatorio en Compromiso
+  importe_senal numeric(12,2),          -- importe de la señal (Compromiso de compra)
+  factura_bc_no text,                   -- factura de venta de BC (ventas_bc_factura). Obligatoria en Ganada
   fecha_prevista_factura date,
   fecha_real_factura date,
   importe_final numeric(12,2),
@@ -261,7 +266,10 @@ create function public.ventas_oportunidad_reglas()
 as $$
 declare
   f record;
+  pr record;
+  fa record;
   v_bc text;
+  v_tipo bigint;
   entra boolean;
 begin
   new.responsable_email := lower(nullif(trim(new.responsable_email), ''));
@@ -320,41 +328,63 @@ begin
     if new.motivo_perdida_id is null then raise exception 'Perdida: falta el motivo de pérdida'; end if;
     if entra and new.fecha_perdida is null then new.fecha_perdida := current_date; end if;
   end if;
-  -- 4. Ganada sin pasar por Compromiso (paga todo de golpe): cuenta como compromiso en la fecha de factura
+  select fi.bc_no into v_bc from public.ventas_ficha fi where fi.id = new.ficha_id;
+
+  -- 4. Vehículo concreto (Jose 10/12/2026): marca, modelo y tipo salen del vehículo de BC; no se ponen a mano.
+  if new.vehiculo_bc_no is not null and (tg_op = 'INSERT' or entra or old.vehiculo_bc_no is distinct from new.vehiculo_bc_no) then
+    select * into pr from public.ventas_bc_producto p where p.no = new.vehiculo_bc_no;
+    if not found then raise exception 'El vehículo % no está en la copia de BC', new.vehiculo_bc_no; end if;
+    select c.id into v_tipo from public.ventas_catalogo c
+     where c.lista = 'estado_vehiculo' and lower(c.nombre) = lower(trim(pr.tipo));
+    if v_tipo is null then
+      raise exception 'El tipo «%» del vehículo % no está en la lista de tipos de vehículo', pr.tipo, pr.no; end if;
+    new.tipo_vehiculo_id := v_tipo;
+    select m.id into new.vehiculo_modelo_id from public.ventas_modelo m join public.ventas_catalogo c on c.id = m.marca_id
+     where lower(m.nombre) = lower(trim(pr.modelo)) and lower(c.nombre) = lower(trim(pr.marca)) limit 1;
+  end if;
+  -- 5. Factura de venta de BC: fecha e importe salen de ella; debe ser del cliente vinculado
+  if new.factura_bc_no is not null and (tg_op = 'INSERT' or entra or old.factura_bc_no is distinct from new.factura_bc_no) then
+    select * into fa from public.ventas_bc_factura x where x.no = new.factura_bc_no;
+    if not found then raise exception 'La factura % no está en la copia de BC', new.factura_bc_no; end if;
+    if fa.cliente_no is distinct from v_bc then
+      raise exception 'La factura % es de otro cliente (%)', fa.no, fa.cliente_no; end if;
+    new.fecha_real_factura := fa.fecha;
+    new.importe_final := fa.importe_con_iva;   -- con o sin IVA: pendiente de decisión
+  end if;
+  -- 6. Ganada sin pasar por Compromiso (paga todo de golpe): cuenta como compromiso en la fecha de factura
   if f.tipo = 'ganada' and entra and new.fecha_compromiso is null then
     new.fecha_compromiso := new.fecha_real_factura;
   end if;
-  -- 5. Compromiso de compra (y Ganada): señal, modelo exacto, tipo de vehículo y precio pactado (Jose 09/12/2026)
+  -- 7. Compromiso de compra (y Ganada): vehículo concreto, precio pactado y, en Compromiso, fecha e importe de la señal
   if (f.compromiso or f.tipo = 'ganada') and entra then
-    if new.fecha_compromiso is null and f.compromiso then
-      raise exception 'Compromiso de compra: falta la fecha de la señal'; end if;
-    if new.vehiculo_modelo_id is null then
-      raise exception '%: falta la marca y el modelo exacto', f.nombre; end if;
-    if new.tipo_vehiculo_id is null then
-      raise exception '%: falta el tipo de vehículo', f.nombre; end if;
+    if new.vehiculo_bc_no is null then
+      raise exception '%: elige el vehículo concreto (de los importados de BC)', f.nombre; end if;
     if new.importe_compromiso is null then
       raise exception '%: falta el precio de venta pactado', f.nombre; end if;
+    if f.compromiso and new.fecha_compromiso is null then
+      raise exception 'Compromiso de compra: falta la fecha de la señal'; end if;
+    if f.compromiso and new.importe_senal is null then
+      raise exception 'Compromiso de compra: falta el importe de la señal'; end if;
   end if;
-  -- 5 bis. Corrección posterior (Jose 09/12/2026): en Compromiso o Ganada se pueden corregir los datos
-  -- (quien puede editar la oportunidad; queda en ventas_historial), pero no dejarlos vacíos.
+  -- 7 bis. Corrección posterior (Jose 09/12/2026): quien puede editar la oportunidad; queda en ventas_historial;
+  -- en Compromiso o Ganada no se pueden dejar vacíos.
   if tg_op = 'UPDATE' and not entra and (f.compromiso or f.tipo = 'ganada') then
     if (old.fecha_compromiso is not null and new.fecha_compromiso is null)
-       or (old.vehiculo_modelo_id is not null and new.vehiculo_modelo_id is null)
-       or (old.tipo_vehiculo_id is not null and new.tipo_vehiculo_id is null)
+       or (old.vehiculo_bc_no is not null and new.vehiculo_bc_no is null)
+       or (old.importe_senal is not null and new.importe_senal is null)
        or (old.importe_compromiso is not null and new.importe_compromiso is null) then
-      raise exception '%: la fecha de la señal, el modelo, el tipo y el precio pactado no se pueden dejar vacíos', f.nombre; end if;
-    if f.tipo = 'ganada' and new.fecha_real_factura is null then
-      raise exception 'Ganada: la fecha real de factura no se puede dejar vacía'; end if;
+      raise exception '%: el vehículo, la señal y el precio pactado no se pueden dejar vacíos', f.nombre; end if;
+    if f.tipo = 'ganada' and (new.factura_bc_no is null and old.factura_bc_no is not null) then
+      raise exception 'Ganada: la factura no se puede quitar'; end if;
   end if;
-  -- 6. Ganada: factura real y ficha vinculada a un cliente que ya está en bc_clientes (D-13, D-55, D-56)
+  -- 8. Ganada: factura de BC y ficha vinculada a un cliente que ya está en bc_clientes (D-13, D-55, D-56)
   if f.tipo = 'ganada' and entra then
-    if new.fecha_real_factura is null then
-      raise exception 'Ganada: falta la fecha real de factura'; end if;
-    select fi.bc_no into v_bc from public.ventas_ficha fi where fi.id = new.ficha_id;
     if v_bc is null then
       raise exception 'Ganada: la ficha debe estar vinculada con un cliente de BC'; end if;
     if not exists (select 1 from public.bc_clientes b where b.no = v_bc) then   -- solo lectura
       raise exception 'Ganada: el cliente % aún no ha llegado de BC; espera a la sincronización', v_bc; end if;
+    if new.factura_bc_no is null then
+      raise exception 'Ganada: elige la factura de venta (de las importadas de BC)'; end if;
   end if;
   return new;
 end $$;
@@ -456,7 +486,7 @@ begin
     'financiacion','entrega_usado','fecha_reactivacion','importe_previsto','fecha_compromiso',
     'importe_compromiso','vehiculo_elegido_txt','fecha_prevista_factura','fecha_real_factura',
     'importe_final','motivo_perdida_id','anulada','observaciones',
-    'fecha_perdida','vehiculo_modelo_id','tipo_vehiculo_id','vehiculo_bc_no']
+    'fecha_perdida','vehiculo_modelo_id','tipo_vehiculo_id','vehiculo_bc_no','importe_senal','factura_bc_no']
   loop
     if o -> c is distinct from n -> c then
       insert into public.ventas_historial (oportunidad_id, autor_email, campo, valor_anterior, valor_nuevo)
@@ -654,6 +684,9 @@ begin
     update public.ventas_oportunidad o set
       fase_id              = new.fase_nueva_id,
       fecha_compromiso     = coalesce((d ->> 'fecha_compromiso')::date, o.fecha_compromiso),
+      vehiculo_bc_no       = coalesce(d ->> 'vehiculo_bc_no', o.vehiculo_bc_no),
+      importe_senal        = coalesce((d ->> 'importe_senal')::numeric, o.importe_senal),
+      factura_bc_no        = coalesce(d ->> 'factura_bc_no', o.factura_bc_no),
       vehiculo_modelo_id   = coalesce((d ->> 'vehiculo_modelo_id')::bigint, o.vehiculo_modelo_id),
       tipo_vehiculo_id     = coalesce((d ->> 'tipo_vehiculo_id')::bigint, o.tipo_vehiculo_id),
       importe_compromiso   = coalesce((d ->> 'importe_compromiso')::numeric, o.importe_compromiso),
@@ -693,6 +726,7 @@ create table public.ventas_oferta (
   estado_vehiculo_id bigint,
   presupuesto_bc text,                  -- número manual, no se consulta ni escribe en BC
   oferta_bc_no text,                    -- nº de la oferta de venta en BC cuando se sincronice (solo lectura)
+  vehiculo_bc_no text,                  -- vehículo concreto ofertado (ventas_bc_producto); marca y modelo salen de él
   importe numeric(12,2),                -- con o sin IVA: pendiente
   condiciones text,
   estado text default 'presentada' not null,
@@ -715,6 +749,14 @@ as $$
 begin
   if new.estado_vehiculo_id is not null and not public.ventas_catalogo_es(new.estado_vehiculo_id, 'estado_vehiculo') then
     raise exception 'estado_vehiculo_id no es de la lista estado_vehiculo'; end if;
+  -- Vehículo concreto (Jose 10/12/2026): marca, modelo y tipo salen de él
+  if new.vehiculo_bc_no is not null then
+    select p.marca, p.modelo, c.id into new.marca, new.modelo, new.estado_vehiculo_id
+      from public.ventas_bc_producto p
+      left join public.ventas_catalogo c on c.lista = 'estado_vehiculo' and lower(c.nombre) = lower(trim(p.tipo))
+     where p.no = new.vehiculo_bc_no;
+    if not found then raise exception 'El vehículo % no está en la copia de BC', new.vehiculo_bc_no; end if;
+  end if;
   return new;
 end $$;
 
@@ -1029,5 +1071,93 @@ create policy "ventas_objetivo gestor crear" on public.ventas_objetivo for inser
 create policy "ventas_objetivo gestor editar" on public.ventas_objetivo for update to authenticated
   using ((select public.ventas_es_gestor())) with check ((select public.ventas_es_gestor()));
 revoke all on public.ventas_objetivo from anon;
+
+-- ----------------------------------------------------------------------
+-- 12. COPIAS DE BC Y HQ PARA EL CRM (Jose 10/12/2026) · PROVISIONAL
+-- Las llenará una Edge Function nueva de sincronización (pendiente con el responsable del cockpit;
+-- ver NOTA_BC_para_companero.md). Los usuarios solo leen; nadie escribe desde la pantalla.
+-- Las columnas pueden ajustarse cuando se sepa qué devuelve BC y HQ.
+-- ----------------------------------------------------------------------
+
+-- Autocaravanas de BC: nuevas y de ocasión con inventario ≥ 1 y todas las de alquiler
+create table public.ventas_bc_producto (
+  no text not null,                     -- nº de producto de BC
+  descripcion text,
+  marca text,
+  modelo text,
+  tipo text,                            -- Nuevo, Alquiler, Ocasión, Gestión de venta (nombre de la lista «estado_vehiculo»)
+  carroceria text,                      -- «tipo de chasis» en BC
+  distribucion text,
+  motor text,                           -- solo informativo
+  bastidor text,
+  matricula text,
+  codigo_ac text,                       -- AC-XXX (alquiler), para cruzar con HQ
+  inventario numeric(12,2),
+  precio_venta numeric(12,2),
+  bloqueado boolean default false not null,
+  modificado_bc timestamptz,
+  sincronizado_at timestamptz default now() not null,
+  constraint ventas_bc_producto_pkey primary key (no)
+);
+
+-- Flota de alquiler de HQ (todas salvo «Vendida»)
+create table public.ventas_hq_vehiculo (
+  codigo text not null,                 -- AC-XXX
+  matricula text,
+  bastidor text,
+  marca text,
+  modelo text,
+  fecha_entrada date,
+  estatus text,
+  sincronizado_at timestamptz default now() not null,
+  constraint ventas_hq_vehiculo_pkey primary key (codigo)
+);
+
+-- Facturas de venta de vehículos de BC (cabecera; las líneas, cuando lleguen)
+create table public.ventas_bc_factura (
+  no text not null,
+  cliente_no text,
+  cliente_nombre text,
+  fecha date,
+  vencimiento date,
+  importe_sin_iva numeric(12,2),
+  importe_con_iva numeric(12,2),
+  pendiente numeric(12,2),
+  vehiculo_bc_no text,                  -- nº de producto de la línea del vehículo, si se puede
+  sincronizado_at timestamptz default now() not null,
+  constraint ventas_bc_factura_pkey primary key (no)
+);
+create index ventas_bc_factura_cliente_idx on public.ventas_bc_factura (cliente_no);
+
+alter table public.ventas_bc_producto enable row level security;
+alter table public.ventas_hq_vehiculo enable row level security;
+alter table public.ventas_bc_factura  enable row level security;
+create policy "ventas_bc_producto leer" on public.ventas_bc_producto for select to authenticated
+  using ((select public.mi_rol()) in ('admin','comercial') or (select public.ventas_es_gestor()));
+create policy "ventas_hq_vehiculo leer" on public.ventas_hq_vehiculo for select to authenticated
+  using ((select public.mi_rol()) in ('admin','comercial') or (select public.ventas_es_gestor()));
+create policy "ventas_bc_factura leer" on public.ventas_bc_factura for select to authenticated
+  using ((select public.mi_rol()) in ('admin','comercial') or (select public.ventas_es_gestor()));
+
+-- Vehículos a la venta: nuevos y ocasión con inventario; alquiler si en HQ no está «Vendida»
+-- (cruce por código AC-XXX, bastidor o matrícula). Sin los ya comprometidos o vendidos en otra oportunidad.
+create view public.ventas_vehiculo_venta with (security_invoker = true) as
+select p.*, hq.codigo as hq_codigo, hq.estatus as hq_estatus, hq.fecha_entrada as hq_fecha_entrada,
+       (select o.numero from public.ventas_oportunidad o join public.ventas_fase f on f.id = o.fase_id
+         where o.vehiculo_bc_no = p.no and not o.anulada and (f.compromiso or f.tipo = 'ganada') limit 1) as comprometido_en
+  from public.ventas_bc_producto p
+  left join lateral (
+    select h.* from public.ventas_hq_vehiculo h
+     where (p.codigo_ac is not null and h.codigo = p.codigo_ac)
+        or (p.bastidor is not null and h.bastidor = p.bastidor)
+        or (p.matricula is not null and h.matricula = p.matricula)
+     limit 1) hq on true
+ where not p.bloqueado
+   and (case when lower(coalesce(p.tipo, '')) = 'alquiler'
+             then hq.codigo is not null and lower(coalesce(hq.estatus, '')) <> 'vendida'
+             else coalesce(p.inventario, 0) >= 1 end);
+
+revoke all on public.ventas_bc_producto, public.ventas_hq_vehiculo, public.ventas_bc_factura,
+              public.ventas_vehiculo_venta from anon;
 
 -- Fin del bloque 1
