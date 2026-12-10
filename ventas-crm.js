@@ -126,7 +126,7 @@
   function Panel({ T, onClose, children }) {
     useEffect(() => { const f = (e) => { if (e.key === "Escape") onClose(); }; window.addEventListener("keydown", f); return () => window.removeEventListener("keydown", f); }, []);
     return h("div", { onMouseDown: (e) => { if (e.target === e.currentTarget) onClose(); }, style: { position: "fixed", inset: 0, background: "rgba(15,27,46,.45)", zIndex: 900, display: "flex", justifyContent: "flex-end" } },
-      h("div", { role: "dialog", "aria-modal": "true", style: { width: "min(1180px, 100%)", height: "100%", overflowY: "auto", background: T.bg, padding: "18px 20px 60px", boxShadow: "-10px 0 40px rgba(0,0,0,.2)" } }, children));
+      h("div", { role: "dialog", "aria-modal": "true", style: { width: "100%", height: "100%", overflowY: "auto", background: T.bg, padding: "18px 20px 60px", boxShadow: "-10px 0 40px rgba(0,0,0,.2)" } }, children));
   }
 
   // ================= catálogos =================
@@ -619,7 +619,7 @@
       ? { accion_id: act.accion_id, contacto: contactoDe(act), comentario: act.comentario || "", fecha: toLocalInput(act.fecha), prox_id: act.proxima_accion_id, prox_fecha: toLocalInput(act.fecha_proxima_accion) }
       : { accion_id: null, contacto: null, comentario: "", fecha: toLocalInput(new Date().toISOString()), prox_id: null, prox_fecha: "" });
     const m0 = modeloInicial(cat, op);
-    const [fase, setFase] = useState(String(op.fase_id));
+    const [fase, setFase] = useState(""); // obligatorio pronunciarse: mantener o cambiar (Jose 10/12/2026)
     const [dat, setDat] = useState(() => ({
       fecha_compromiso: op.fecha_compromiso || hoyISO(), marca_id: m0 && cat.modelo[m0] ? cat.modelo[m0].marca_id : null, vehiculo_modelo_id: m0,
       tipo_vehiculo_id: op.tipo_vehiculo_id || ((op._intC || []).filter((id) => (cat.catal[id] || {}).lista === "estado_vehiculo").length === 1 ? op._intC.find((id) => (cat.catal[id] || {}).lista === "estado_vehiculo") : null),
@@ -636,11 +636,10 @@
     const perdida = accionPerdida(cat);
     const aHecha = cat.accion[f.accion_id] || {};
     const cierre = !act && aHecha.fase_destino_id ? cat.fase[aHecha.fase_destino_id] : null; // Facturada / Dar por perdida
-    const faseNueva = cierre || cat.fase[fase] || faseAct;
+    const faseNueva = cierre || (fase ? cat.fase[fase] : null) || faseAct;
     const cambia = !act && String(faseNueva.id) !== String(op.fase_id);
     const cierra = ["ganada", "perdida"].includes(faseNueva.tipo) && !act;
     const aProx = cat.accion[f.prox_id] || {};
-    const proxSinFecha = !!aProx.fase_destino_id; // las acciones de cierre no piden fecha
     // Ganada sin pasar por Compromiso (paga todo de golpe): también pide modelo, tipo y precio.
     const pideCompromiso = cambia && (faseNueva.compromiso || (faseNueva.tipo === "ganada" && !op.vehiculo_modelo_id));
 
@@ -648,7 +647,7 @@
       setAviso(false);
       setF((x) => {
         const n = { ...x, contacto: k };
-        if (k === "negativo" && perdida) { n.prox_id = perdida.id; n.prox_fecha = ""; }
+        if (k === "negativo" && perdida) { n.prox_id = perdida.id; n.prox_fecha = n.prox_fecha || toLocalInput(new Date().toISOString()); }
         else if (x.contacto === "negativo" && perdida && String(x.prox_id) === String(perdida.id)) { n.prox_id = null; n.prox_fecha = ""; }
         return n;
       });
@@ -671,9 +670,10 @@
       setErr("");
       if (!f.accion_id) return setErr("Elige qué has hecho.");
       if (!f.contacto) return setErr("Indica si hubo contacto y cómo fue.");
+      if (!act && !cierre && !fase) { if (selFase.current) selFase.current.focus(); return setErr("Indica si la oportunidad sigue en " + (faseAct.nombre || "su fase") + " o cambia de fase."); }
       const proxObligatoria = !cierra && !(act && !act.proxima_accion_id);
       if (proxObligatoria && !f.prox_id) return setErr("Indica la próxima acción.");
-      if (f.prox_id && !f.prox_fecha && !proxSinFecha && !cierra) return setErr("Indica la fecha de la próxima acción.");
+      if (f.prox_id && !f.prox_fecha && !cierra) return setErr("Indica la fecha de la próxima acción.");
       if (cambia) {
         if (pideCompromiso) {
           if (faseNueva.compromiso && !dat.fecha_compromiso) return setErr("Falta la fecha de la señal.");
@@ -685,7 +685,7 @@
         if (faseNueva.tipo === "perdida" && !dat.motivo_perdida_id) return setErr("Falta el motivo de pérdida.");
         if (faseNueva.tipo === "aplazada" && !dat.fecha_reactivacion) return setErr("Falta la fecha de reactivación.");
       }
-      if (!act && !cambia && !confirmado) { setAviso(true); return; }
+      if (!act && !cambia && !confirmado && !fase) { setAviso(true); return; }
       setAviso(false);
       setGuardando(true);
       const fila = {
@@ -723,6 +723,7 @@
               cierre
                 ? h("div", { style: { ...inp(T), background: T.bgAlt } }, (faseAct.nombre || "—") + " → ", h("b", null, cierre.nombre), " (por «" + aHecha.nombre + "»)")
                 : h("select", { ref: selFase, "data-ventas-fase": "1", value: fase, onChange: (e) => { setAviso(false); setFase(e.target.value); }, style: { ...inp(T), fontWeight: cambia ? 700 : 400 } },
+                  h("option", { value: "" }, "¿Mantener o cambiar de fase?"),
                   fasesSel.map(([v, l]) => h("option", { key: v, value: String(v) }, l)))),
             faseNueva.criterio ? h("div", { style: { fontSize: "12px", color: T.inkSoft, marginTop: "4px" } }, h("b", null, "Criterio: "), faseNueva.criterio) : null,
             !cierre ? nota("Para cerrar: «Facturada» (Ganada) o «Dar por perdida» en «Qué has hecho».") : null),
@@ -757,7 +758,7 @@
       cierra ? h("div", { style: { fontSize: "12.5px", color: T.inkSoft } }, "La oportunidad queda ", h(Chip, { c: colorFase(faseNueva) }, faseNueva.nombre), ": no hace falta próxima acción.")
         : h(Grid, { min: 200 },
           h(Field, { T, label: "Próxima acción", req: !(act && !act.proxima_accion_id) }, h("span", { "data-ventas-prox": "1" }, h(Sel, { T, value: f.prox_id, onChange: set("prox_id"), vacioTxt: "Elige la próxima acción", options: cat.acciones.filter((a) => (a.activo && a.permitir_proxima_accion) || String(a.id) === String(f.prox_id)).map((a) => [a.id, a.nombre]) }))),
-          h(Field, { T, label: "Fecha próxima acción", req: !proxSinFecha && !!f.prox_id }, h(Txt, { T, type: "datetime-local", value: f.prox_fecha, onChange: set("prox_fecha") }), proxSinFecha ? nota("Sin fecha: sale hoy en la agenda.") : null)),
+          h(Field, { T, label: "Fecha próxima acción", req: !(act && !act.proxima_accion_id) }, h(Txt, { T, type: "datetime-local", value: f.prox_fecha, onChange: set("prox_fecha") }))),
       !cierra ? h("div", { style: { fontSize: "12px", color: T.inkFaint } }, "Actual de la oportunidad: " + ((cat.accion[op.accion_siguiente_id] || {}).nombre || "—") + " · " + fFechaHora(op.fecha_proxima_accion) + ". La próxima acción se copia a la oportunidad si esta es la actividad más reciente; el responsable no cambia.") : null,
       h(Aviso, { T, tipo: "error" }, err),
       aviso ? h("div", { "data-ventas-aviso-fase": "1", role: "alert", style: { border: `2px solid ${MARCA.principal}`, borderRadius: "12px", padding: "10px 12px", display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px" } },
@@ -965,9 +966,9 @@
           h(Field, { T, label: "Detalle del vehículo" }, h(Txt, { T, disabled: dis, value: op.vehiculo_elegido_txt, onChange: so("vehiculo_elegido_txt"), placeholder: "Versión, color, extras" })),
           ro("Producto BC", o.vehiculo_bc_no || h("span", { style: { color: T.inkFaint } }, "(cuando BC esté conectado)")),
           h(Field, { T, label: "Fecha prevista factura" }, h(Txt, { T, disabled: dis, type: "date", value: op.fecha_prevista_factura, onChange: so("fecha_prevista_factura") })),
-          fa.tipo === "ganada" || o.fecha_real_factura ? h(Grid, { min: 110 },
+          h(Grid, { min: 110 },
             h(Field, { T, label: "Fecha real factura" }, h(Txt, { T, disabled: dis, type: "date", value: op.fecha_real_factura, onChange: so("fecha_real_factura") })),
-            h(Field, { T, label: "Importe final (€)" }, h(Txt, { T, disabled: dis, type: "number", value: op.importe_final, onChange: so("importe_final") }))) : null,
+            h(Field, { T, label: "Importe final (€)" }, h(Txt, { T, disabled: dis, type: "number", value: op.importe_final, onChange: so("importe_final") }))),
           fa.tipo === "perdida" || o.motivo_perdida_id ? h(Grid, { min: 110 },
             h(Field, { T, label: "Fecha de pérdida" }, h(Txt, { T, disabled: dis, type: "date", value: op.fecha_perdida, onChange: so("fecha_perdida") })),
             h(Field, { T, label: "Motivo de pérdida" }, h(Sel, { T, disabled: dis, value: op.motivo_perdida_id, onChange: so("motivo_perdida_id"), options: cat.ops("motivo_perdida", op.motivo_perdida_id) }))) : null,
