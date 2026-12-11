@@ -89,7 +89,7 @@
   const PREFERENCIA = [["desconocido", "Desconocido"], ["telefono", "Teléfono"], ["whatsapp", "WhatsApp"], ["correo", "Correo"], ["indiferente", "Indiferente"]];
   const SINO = [["", "—"], ["true", "Sí"], ["false", "No"]];
   const ESTADOS_OFERTA = [["presentada", "Presentada"], ["aceptada", "Aceptada"], ["rechazada", "Rechazada"], ["sustituida", "Sustituida"]];
-  const LISTAS_INTERES = [["estado_vehiculo", "Tipo de vehículo"], ["carroceria", "Carrocería"], ["distribucion", "Distribución"], ["marca", "Marca"]];
+  const LISTAS_INTERES = [["estado_vehiculo", "Tipo de vehículo"], ["carroceria", "Carrocería"], ["distribucion", "Distribución"], ["marca", "Marca"], ["base", "Base (chasis)"]];
   const lbl = (arr, k) => (arr.find((x) => x[0] === k) || [k, k || "—"])[1];
 
   // ================= estilos =================
@@ -167,9 +167,9 @@
       enTrozos("ventas_oportunidad_modelo", "oportunidad_id,modelo_id", "oportunidad_id", ids),
     ]);
     let iveh = []; // vehículos concretos del interés (script 09); si aún no existe la tabla, sin ellos
-    try { iveh = await enTrozos("ventas_oportunidad_vehiculo", "oportunidad_id,vehiculo_bc_no", "oportunidad_id", ids); } catch (e) { iveh = []; }
+    try { iveh = await enTrozos("ventas_oportunidad_vehiculo", "oportunidad_id,vehiculo_bc_no,estado", "oportunidad_id", ids); } catch (e) { iveh = []; }
     const intV = {};
-    for (const r of iveh) (intV[r.oportunidad_id] = intV[r.oportunidad_id] || []).push(r.vehiculo_bc_no);
+    for (const r of iveh) if (r.estado !== "descartado") (intV[r.oportunidad_id] = intV[r.oportunidad_id] || []).push(r.vehiculo_bc_no);
     const vehs = await leerProductos(ops.map((o) => o.vehiculo_bc_no).filter(Boolean));
     const vehIdx = Object.fromEntries(vehs.map((v) => [v.no, v]));
     const fichaIdx = Object.fromEntries(fichas.map((f) => [f.id, f]));
@@ -570,6 +570,7 @@
           ficha_id: fichaId, canal_id: f.canal_id, campana_id: f.campana_id, horizonte_id: f.horizonte_id,
           centro_origen_id: f.centro_id, centro_responsable_id: f.centro_id, responsable_email: yo,
           fase_id: cat.faseInicial.id, peticiones_especiales: vacio(f.peticiones.trim()), observaciones: vacio(f.obs.trim()),
+          autocaravana_interes_txt: vacio(String(f.autoTxt || "").trim()),
           vehiculo_modelo_id: intM.length === 1 ? intM[0] : null, // por defecto, el modelo que pidió el cliente (si eligió uno); se confirma en el compromiso
           accion_siguiente_id: f.accion_id, fecha_proxima_accion: fromLocalInput(f.fecha),
         }).select("id,numero").single());
@@ -614,7 +615,8 @@
         h("div", null,
           h("button", { type: "button", onClick: () => setVerInt(!verInt), style: { ...btn(T), padding: "6px 10px" } }, (verInt ? "▾ " : "▸ ") + "Interés" + (intC.length + intM.length + intV.length ? " (" + (intC.length + intM.length + intV.length) + ")" : "")),
           verInt ? h("div", { style: { marginTop: "10px", display: "flex", flexDirection: "column", gap: "10px" } },
-            h("div", null, h(Lbl, { T }, "Vehículos concretos (BC / HQ)"), h(VehiculosInteres, { ctx, value: intV, onChange: setIntV, opId: null })),
+            h(Field, { T, label: "Autocaravana que le interesa" }, h(Txt, { T, value: f.autoTxt || "", onChange: set("autoTxt"), placeholder: "Si lo sabe: la autocaravana que busca. Si quiere ver varias o pide otras cosas, en Peticiones especiales" })),
+            h("div", null, h(Lbl, { T }, "Vehículos concretos (BC / HQ)"), h(VehiculosInteres, { ctx, items: intV.map((no) => ({ vehiculo_bc_no: no, estado: "interes" })), onAdd: (no) => setIntV((x) => (x.includes(no) ? x : [...x, no])), onQuitar: (no) => setIntV((x) => x.filter((y) => y !== no)), opId: null })),
             h(SelectorIntereses, { ctx, valC: intC, valM: intM, onC: setIntC, onM: setIntM })) : null),
         h(Grid, { min: 260 },
           h(Field, { T, label: "Peticiones especiales" }, h(Txt, { T, rows: 2, value: f.peticiones, onChange: set("peticiones"), placeholder: "Lo que pide el cliente" })),
@@ -701,7 +703,7 @@
   // Otras oportunidades con el vehículo: la que lo compromete (bloquea) y las abiertas (aviso de cruce)
   function cruceVeh(ctx, no, opId) {
     const us = ((ctx.st && ctx.st.usoPor[no]) || []).filter((u) => u.oportunidad_id !== opId && !u.anulada);
-    return { compromete: us.find((u) => u.lo_compromete) || null, abiertas: us.filter((u) => ["abierta", "aplazada"].includes(u.fase_tipo)) };
+    return { compromete: us.find((u) => u.lo_compromete) || null, abiertas: us.filter((u) => u.estado !== "descartado" && ["abierta", "aplazada"].includes(u.fase_tipo)) };
   }
   // Marca de la agenda: el vehículo de su interés con más prioridad
   function marcaStock(ctx, o) {
@@ -711,46 +713,101 @@
     return cand[0] || null;
   }
 
-  // Vehículos concretos del interés (varios). Al llegar a Compromiso se elige uno solo.
-  function VehiculosInteres({ ctx, value, onChange, opId, disabled }) {
-    const { T } = ctx;
+  // Vehículos concretos del interés (Jose 11/12/2026). Se buscan con filtros sacados de lo importado (más de 100
+  // vehículos: sin desplegable). Nunca se quitan: interés → elegido / descartado. Al añadir uno, la base de datos marca
+  // los intereses de sus datos (tipo, marca, modelo, carrocería, distribución y base).
+  // items: [{ vehiculo_bc_no, estado }]. onAdd(no) · onEstado(no, estado) · onElegir(no) (solo en la ficha).
+  const baseDe = (p) => (p && p.chasis ? String(p.chasis).trim().split(/\s+/)[0] : "");
+  const FACETAS = [["tipo", "Tipo", (p) => p.tipo], ["marca", "Marca", (p) => p.marca], ["modelo", "Modelo", (p) => p.modelo],
+    ["carroceria", "Carrocería", (p) => p.carroceria], ["base", "Base (chasis)", baseDe], ["distribucion", "Distribución", (p) => p.distribucion]];
+  const ESTADO_VEH = { interes: ["En estudio", "azul"], elegido: ["Elegido", "verde"], descartado: ["Descartado", "gris"] };
+  // Valores del vehículo que no están en los catálogos del CRM (no se pueden marcar como interés)
+  function sinCatalogo(cat, p) {
+    const clave = (s) => norm(s).replace(/[^a-z0-9]/g, "");
+    const tiene = (lista, v) => !v || (cat.porLista[lista] || []).some((c) => clave(c.nombre) === clave(v));
+    const out = [];
+    if (!tiene("estado_vehiculo", p.tipo)) out.push(p.tipo + " (tipo)");
+    if (!tiene("marca", p.marca)) out.push(p.marca + " (marca)");
+    if (!tiene("carroceria", p.carroceria)) out.push(p.carroceria + " (carrocería)");
+    if (!tiene("distribucion", p.distribucion)) out.push(p.distribucion + " (distribución)");
+    if (!tiene("base", baseDe(p))) out.push(baseDe(p) + " (base)");
+    if (p.modelo && !cat.modelos.some((m) => clave(m.nombre) === clave(p.modelo))) out.push(p.modelo + " (modelo)");
+    return out;
+  }
+  function VehiculosInteres({ ctx, items, onAdd, onEstado, onElegir, onQuitar, opId, disabled }) {
+    const { T, cat } = ctx;
     const [lista, setLista] = useState(null);
     const [datos, setDatos] = useState({});
+    const [buscar, setBuscar] = useState(false);
+    const [fil, setFil] = useState({});
     const [texto, setTexto] = useState("");
     useEffect(() => { (async () => {
-      try { setLista(await q(sb().from("ventas_vehiculo_venta").select("*").order("tipo").order("marca").order("modelo").limit(1000))); } catch (e) { setLista([]); }
+      try { setLista(await q(sb().from("ventas_vehiculo_venta").select("*").order("marca").order("modelo").limit(2000))); } catch (e) { setLista([]); }
     })(); }, []);
+    const nos = items.map((x) => x.vehiculo_bc_no);
     useEffect(() => { (async () => {
-      const faltan = value.filter((no) => !datos[no] && !(lista || []).some((p) => p.no === no));
+      const faltan = nos.filter((no) => !datos[no] && !(lista || []).some((p) => p.no === no));
       if (!faltan.length) return;
       const r = await leerProductos(faltan); setDatos((d) => ({ ...d, ...Object.fromEntries(r.map((p) => [p.no, p])) }));
-    })(); }, [value, lista]);
+    })(); }, [nos.join("|"), lista]);
     const prod = (no) => (lista || []).find((p) => p.no === no) || datos[no] || { no };
-    const vis = (lista || []).filter((p) => !value.includes(p.no) && (!texto.trim() || norm([p.no, p.marca, p.modelo, p.tipo, p.carroceria, p.distribucion, p.bastidor, p.matricula, p.codigo_ac].join(" ")).includes(norm(texto.trim()))));
-    const grupos = {}; for (const p of vis) (grupos[p.tipo || "Sin tipo"] = grupos[p.tipo || "Sin tipo"] || []).push(p);
+    // Filtros: cada faceta cuenta con los demás filtros aplicados
+    const pasa = (p, salvo) => FACETAS.every(([k, , f]) => k === salvo || !fil[k] || f(p) === fil[k]) &&
+      (!texto.trim() || norm([p.no, p.marca, p.modelo, p.tipo, p.carroceria, p.distribucion, p.chasis, p.bastidor, p.matricula, p.codigo_ac].join(" ")).includes(norm(texto.trim())));
+    const base = (lista || []).filter((p) => !nos.includes(p.no));
+    const res = base.filter((p) => pasa(p));
+    const chip = (on, txt, onClick, key) => h("button", { key, type: "button", "aria-pressed": on, onClick, style: { cursor: "pointer", padding: "2px 9px", borderRadius: "999px", fontSize: "12px", fontFamily: "inherit", border: `1px solid ${on ? MARCA.principal : T.border}`, background: on ? MARCA.principal : T.surface, color: on ? MARCA.negro : T.inkSoft, fontWeight: on ? 700 : 500 } }, txt);
+    const ordenEst = { elegido: 0, interes: 1, descartado: 2 };
+    const orden = items.slice().sort((a, b) => ordenEst[a.estado || "interes"] - ordenEst[b.estado || "interes"]);
     return h("div", { "data-ventas-veh-interes": "1", style: { display: "flex", flexDirection: "column", gap: "6px" } },
-      value.map((no) => {
-        const p = prod(no), c = cruceVeh(ctx, no, opId), s = ctx.st && ctx.st.stockIdx[no];
-        const bloq = !!c.compromete;
-        return h("div", { key: no, "data-ventas-veh-chip": no, style: { display: "flex", alignItems: "flex-start", gap: "8px", padding: "6px 8px", borderRadius: "9px", border: `1px solid ${bloq ? "#D3D8DE" : T.border}`, background: bloq ? "#E6E9ED" : T.surface } },
-          s && s.nivel ? h(NivelChip, { s }) : null,
+      orden.map((it) => {
+        const no = it.vehiculo_bc_no, est = it.estado || "interes", p = prod(no), c = cruceVeh(ctx, no, opId), s = ctx.st && ctx.st.stockIdx[no];
+        const bloq = !!c.compromete && est !== "elegido";
+        const desc = est === "descartado";
+        const faltan = sinCatalogo(cat, p).filter((x) => !/^(undefined|null| )/.test(x));
+        return h("div", { key: no, "data-ventas-veh-chip": no, "data-estado": est, style: { display: "flex", alignItems: "flex-start", gap: "8px", padding: "6px 8px", borderRadius: "9px", border: `1px solid ${est === "elegido" ? CH.verde.bd : T.border}`, background: bloq || desc ? "#EEF0F3" : est === "elegido" ? CH.verde.bg : T.surface } },
+          s && s.nivel && !desc ? h(NivelChip, { s }) : null,
           h("div", { style: { flex: 1, minWidth: 0, fontSize: "12.5px" } },
-            h("div", { style: { fontWeight: 700, color: bloq ? "#6B7480" : T.ink, textDecoration: bloq ? "line-through" : "none" } }, textoVeh(p)),
-            bloq ? h("div", { style: { color: CH.rojo.fg, fontWeight: 700 } }, "Comprometido en la oportunidad #" + c.compromete.numero + " (" + corto(c.compromete.responsable_email) + "): no se puede usar para el compromiso")
-              : c.abiertas.length ? h("div", { style: { color: T.warn, fontWeight: 600 } }, "También en " + c.abiertas.map((u) => "#" + u.numero + " (" + corto(u.responsable_email) + ", " + u.fase_nombre + ")").join(", ")) : null),
-          !disabled ? h("button", { type: "button", "aria-label": "Quitar", title: "Quitar del interés", onClick: () => onChange(value.filter((x) => x !== no)), style: { ...btn(T), padding: "0 8px", lineHeight: "22px" } }, "✕") : null);
+            h("div", { style: { display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" } },
+              h(Chip, { c: ESTADO_VEH[est][1] }, ESTADO_VEH[est][0]),
+              h("b", { style: { color: bloq || desc ? "#6B7480" : T.ink, textDecoration: bloq ? "line-through" : "none" } }, textoVeh(p))),
+            h("div", { style: { color: T.inkSoft } }, [p.carroceria, p.distribucion, p.chasis].filter(Boolean).join(" · ")),
+            bloq ? h("div", { style: { color: CH.rojo.fg, fontWeight: 700 } }, "Comprometido en la oportunidad #" + c.compromete.numero + " (" + corto(c.compromete.responsable_email) + "): no se puede elegir")
+              : c.abiertas.length && !desc ? h("div", { style: { color: T.warn, fontWeight: 600 } }, "También en " + c.abiertas.map((u) => "#" + u.numero + " (" + corto(u.responsable_email) + ", " + u.fase_nombre + ")").join(", ")) : null,
+            faltan.length && !desc ? h("div", { style: { color: T.inkFaint, fontSize: "11.5px" } }, "No está en los catálogos del CRM (no se marca como interés): " + faltan.join(", ")) : null),
+          !disabled ? h("div", { style: { display: "flex", flexDirection: "column", gap: "4px" } },
+            onElegir && est !== "elegido" && !c.compromete ? h("button", { type: "button", "data-ventas-veh-elegir": no, onClick: () => onElegir(no), style: { ...btn(T), padding: "1px 8px", fontSize: "12px" } }, "Elegir") : null,
+            onEstado && est === "interes" ? h("button", { type: "button", "data-ventas-veh-descartar": no, onClick: () => onEstado(no, "descartado"), style: { ...btn(T), padding: "1px 8px", fontSize: "12px" } }, "Descartar") : null,
+            onEstado && est === "descartado" ? h("button", { type: "button", onClick: () => onEstado(no, "interes"), style: { ...btn(T), padding: "1px 8px", fontSize: "12px" } }, "Recuperar") : null,
+            onQuitar ? h("button", { type: "button", "aria-label": "Quitar", title: "Quitar (aún no está guardado)", onClick: () => onQuitar(no), style: { ...btn(T), padding: "1px 8px", fontSize: "12px" } }, "✕") : null) : null);
       }),
-      !disabled ? h("div", { style: { display: "grid", gridTemplateColumns: "minmax(0,2fr) minmax(0,5fr)", gap: "6px" } },
-        h(Txt, { T, value: texto, onChange: setTexto, placeholder: "Filtrar vehículos…" }),
-        h("select", { value: "", onChange: (e) => { if (e.target.value) onChange([...value, e.target.value]); }, style: inp(T) },
-          h("option", { value: "" }, lista == null ? "Cargando vehículos…" : vis.length ? "+ Añadir vehículo concreto (" + vis.length + ")" : "Ningún vehículo coincide"),
-          Object.keys(grupos).map((g) => h("optgroup", { key: g, label: g }, grupos[g].map((p) => {
-            const c = cruceVeh(ctx, p.no, opId);
-            return h("option", { key: p.no, value: p.no }, textoVeh(p) + (p.distribucion ? " · " + p.distribucion : "") + (c.compromete ? " · comprometido en #" + c.compromete.numero : c.abiertas.length ? " · en " + c.abiertas.length + " oportunidad(es)" : ""));
-          }))))) : null,
-      !value.length && disabled ? h("div", { style: { fontSize: "12.5px", color: T.inkFaint } }, "Sin vehículos concretos.") : null);
+      !disabled ? (buscar
+        ? h("div", { "data-ventas-buscador": "1", style: { border: `1px solid ${T.border}`, borderRadius: "10px", padding: "8px", display: "flex", flexDirection: "column", gap: "6px", background: T.bgAlt } },
+          h("div", { style: { display: "flex", gap: "6px", alignItems: "center" } },
+            h("div", { style: { flex: 1 } }, h(Txt, { T, value: texto, onChange: setTexto, placeholder: "Código, bastidor, matrícula…" })),
+            h("button", { type: "button", onClick: () => { setFil({}); setTexto(""); }, style: { ...btn(T), padding: "5px 10px" } }, "Limpiar"),
+            h("button", { type: "button", onClick: () => setBuscar(false), style: { ...btn(T), padding: "5px 10px" } }, "Cerrar")),
+          lista == null ? h("div", { style: { fontSize: "12px", color: T.inkSoft } }, "Cargando vehículos…") :
+            FACETAS.map(([k, l, f]) => {
+              const cuenta = {}; for (const p of base.filter((x) => pasa(x, k))) { const v = f(p); if (v) cuenta[v] = (cuenta[v] || 0) + 1; }
+              const vals = Object.keys(cuenta).sort((a, b) => a.localeCompare(b, "es"));
+              if (!vals.length) return null;
+              return h("div", { key: k, style: { display: "flex", flexWrap: "wrap", gap: "4px", alignItems: "center" } },
+                h("span", { style: { fontSize: "11px", fontWeight: 700, color: T.inkSoft, width: "86px", textTransform: "uppercase" } }, l),
+                vals.map((v) => chip(fil[k] === v, v + " (" + cuenta[v] + ")", () => setFil({ ...fil, [k]: fil[k] === v ? null : v }), v)));
+            }),
+          h("div", { style: { maxHeight: "220px", overflowY: "auto", background: T.surface, borderRadius: "8px" } },
+            res.slice(0, 60).map((p) => { const c = cruceVeh(ctx, p.no, opId);
+              return h("div", { key: p.no, "data-ventas-buscador-fila": p.no, style: { display: "flex", alignItems: "center", gap: "8px", padding: "4px 8px", borderTop: `1px solid ${T.border}`, fontSize: "12.5px" } },
+                h("div", { style: { flex: 1, minWidth: 0 } }, h("b", null, textoVeh(p)), h("span", { style: { color: T.inkSoft } }, " · " + [p.carroceria, p.distribucion, p.chasis].filter(Boolean).join(" · ")),
+                  c.compromete ? h("span", { style: { color: CH.rojo.fg, fontWeight: 700 } }, " · comprometido en #" + c.compromete.numero) : c.abiertas.length ? h("span", { style: { color: T.warn } }, " · en " + c.abiertas.length + " oportunidad(es)") : null),
+                h("button", { type: "button", "data-ventas-buscador-add": p.no, onClick: () => onAdd(p.no), style: { ...btn(T), padding: "1px 8px", fontSize: "12px" } }, "+ Añadir"));
+            }),
+            res.length > 60 ? h("div", { style: { padding: "4px 8px", fontSize: "12px", color: T.inkSoft } }, res.length + " vehículos: afina con los filtros.") : null,
+            lista && !res.length ? h("div", { style: { padding: "6px 8px", fontSize: "12px", color: T.inkFaint } }, "Ningún vehículo con estos filtros.") : null))
+        : h("button", { type: "button", "data-ventas-buscar-veh": "1", onClick: () => setBuscar(true), style: { ...btn(T), alignSelf: "flex-start", padding: "5px 10px" } }, "+ Buscar vehículo concreto")) : null,
+      !items.length && disabled ? h("div", { style: { fontSize: "12.5px", color: T.inkFaint } }, "Sin vehículos concretos.") : null);
   }
-
   // Bloque de la agenda
   function StockVender({ ctx, onAbrir, onNueva }) {
     const { T } = ctx;
@@ -772,7 +829,7 @@
       const g = s.nivel ? "Nivel " + s.nivel + (s.nivel === 1 ? " · pagados" : s.nivel === 2 ? " · generando coste" : " · aún sin coste") : "Sin nivel · revisar";
       if (g !== grupoAnt) { filas.push(h("tr", { key: "g" + g }, h("td", { colSpan: 10, style: { padding: "4px 6px", fontSize: "11px", fontWeight: 800, color: T.inkSoft, background: T.bgAlt } }, g))); grupoAnt = g; }
       const dias = s.fecha_clave ? diasEntre(s.fecha_clave, hoyISO()) : null;
-      const usos = ((ctx.st.usoPor[s.no]) || []).filter((u) => !u.anulada && ["abierta", "aplazada"].includes(u.fase_tipo));
+      const usos = ((ctx.st.usoPor[s.no]) || []).filter((u) => !u.anulada && u.estado !== "descartado" && ["abierta", "aplazada"].includes(u.fase_tipo));
       filas.push(h("tr", { key: s.no, "data-ventas-stock": s.no },
         td(h(NivelChip, { s })),
         td(h("b", null, [s.marca, s.modelo].filter(Boolean).join(" ") || s.no), { maxWidth: "260px", overflow: "hidden", textOverflow: "ellipsis" }),
@@ -951,7 +1008,7 @@
             abierto === v.oportunidad_id ? h("tr", null, h("td", { colSpan: 12, style: { padding: "4px 6px 10px 20px", background: T.bgAlt } },
               h("div", { style: { fontSize: "11px", fontWeight: 800, color: T.inkSoft, margin: "4px 0" } }, "OPORTUNIDADES EN LAS QUE ESTUVO"),
               ((ctx.st && ctx.st.usoPor[v.no]) || []).map((u) => h("div", { key: u.oportunidad_id, onClick: () => onAbrir(u.oportunidad_id), style: { cursor: "pointer", fontSize: "12.5px", padding: "2px 0" } },
-                h("b", null, "#" + u.numero), " · " + corto(u.responsable_email) + " · " + u.fase_nombre + " · desde " + fFecha(u.desde) + (u.lo_compromete ? " · la que lo compró" : ""))))) : null))))));
+                h("b", null, "#" + u.numero), " · " + corto(u.responsable_email) + " · " + u.fase_nombre + " · desde " + fFecha(u.desde) + " · " + (ESTADO_VEH[u.estado] || [u.estado || ""])[0].toLowerCase() + (u.lo_compromete ? " · la que lo compró" : ""))))) : null))))));
   }
 
   // ================= actividad (seguimiento) =================
@@ -1115,7 +1172,7 @@
 
   // ================= ficha de la oportunidad =================
   // Editables en la ficha. La fase, la próxima acción y los datos de compromiso y cierre cambian solo con una actividad.
-  const CAMPOS_OP = ["responsable_email", "centro_responsable_id", "centro_origen_id", "canal_id", "campana_id", "horizonte_id", "fecha_entrada",
+  const CAMPOS_OP = ["autocaravana_interes_txt", "responsable_email", "centro_responsable_id", "centro_origen_id", "canal_id", "campana_id", "horizonte_id", "fecha_entrada",
     "presupuesto_cliente", "financiacion", "entrega_usado", "peticiones_especiales", "observaciones",
     "importe_previsto", "fecha_prevista_factura", "fecha_reactivacion",
     // Corrección de datos ya registrados (Jose 09/12/2026): quien puede editar la oportunidad; queda en el historial.
@@ -1152,7 +1209,7 @@
     vehiculo_modelo_id: "Modelo (del vehículo)", tipo_vehiculo_id: "Tipo de vehículo", vehiculo_bc_no: "Vehículo (BC)", fecha_perdida: "Fecha de pérdida",
     importe_senal: "Importe de la señal", factura_bc_no: "Factura de venta (BC)",
     fecha_prevista_factura: "Fecha prevista de factura", fecha_real_factura: "Fecha real de factura", importe_final: "Importe final",
-    motivo_perdida_id: "Motivo de pérdida", anulada: "Anulada", observaciones: "Observaciones", interes: "Interés", interes_modelo: "Interés (modelo)", interes_vehiculo: "Interés (vehículo concreto)", actividad: "Actividad editada",
+    motivo_perdida_id: "Motivo de pérdida", anulada: "Anulada", observaciones: "Observaciones", interes: "Interés", interes_modelo: "Interés (modelo)", interes_vehiculo: "Interés (vehículo concreto)", vehiculo_estado: "Vehículo (estado)", autocaravana_interes_txt: "Autocaravana que le interesa", actividad: "Actividad editada",
   };
   function valorLegible(cat, campo, v) {
     if (v == null || v === "") return "—";
@@ -1179,7 +1236,7 @@
       try {
         const o = await q(sb().from("ventas_oportunidad_resumen").select("*").eq("id", id).single());
         let iveh = [];
-        try { iveh = await q(sb().from("ventas_oportunidad_vehiculo").select("vehiculo_bc_no,created_at").eq("oportunidad_id", id).order("created_at")); } catch (e) { iveh = []; }
+        try { iveh = await q(sb().from("ventas_oportunidad_vehiculo").select("vehiculo_bc_no,estado,created_at").eq("oportunidad_id", id).order("created_at")); } catch (e) { iveh = []; }
         const [ficha, icat, imod, acts, ofs, hist] = await Promise.all([
           o.ficha_id ? q(sb().from("ventas_ficha").select("*").eq("id", o.ficha_id).single()) : Promise.resolve(null),
           q(sb().from("ventas_oportunidad_catalogo").select("catalogo_id").eq("oportunidad_id", id)),
@@ -1190,7 +1247,7 @@
         ]);
         let bc = null;
         if (ficha && ficha.bc_no) { try { bc = await q(sb().from("bc_clientes").select("no,nombre,telefono,movil,email,nif,direccion,cp,ciudad,provincia").eq("no", ficha.bc_no).maybeSingle()); } catch (e) { bc = null; } }
-        setD({ o, ficha, bc, intC: icat.map((r) => r.catalogo_id), intM: imod.map((r) => r.modelo_id), intV: iveh.map((r) => r.vehiculo_bc_no), acts, ofs, hist });
+        setD({ o, ficha, bc, intC: icat.map((r) => r.catalogo_id), intM: imod.map((r) => r.modelo_id), intV: iveh.map((r) => r.vehiculo_bc_no), vehs: iveh, acts, ofs, hist });
         setOp(Object.fromEntries(CAMPOS_OP.map((k) => [k, aForm(k, o[k])])));
         setFi(Object.fromEntries(CAMPOS_FICHA.map((k) => [k, aForm(k, ficha ? ficha[k] : (k === "tipo_cliente" ? "particular" : k === "cliente_anterior" || k === "preferencia_contacto" ? "desconocido" : null))])));
       } catch (e) { setErr("No se pudo cargar la oportunidad: " + errTxt(e)); }
@@ -1229,6 +1286,11 @@
       setGuardando(false);
     }
 
+    // Vehículos concretos: se añaden, se descartan o recuperan, y se elige uno (nunca se quitan; Jose 11/12/2026)
+    async function vehAccion(fn) { setErr(""); try { await fn(); await cargar(); if (ctx.recargarStock) ctx.recargarStock(); } catch (e) { setErr(errTxt(e)); } }
+    const vehAnadir = (no) => vehAccion(() => q(sb().from("ventas_oportunidad_vehiculo").insert({ oportunidad_id: o.id, vehiculo_bc_no: no })));
+    const vehEstado = (no, estado) => vehAccion(() => q(sb().from("ventas_oportunidad_vehiculo").update({ estado }).eq("oportunidad_id", o.id).eq("vehiculo_bc_no", no)));
+    const vehElegir = (no) => vehAccion(() => q(sb().from("ventas_oportunidad").update({ vehiculo_bc_no: no }).eq("id", o.id)));
     async function toggleInteres(tabla, campo, arr, nuevo) {
       setErr("");
       const add = nuevo.filter((x) => !arr.includes(x)), del = arr.filter((x) => !nuevo.includes(x));
@@ -1327,8 +1389,10 @@
         h(BloqueCliente, { ctx, d, fi, sf, op, so, editable, bcManda, recargar: cargar, setErr }),
         // 4. Interés
         col("Interés del cliente",
+          h("div", { style: { marginBottom: "10px" } }, h(Field, { T, label: "Autocaravana que le interesa" },
+            h(Txt, { T, disabled: dis, rows: 2, value: op.autocaravana_interes_txt, onChange: so("autocaravana_interes_txt"), placeholder: "Si lo sabe: la autocaravana que busca. Si quiere ver varias o pide otras cosas, en Peticiones especiales" }))),
           h("div", { style: { marginBottom: "10px" } }, h(Lbl, { T }, "Vehículos concretos (BC / HQ)"),
-            h(VehiculosInteres, { ctx, disabled: dis, value: d.intV, opId: o.id, onChange: (v) => toggleInteres("ventas_oportunidad_vehiculo", "vehiculo_bc_no", d.intV, v) })),
+            h(VehiculosInteres, { ctx, disabled: dis, items: d.vehs, opId: o.id, onAdd: vehAnadir, onEstado: vehEstado, onElegir: vehElegir })),
           h(SelectorIntereses, { ctx, disabled: dis, valC: d.intC, valM: d.intM, onC: (v) => toggleInteres("ventas_oportunidad_catalogo", "catalogo_id", d.intC, v), onM: (v) => toggleInteres("ventas_oportunidad_modelo", "modelo_id", d.intM, v) }))),
       // Pestañas inferiores
       h("div", { style: { ...caja(T), marginTop: "12px" } },

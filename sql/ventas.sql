@@ -98,7 +98,7 @@ create table public.ventas_catalogo (
   constraint ventas_catalogo_lista_nombre_key unique (lista, nombre),
   constraint ventas_catalogo_lista_check check (lista in (
     'centro','marca','horizonte','canal','campana','estado_vehiculo',
-    'carroceria','distribucion','motivo_perdida'))
+    'carroceria','distribucion','motivo_perdida','base'))   -- base = chasis (Fiat, Ford…), Jose 11/12/2026
 );
 
 -- ¿El id de catálogo pertenece a la lista indicada?
@@ -224,6 +224,7 @@ create table public.ventas_oportunidad (
   fecha_compromiso date,
   importe_compromiso numeric(12,2),
   vehiculo_elegido_txt text,            -- detalle del vehículo (opcional)
+  autocaravana_interes_txt text,        -- autocaravana por la que se interesa, en texto (Jose 11/12/2026)
   vehiculo_modelo_id bigint,            -- marca y modelo exacto (obligatorio en Compromiso de compra)
   tipo_vehiculo_id bigint,              -- lista «estado_vehiculo» (Nuevo, Alquiler, Ocasión, Gestión de venta)
   vehiculo_bc_no text,                  -- vehículo concreto: nº de producto de BC (ventas_bc_producto). Obligatorio en Compromiso
@@ -371,8 +372,9 @@ begin
   end if;
   -- 7 ter. Un vehículo solo puede estar comprometido o vendido en una oportunidad (Jose 11/12/2026).
   -- Si esa oportunidad pasa a Perdida (señal devuelta), el vehículo queda libre.
-  if (f.compromiso or f.tipo = 'ganada') and new.vehiculo_bc_no is not null
-     and (entra or tg_op = 'INSERT' or old.vehiculo_bc_no is distinct from new.vehiculo_bc_no) then
+  -- (Jose 11/12/2026) Tampoco se puede elegir en ninguna fase un vehículo ya comprometido en otra oportunidad.
+  if new.vehiculo_bc_no is not null
+     and (((f.compromiso or f.tipo = 'ganada') and entra) or tg_op = 'INSERT' or old.vehiculo_bc_no is distinct from new.vehiculo_bc_no) then
     perform pg_advisory_xact_lock(hashtext('ventas_vehiculo:' || new.vehiculo_bc_no));
     select o2.numero into v_otra from public.ventas_oportunidad o2 join public.ventas_fase f2 on f2.id = o2.fase_id
      where o2.vehiculo_bc_no = new.vehiculo_bc_no and o2.id <> new.id and not o2.anulada
@@ -448,8 +450,8 @@ create function public.ventas_interes_valida()
 as $$
 begin
   if not exists (select 1 from public.ventas_catalogo c where c.id = new.catalogo_id
-                  and c.lista in ('estado_vehiculo','carroceria','distribucion','marca')) then
-    raise exception 'Interés no válido: solo estado del vehículo, carrocería, distribución o marca';
+                  and c.lista in ('estado_vehiculo','carroceria','distribucion','marca','base')) then
+    raise exception 'Interés no válido: solo tipo de vehículo, carrocería, distribución, marca o base';
   end if;
   return new;
 end $$;
@@ -498,7 +500,7 @@ begin
     'fase_id','responsable_email','ficha_id','canal_id','campana_id','centro_origen_id',
     'centro_responsable_id','horizonte_id','peticiones_especiales','presupuesto_cliente',
     'financiacion','entrega_usado','fecha_reactivacion','importe_previsto','fecha_compromiso',
-    'importe_compromiso','vehiculo_elegido_txt','fecha_prevista_factura','fecha_real_factura',
+    'importe_compromiso','vehiculo_elegido_txt','autocaravana_interes_txt','fecha_prevista_factura','fecha_real_factura',
     'importe_final','motivo_perdida_id','anulada','observaciones',
     'fecha_perdida','vehiculo_modelo_id','tipo_vehiculo_id','vehiculo_bc_no','importe_senal','factura_bc_no']
   loop
@@ -1105,9 +1107,17 @@ create table public.ventas_bc_producto (
   marca text,
   modelo text,
   tipo text,                            -- Nuevo, Alquiler, Ocasión, Gestión de venta (nombre de la lista «estado_vehiculo»)
-  carroceria text,                      -- «tipo de chasis» en BC
-  distribucion text,
-  motor text,                           -- solo informativo
+  carroceria text,                      -- campo «Tipo» de la ficha AC-LLAR de BC (Integral, Perfilada…)
+  distribucion text,                    -- «Distribución»
+  motor text,                           -- sin uso: el motor viene dentro de «Chasis»
+  chasis text,                          -- «Chasis» de BC (p. ej. FIAT 180 CV AUTOMAT): base, potencia y cambio
+  destino_previsto text,                -- «Destino previsto» de BC (ALQUILER…)
+  financiacion text,                    -- «Financiación» de BC (PROPIA…)
+  temporada text,
+  kilometros numeric(12,2),
+  fecha_matriculacion date,             -- «Fecha 1.ª matriculación»
+  ubicacion text,                       -- «Ubicación actual»
+  url_hq text,
   bastidor text,
   matricula text,
   codigo_ac text,                       -- AC-XXX (alquiler), para cruzar con HQ
@@ -1224,6 +1234,7 @@ create table if not exists public.ventas_vehiculo (
   carroceria text,
   distribucion text,
   motor text,
+  chasis text,
   bastidor text,
   matricula text,
   codigo_ac text,
@@ -1262,7 +1273,7 @@ begin
   select * into p from public.ventas_bc_producto x where x.no = new.vehiculo_bc_no;
   if found then
     new.marca := p.marca; new.modelo := p.modelo; new.tipo := p.tipo; new.carroceria := p.carroceria;
-    new.distribucion := p.distribucion; new.motor := p.motor; new.bastidor := p.bastidor;
+    new.distribucion := p.distribucion; new.motor := p.motor; new.chasis := p.chasis; new.bastidor := p.bastidor;
     new.matricula := p.matricula; new.codigo_ac := p.codigo_ac;
   elsif tg_op = 'INSERT' then
     raise exception 'El vehículo % no está en la copia de BC', new.vehiculo_bc_no;
@@ -1320,65 +1331,121 @@ end $$;
 create table if not exists public.ventas_oportunidad_vehiculo (
   oportunidad_id uuid not null,
   vehiculo_bc_no text not null,
+  estado text default 'interes' not null,  -- interes, elegido o descartado; nunca se borra (Jose 11/12/2026)
+  estado_at timestamptz,
   created_at timestamptz default now() not null,
   created_by text,
   constraint ventas_oportunidad_vehiculo_pkey primary key (oportunidad_id, vehiculo_bc_no),
+  constraint ventas_op_veh_estado_check check (estado in ('interes','elegido','descartado')),
   constraint ventas_op_veh_op_fkey foreign key (oportunidad_id) references public.ventas_oportunidad(id)
 );
 create index if not exists ventas_op_veh_veh_idx on public.ventas_oportunidad_vehiculo (vehiculo_bc_no);
 
+-- Normaliza para comparar con los catálogos: sin acentos, mayúsculas, solo letras y números
+create or replace function public.ventas_clave(p text)
+ returns text
+ language sql
+ immutable
+ set search_path to 'public'
+as $$ select public.ventas_norm(translate(upper(coalesce(p, '')), 'ÁÉÍÓÚÜËÏÀÈÌÒÙÑÇ', 'AEIOUUEIAEIOUNC')) $$;
+
+-- Valida el vehículo y el cambio de estado. «elegido» solo lo pone la oportunidad (su vehículo elegido).
 create or replace function public.ventas_op_vehiculo_antes()
  returns trigger
  language plpgsql
  set search_path to 'public'
 as $$
+declare v_elegido text;
 begin
-  if not exists (select 1 from public.ventas_bc_producto p where p.no = new.vehiculo_bc_no) then
-    raise exception 'El vehículo % no está en la copia de BC', new.vehiculo_bc_no; end if;
-  new.created_at := now();
-  new.created_by := coalesce(public.ventas_email(), 'sistema');
+  if tg_op = 'DELETE' then
+    raise exception 'Los vehículos de una oportunidad no se borran: se marcan como descartados'; end if;
+  select o.vehiculo_bc_no into v_elegido from public.ventas_oportunidad o where o.id = new.oportunidad_id;
+  if tg_op = 'INSERT' then
+    if not exists (select 1 from public.ventas_bc_producto p where p.no = new.vehiculo_bc_no) then
+      raise exception 'El vehículo % no está en la copia de BC', new.vehiculo_bc_no; end if;
+    new.created_at := now();
+    new.created_by := coalesce(public.ventas_email(), 'sistema');
+  else
+    new.oportunidad_id := old.oportunidad_id; new.vehiculo_bc_no := old.vehiculo_bc_no;
+    new.created_at := old.created_at; new.created_by := old.created_by;
+  end if;
+  if new.estado = 'elegido' and v_elegido is distinct from new.vehiculo_bc_no then
+    raise exception 'Para elegir el vehículo % usa «Elegir» (pasa a ser el vehículo de la oportunidad)', new.vehiculo_bc_no; end if;
+  if new.estado <> 'elegido' and v_elegido = new.vehiculo_bc_no then
+    raise exception 'El vehículo % es el elegido de la oportunidad: elige otro antes de descartarlo', new.vehiculo_bc_no; end if;
+  if tg_op = 'INSERT' or new.estado is distinct from old.estado then new.estado_at := now(); end if;
   return new;
 end $$;
 
--- Historial (campo interes_vehiculo) y foto del vehículo
+-- Historial, foto del vehículo y (al añadirlo) marcar los intereses que corresponden a sus datos de BC.
+-- Los intereses marcados se quedan aunque luego se descarte el vehículo (Jose 11/12/2026).
 create or replace function public.ventas_op_vehiculo_despues()
  returns trigger
  language plpgsql
  security definer
  set search_path to 'public'
 as $$
-declare e text := coalesce(public.ventas_email(), 'sistema'); r record;
+declare e text := coalesce(public.ventas_email(), 'sistema'); p record;
 begin
-  if tg_op = 'DELETE' then r := old; else r := new; end if;
-  if tg_op = 'INSERT' then perform public.ventas_vehiculo_asegurar(new.vehiculo_bc_no); end if;
-  insert into public.ventas_historial (oportunidad_id, autor_email, campo, valor_anterior, valor_nuevo)
-  values (r.oportunidad_id, e, 'interes_vehiculo',
-          case when tg_op = 'DELETE' then r.vehiculo_bc_no end,
-          case when tg_op = 'INSERT' then r.vehiculo_bc_no end);
+  if tg_op = 'INSERT' then
+    perform public.ventas_vehiculo_asegurar(new.vehiculo_bc_no);
+    insert into public.ventas_historial (oportunidad_id, autor_email, campo, valor_nuevo)
+    values (new.oportunidad_id, e, 'interes_vehiculo', new.vehiculo_bc_no || ' (' || new.estado || ')');
+    select * into p from public.ventas_bc_producto x where x.no = new.vehiculo_bc_no;
+    insert into public.ventas_oportunidad_catalogo (oportunidad_id, catalogo_id)
+    select new.oportunidad_id, c.id from public.ventas_catalogo c
+     where c.activo and (
+           (c.lista = 'estado_vehiculo' and public.ventas_clave(c.nombre) = public.ventas_clave(p.tipo))
+        or (c.lista = 'marca'           and public.ventas_clave(c.nombre) = public.ventas_clave(p.marca))
+        or (c.lista = 'carroceria'      and public.ventas_clave(c.nombre) = public.ventas_clave(p.carroceria))
+        or (c.lista = 'distribucion'    and public.ventas_clave(c.nombre) = public.ventas_clave(p.distribucion))
+        or (c.lista = 'base'            and public.ventas_clave(c.nombre) = public.ventas_clave(split_part(trim(p.chasis), ' ', 1))))
+    on conflict do nothing;
+    insert into public.ventas_oportunidad_modelo (oportunidad_id, modelo_id)
+    select new.oportunidad_id, m.id from public.ventas_modelo m join public.ventas_catalogo c on c.id = m.marca_id
+     where m.activo and public.ventas_clave(m.nombre) = public.ventas_clave(p.modelo)
+       and public.ventas_clave(c.nombre) = public.ventas_clave(p.marca)
+    on conflict do nothing;
+  elsif new.estado is distinct from old.estado then
+    insert into public.ventas_historial (oportunidad_id, autor_email, campo, valor_anterior, valor_nuevo)
+    values (new.oportunidad_id, e, 'vehiculo_estado', new.vehiculo_bc_no || ': ' || old.estado, new.vehiculo_bc_no || ': ' || new.estado);
+  end if;
   return null;
 end $$;
 
 drop trigger if exists ventas_op_veh_antes on public.ventas_oportunidad_vehiculo;
-create trigger ventas_op_veh_antes before insert on public.ventas_oportunidad_vehiculo
+create trigger ventas_op_veh_antes before insert or update or delete on public.ventas_oportunidad_vehiculo
   for each row execute function public.ventas_op_vehiculo_antes();
 drop trigger if exists ventas_op_veh_despues on public.ventas_oportunidad_vehiculo;
-create trigger ventas_op_veh_despues after insert or delete on public.ventas_oportunidad_vehiculo
+create trigger ventas_op_veh_despues after insert or update on public.ventas_oportunidad_vehiculo
   for each row execute function public.ventas_op_vehiculo_despues();
 
--- El vehículo del compromiso / Ganada y el de cada oferta entran también en el interés (rastro completo).
+-- Vehículo elegido de la oportunidad (en Compromiso o antes): pasa a «elegido» y los demás de la oportunidad
+-- quedan «descartados», sin quitarse (rastro de con qué vehículos compitió; Jose 11/12/2026).
+-- El vehículo de cada oferta entra en el interés si no estaba.
 create or replace function public.ventas_vehiculo_al_interes()
  returns trigger
  language plpgsql
  security definer
  set search_path to 'public'
 as $$
-declare v_op uuid;
 begin
-  if tg_table_name = 'ventas_oferta' then v_op := new.oportunidad_id; else v_op := new.id; end if;
-  if new.vehiculo_bc_no is not null
-     and (tg_op = 'INSERT' or old.vehiculo_bc_no is distinct from new.vehiculo_bc_no) then
-    insert into public.ventas_oportunidad_vehiculo (oportunidad_id, vehiculo_bc_no)
-    values (v_op, new.vehiculo_bc_no) on conflict do nothing;
+  if tg_table_name = 'ventas_oferta' then
+    if new.vehiculo_bc_no is not null and (tg_op = 'INSERT' or old.vehiculo_bc_no is distinct from new.vehiculo_bc_no) then
+      insert into public.ventas_oportunidad_vehiculo (oportunidad_id, vehiculo_bc_no)
+      values (new.oportunidad_id, new.vehiculo_bc_no) on conflict do nothing;
+    end if;
+    return null;
+  end if;
+  if new.vehiculo_bc_no is not null and (tg_op = 'INSERT' or old.vehiculo_bc_no is distinct from new.vehiculo_bc_no) then
+    update public.ventas_oportunidad_vehiculo set estado = 'descartado'
+     where oportunidad_id = new.id and vehiculo_bc_no <> new.vehiculo_bc_no and estado <> 'descartado';
+    insert into public.ventas_oportunidad_vehiculo (oportunidad_id, vehiculo_bc_no, estado)
+    values (new.id, new.vehiculo_bc_no, 'elegido')
+    on conflict (oportunidad_id, vehiculo_bc_no) do update set estado = 'elegido';
+  elsif new.vehiculo_bc_no is null and tg_op = 'UPDATE' and old.vehiculo_bc_no is not null then
+    update public.ventas_oportunidad_vehiculo set estado = 'interes'
+     where oportunidad_id = new.id and vehiculo_bc_no = old.vehiculo_bc_no and estado = 'elegido';
   end if;
   return null;
 end $$;
@@ -1570,7 +1637,7 @@ with cet as (
 select b.no,
        coalesce(p.marca, v.marca) as marca, coalesce(p.modelo, v.modelo) as modelo, coalesce(p.tipo, v.tipo) as tipo,
        coalesce(p.carroceria, v.carroceria) as carroceria, coalesce(p.distribucion, v.distribucion) as distribucion,
-       coalesce(p.motor, v.motor) as motor, coalesce(p.bastidor, v.bastidor) as bastidor,
+       coalesce(p.motor, v.motor) as motor, coalesce(p.chasis, v.chasis) as chasis, coalesce(p.bastidor, v.bastidor) as bastidor,
        coalesce(p.matricula, v.matricula) as matricula, coalesce(p.codigo_ac, v.codigo_ac) as codigo_ac,
        p.no is not null as en_bc, p.inventario, p.precio_venta, p.primera_vez,
        v.fecha_stock as fecha_stock_manual,
@@ -1648,12 +1715,12 @@ select n.*,
   (select count(*) from public.ventas_oportunidad_vehiculo ov
      join public.ventas_oportunidad o on o.id = ov.oportunidad_id
      join public.ventas_fase f on f.id = o.fase_id
-    where ov.vehiculo_bc_no = n.no and not o.anulada and f.tipo in ('abierta','aplazada')) as oportunidades_abiertas
+    where ov.vehiculo_bc_no = n.no and ov.estado <> 'descartado' and not o.anulada and f.tipo in ('abierta','aplazada')) as oportunidades_abiertas
   from n;
 
 -- En qué oportunidades está cada vehículo concreto (aviso de cruce y bloqueo en color)
 create or replace view public.ventas_vehiculo_uso with (security_invoker = true) as
-select ov.vehiculo_bc_no, ov.oportunidad_id, ov.created_at as desde, o.numero, o.responsable_email,
+select ov.vehiculo_bc_no, ov.oportunidad_id, ov.estado, ov.estado_at, ov.created_at as desde, o.numero, o.responsable_email,
        f.nombre as fase_nombre, f.tipo as fase_tipo, o.anulada,
        (o.vehiculo_bc_no = ov.vehiculo_bc_no and not o.anulada and (f.compromiso or f.tipo = 'ganada')) as lo_compromete
   from public.ventas_oportunidad_vehiculo ov
@@ -1662,7 +1729,7 @@ select ov.vehiculo_bc_no, ov.oportunidad_id, ov.created_at as desde, o.numero, o
 
 -- Vehículos comprometidos o vendidos, para analizar su proceso de venta
 create or replace view public.ventas_vehiculo_vendido with (security_invoker = true) as
-select d.no, d.marca, d.modelo, d.tipo, d.carroceria, d.distribucion, d.bastidor, d.matricula, d.codigo_ac,
+select d.no, d.marca, d.modelo, d.tipo, d.carroceria, d.distribucion, d.chasis, d.bastidor, d.matricula, d.codigo_ac,
        d.fecha_stock, d.intereses_cetelem, d.factura_compra_no, d.hq_fecha_entrada,
        o.id as oportunidad_id, o.numero, o.responsable_email, f.nombre as fase_nombre, f.tipo as fase_tipo,
        o.fecha_compromiso, o.importe_senal, o.importe_compromiso, o.factura_bc_no, o.fecha_real_factura, o.importe_final,
@@ -1701,8 +1768,8 @@ begin
        'using ((select public.mi_rol()) in (''admin'',''comercial'') or (select public.ventas_es_gestor()))'),
     ('ventas_oportunidad_vehiculo', 'ventas_op_veh crear', 'insert',
        'with check (((select public.mi_rol()) in (''admin'',''comercial'') and public.ventas_puede_editar(oportunidad_id)) or (select public.ventas_es_gestor()))'),
-    ('ventas_oportunidad_vehiculo', 'ventas_op_veh quitar', 'delete',
-       'using (((select public.mi_rol()) in (''admin'',''comercial'') and public.ventas_puede_editar(oportunidad_id)) or (select public.ventas_es_gestor()))'),
+    ('ventas_oportunidad_vehiculo', 'ventas_op_veh editar', 'update',
+       'using (((select public.mi_rol()) in (''admin'',''comercial'') and public.ventas_puede_editar(oportunidad_id)) or (select public.ventas_es_gestor())) with check (((select public.mi_rol()) in (''admin'',''comercial'') and public.ventas_puede_editar(oportunidad_id)) or (select public.ventas_es_gestor()))'),
     ('ventas_cetelem_archivo', 'ventas_cetelem_archivo leer', 'select',
        'using ((select public.mi_rol()) in (''admin'',''comercial'') or (select public.ventas_es_gestor()))'),
     ('ventas_cetelem_archivo', 'ventas_cetelem_archivo crear', 'insert',

@@ -28,7 +28,10 @@ select v.lista, v.nombre, v.orden
   ('distribucion','Otra',7),
   -- 09/12/2026 (Jose): la lista «resultado_contacto» desaparece (sustituida por la valoración del contacto)
   ('motivo_perdida','Precio',1),('motivo_perdida','Financiación',2),('motivo_perdida','Competencia',3),
-  ('motivo_perdida','No responde',4),('motivo_perdida','Sin disponibilidad',5),('motivo_perdida','Otro',6)
+  ('motivo_perdida','No responde',4),('motivo_perdida','Sin disponibilidad',5),('motivo_perdida','Otro',6),
+  -- 11/12/2026 (Jose): base o chasis (primera palabra del campo «Chasis» de BC). Valores propuestos, por auditar.
+  ('base','Fiat',1),('base','Ford',2),('base','Citroën',3),('base','Peugeot',4),('base','Mercedes-Benz',5),
+  ('base','Renault',6),('base','Volkswagen',7),('base','Iveco',8)
   ) as v(lista, nombre, orden);
 
 -- Modelos por marca (asociaciones sin auditar salvo Sport 325 → Benimar)
