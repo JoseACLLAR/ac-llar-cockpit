@@ -723,7 +723,7 @@
   const ESTADO_VEH = { interes: ["En estudio", "azul"], elegido: ["Elegido", "verde"], descartado: ["Descartado", "gris"] };
   // Valores del vehículo que no están en los catálogos del CRM (no se pueden marcar como interés)
   function sinCatalogo(cat, p) {
-    const clave = (s) => norm(s).replace(/[^a-z0-9]/g, "");
+    const clave = (s) => norm(s).replace(/[^a-z0-9]/g, "").replace("camagaraje", "camatransversal"); // Jose 11/12: cama garaje = cama transversal
     const tiene = (lista, v) => !v || (cat.porLista[lista] || []).some((c) => clave(c.nombre) === clave(v));
     const out = [];
     if (!tiene("estado_vehiculo", p.tipo)) out.push(p.tipo + " (tipo)");

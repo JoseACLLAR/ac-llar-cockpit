@@ -26,8 +26,10 @@ alter table public.ventas_catalogo add constraint ventas_catalogo_lista_check ch
     'resultado_contacto'));   -- lista antigua que aún tiene filas en el sandbox (sin uso desde el 09/12)
 insert into public.ventas_catalogo (lista, nombre, orden)
 select 'base', v.nombre, v.orden from (values ('Fiat',1),('Ford',2),('Citroën',3),('Peugeot',4),('Mercedes-Benz',5),
-  ('Renault',6),('Volkswagen',7),('Iveco',8)) as v(nombre, orden)
+  ('Renault',6)) as v(nombre, orden)
 on conflict (lista, nombre) do nothing;
+-- Jose 11/12: fuera Volkswagen e Iveco (por si ya se ejecutó una versión anterior de este script: se desactivan, no se borran)
+update public.ventas_catalogo set activo = false where lista = 'base' and nombre in ('Volkswagen','Iveco');
 create or replace function public.ventas_interes_valida()
  returns trigger
  language plpgsql
@@ -317,7 +319,7 @@ begin
            (c.lista = 'estado_vehiculo' and public.ventas_clave(c.nombre) = public.ventas_clave(p.tipo))
         or (c.lista = 'marca'           and public.ventas_clave(c.nombre) = public.ventas_clave(p.marca))
         or (c.lista = 'carroceria'      and public.ventas_clave(c.nombre) = public.ventas_clave(p.carroceria))
-        or (c.lista = 'distribucion'    and public.ventas_clave(c.nombre) = public.ventas_clave(p.distribucion))
+        or (c.lista = 'distribucion'    and public.ventas_clave(c.nombre) = replace(public.ventas_clave(p.distribucion), 'CAMAGARAJE', 'CAMATRANSVERSAL'))   -- Jose 11/12: cama garaje = cama transversal
         or (c.lista = 'base'            and public.ventas_clave(c.nombre) = public.ventas_clave(split_part(trim(p.chasis), ' ', 1))))
     on conflict do nothing;
     insert into public.ventas_oportunidad_modelo (oportunidad_id, modelo_id)

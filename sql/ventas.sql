@@ -1398,7 +1398,7 @@ begin
            (c.lista = 'estado_vehiculo' and public.ventas_clave(c.nombre) = public.ventas_clave(p.tipo))
         or (c.lista = 'marca'           and public.ventas_clave(c.nombre) = public.ventas_clave(p.marca))
         or (c.lista = 'carroceria'      and public.ventas_clave(c.nombre) = public.ventas_clave(p.carroceria))
-        or (c.lista = 'distribucion'    and public.ventas_clave(c.nombre) = public.ventas_clave(p.distribucion))
+        or (c.lista = 'distribucion'    and public.ventas_clave(c.nombre) = replace(public.ventas_clave(p.distribucion), 'CAMAGARAJE', 'CAMATRANSVERSAL'))   -- Jose 11/12: cama garaje = cama transversal
         or (c.lista = 'base'            and public.ventas_clave(c.nombre) = public.ventas_clave(split_part(trim(p.chasis), ' ', 1))))
     on conflict do nothing;
     insert into public.ventas_oportunidad_modelo (oportunidad_id, modelo_id)
