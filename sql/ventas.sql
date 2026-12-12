@@ -115,7 +115,14 @@ create table public.ventas_modelo (
   nombre text not null,
   orden integer default 0 not null,
   activo boolean default true not null,
+  origen text default 'manual' not null,   -- manual (alta a mano: pedidos o sin pedir) o bc (nuevos de BC, marca+modelo sin repetir; Jose 12/12/2026)
+  fusionado_en bigint,                    -- modelo duplicado o mal escrito: apunta al bueno (queda desactivado)
+  nota text,
+  created_at timestamptz default now(),
+  created_by text default lower((auth.jwt() ->> 'email'::text)),
   constraint ventas_modelo_pkey primary key (id),
+  constraint ventas_modelo_origen_check check (origen in ('manual','bc')),
+  constraint ventas_modelo_fusion_fkey foreign key (fusionado_en) references public.ventas_modelo(id),
   constraint ventas_modelo_marca_fkey foreign key (marca_id) references public.ventas_catalogo(id)
 );
 create index ventas_modelo_marca_idx on public.ventas_modelo (marca_id);
@@ -343,8 +350,7 @@ begin
     if v_tipo is null then
       raise exception 'El tipo «%» del vehículo % no está en la lista de tipos de vehículo', pr.tipo, pr.no; end if;
     new.tipo_vehiculo_id := v_tipo;
-    select m.id into new.vehiculo_modelo_id from public.ventas_modelo m join public.ventas_catalogo c on c.id = m.marca_id
-     where lower(m.nombre) = lower(trim(pr.modelo)) and lower(c.nombre) = lower(trim(pr.marca)) limit 1;
+    new.vehiculo_modelo_id := public.ventas_modelo_de(pr.marca, pr.modelo);   -- sigue las fusiones (Jose 12/12/2026)
   end if;
   -- 5. Factura de venta de BC: fecha e importe salen de ella; debe ser del cliente vinculado
   if new.factura_bc_no is not null and (tg_op = 'INSERT' or entra or old.factura_bc_no is distinct from new.factura_bc_no) then
@@ -381,6 +387,15 @@ begin
        and (f2.compromiso or f2.tipo = 'ganada') limit 1;
     if v_otra is not null then
       raise exception 'El vehículo % ya está comprometido en la oportunidad %', new.vehiculo_bc_no, v_otra; end if;
+  end if;
+  -- 7 quater. Cambiar el vehículo ya comprometido (Compromiso o Ganada) exige motivo, que queda en el historial
+  -- (Jose 12/12/2026). Llega por ventas_cambiar_vehiculo(). Sin usuario conectado (SQL Editor, procesos) se permite.
+  if tg_op = 'UPDATE' and old.vehiculo_bc_no is not null and new.vehiculo_bc_no is not null
+     and new.vehiculo_bc_no is distinct from old.vehiculo_bc_no
+     and public.ventas_email() is not null
+     and exists (select 1 from public.ventas_fase f0 where f0.id = old.fase_id and (f0.compromiso or f0.tipo = 'ganada'))
+     and coalesce(trim(current_setting('ventas.motivo_vehiculo', true)), '') = '' then
+    raise exception 'Para cambiar el vehículo comprometido indica el motivo';
   end if;
   -- 7 bis. Corrección posterior (Jose 09/12/2026): quien puede editar la oportunidad; queda en ventas_historial;
   -- en Compromiso o Ganada no se pueden dejar vacíos.
@@ -509,6 +524,12 @@ begin
       values (new.id, e, c, o ->> c, n ->> c);
     end if;
   end loop;
+  -- Motivo del cambio de vehículo comprometido (Jose 12/12/2026)
+  if old.vehiculo_bc_no is distinct from new.vehiculo_bc_no
+     and coalesce(trim(current_setting('ventas.motivo_vehiculo', true)), '') <> '' then
+    insert into public.ventas_historial (oportunidad_id, autor_email, campo, valor_anterior, valor_nuevo)
+    values (new.id, e, 'motivo_cambio_vehiculo', old.vehiculo_bc_no, trim(current_setting('ventas.motivo_vehiculo', true)));
+  end if;
   return null;
 end $$;
 
@@ -1402,9 +1423,8 @@ begin
         or (c.lista = 'base'            and public.ventas_clave(c.nombre) = public.ventas_clave(split_part(trim(p.chasis), ' ', 1))))
     on conflict do nothing;
     insert into public.ventas_oportunidad_modelo (oportunidad_id, modelo_id)
-    select new.oportunidad_id, m.id from public.ventas_modelo m join public.ventas_catalogo c on c.id = m.marca_id
-     where m.activo and public.ventas_clave(m.nombre) = public.ventas_clave(p.modelo)
-       and public.ventas_clave(c.nombre) = public.ventas_clave(p.marca)
+    select new.oportunidad_id, x.id from (select public.ventas_modelo_de(p.marca, p.modelo) as id) x
+     where x.id is not null and exists (select 1 from public.ventas_modelo m where m.id = x.id and m.activo)
     on conflict do nothing;
   elsif new.estado is distinct from old.estado then
     insert into public.ventas_historial (oportunidad_id, autor_email, campo, valor_anterior, valor_nuevo)
@@ -1795,5 +1815,146 @@ revoke execute on function public.ventas_cetelem_cargar(jsonb, boolean), public.
   from anon;
 
 -- Fin de la sección 13
+
+-- ----------------------------------------------------------------------
+-- 14. MODELOS DE INTERÉS Y CAMBIOS DE VEHÍCULO (Jose 12/12/2026)
+-- * Modelos (ventas_modelo): los NUEVOS de BC entran solos (marca + modelo sin repetir). Alquiler y ocasión no
+--   (son unidades concretas). Alta a mano para modelos que aún no están en stock (pedidos o sin pedir).
+--   Los obsoletos o con errores se desactivan; los duplicados se fusionan con el bueno. Nunca se borran.
+-- * Cambiar el vehículo ya comprometido exige motivo (queda en el historial).
+-- * Quitar la elección del vehículo (antes de Compromiso): vuelve a «En estudio» o pasa a «Descartado».
+-- Todo nuevo o nuestro (ventas_*). No escribe en BC, HQ ni bc_*.
+-- ----------------------------------------------------------------------
+
+-- Modelo del catálogo para una marca y un modelo de BC (sin acentos, mayúsculas ni signos). Si el que coincide está
+-- fusionado, devuelve el bueno. Prefiere los activos.
+create or replace function public.ventas_modelo_de(p_marca text, p_modelo text)
+ returns bigint
+ language sql
+ stable
+ security definer
+ set search_path to 'public'
+as $$
+  select coalesce(m.fusionado_en, m.id)
+    from public.ventas_modelo m join public.ventas_catalogo c on c.id = m.marca_id and c.lista = 'marca'
+   where public.ventas_clave(c.nombre) = public.ventas_clave(p_marca)
+     and public.ventas_clave(m.nombre) = public.ventas_clave(p_modelo)
+     and public.ventas_clave(p_modelo) is not null
+   order by (m.fusionado_en is null and m.activo) desc, m.activo desc, m.id
+   limit 1
+$$;
+
+-- Añade al catálogo los modelos de los vehículos NUEVOS de la copia de BC que aún no están (ni activos ni
+-- desactivados: un modelo desactivado o fusionado no vuelve a aparecer). La pantalla la llama al cargar.
+-- Devuelve cuántos ha añadido y las marcas de BC que no están en la lista de marcas (no se crean solas).
+create or replace function public.ventas_modelos_desde_bc()
+ returns jsonb
+ language plpgsql
+ security definer
+ set search_path to 'public'
+as $$
+declare n integer := 0; sin_marca jsonb;
+begin
+  if public.ventas_email() is not null
+     and (select public.mi_rol()) is distinct from 'admin' and (select public.mi_rol()) is distinct from 'comercial'
+     and not public.ventas_es_gestor() then
+    raise exception 'Sin permiso';
+  end if;
+  insert into public.ventas_modelo (marca_id, nombre, orden, origen)
+  select distinct on (c.id, public.ventas_clave(p.modelo)) c.id, trim(p.modelo), 100, 'bc'
+    from public.ventas_bc_producto p
+    join public.ventas_catalogo c on c.lista = 'marca' and public.ventas_clave(c.nombre) = public.ventas_clave(p.marca)
+   where lower(trim(coalesce(p.tipo, ''))) = 'nuevo'
+     and public.ventas_clave(p.modelo) is not null
+     and not exists (select 1 from public.ventas_modelo m
+                      where m.marca_id = c.id and public.ventas_clave(m.nombre) = public.ventas_clave(p.modelo))
+   order by c.id, public.ventas_clave(p.modelo), p.modelo;
+  get diagnostics n = row_count;
+  select coalesce(jsonb_agg(distinct trim(p.marca)), '[]'::jsonb) into sin_marca
+    from public.ventas_bc_producto p
+   where lower(trim(coalesce(p.tipo, ''))) = 'nuevo' and public.ventas_clave(p.marca) is not null
+     and not exists (select 1 from public.ventas_catalogo c
+                      where c.lista = 'marca' and public.ventas_clave(c.nombre) = public.ventas_clave(p.marca));
+  return jsonb_build_object('nuevos', n, 'marcas_sin_catalogo', sin_marca);
+end $$;
+
+-- Fusiona un modelo duplicado o mal escrito con el bueno: los intereses de las oportunidades pasan al bueno
+-- (queda en el historial de cada una) y el duplicado se desactiva apuntando al bueno. Solo admin y gestores.
+create or replace function public.ventas_modelo_fusionar(p_de bigint, p_en bigint)
+ returns integer
+ language plpgsql
+ security definer
+ set search_path to 'public'
+as $$
+declare n integer := 0;
+begin
+  if (select public.mi_rol()) is distinct from 'admin' and not public.ventas_es_gestor() then
+    raise exception 'Solo un administrador o un gestor del CRM puede fusionar modelos'; end if;
+  if p_de is null or p_en is null or p_de = p_en then raise exception 'Elige dos modelos distintos'; end if;
+  if not exists (select 1 from public.ventas_modelo where id = p_de) then raise exception 'El modelo % no existe', p_de; end if;
+  if not exists (select 1 from public.ventas_modelo where id = p_en and activo and fusionado_en is null) then
+    raise exception 'El modelo bueno debe estar activo'; end if;
+  insert into public.ventas_oportunidad_modelo (oportunidad_id, modelo_id)
+  select om.oportunidad_id, p_en from public.ventas_oportunidad_modelo om where om.modelo_id = p_de
+  on conflict do nothing;
+  delete from public.ventas_oportunidad_modelo where modelo_id = p_de;   -- solo nuestro interés: el historial lo registra
+  get diagnostics n = row_count;
+  update public.ventas_modelo set fusionado_en = p_en where fusionado_en = p_de;
+  update public.ventas_modelo set activo = false, fusionado_en = p_en where id = p_de;
+  return n;
+end $$;
+
+-- Cambia el vehículo de la oportunidad con motivo (obligatorio si ya estaba comprometido). Respeta los permisos de
+-- edición (RLS) y todas las reglas de la oportunidad.
+create or replace function public.ventas_cambiar_vehiculo(p_oportunidad uuid, p_vehiculo text, p_motivo text)
+ returns void
+ language plpgsql
+ set search_path to 'public'
+as $$
+begin
+  if coalesce(trim(p_motivo), '') = '' then raise exception 'Indica el motivo del cambio de vehículo'; end if;
+  perform set_config('ventas.motivo_vehiculo', trim(p_motivo), true);
+  update public.ventas_oportunidad set vehiculo_bc_no = p_vehiculo where id = p_oportunidad;
+  if not found then raise exception 'No tienes permiso para editar esta oportunidad'; end if;
+  perform set_config('ventas.motivo_vehiculo', '', true);
+end $$;
+
+-- Quita la elección del vehículo (solo antes de Compromiso: en Compromiso o Ganada se cambia, no se vacía).
+-- p_estado: 'interes' (vuelve a «En estudio») o 'descartado'.
+create or replace function public.ventas_quitar_eleccion(p_oportunidad uuid, p_estado text)
+ returns void
+ language plpgsql
+ set search_path to 'public'
+as $$
+declare v_no text; v_mod bigint; v_derivado bigint;
+begin
+  if p_estado not in ('interes','descartado') then raise exception 'Estado no válido: interes o descartado'; end if;
+  select o.vehiculo_bc_no, o.vehiculo_modelo_id into v_no, v_mod from public.ventas_oportunidad o where o.id = p_oportunidad;
+  if v_no is null then raise exception 'La oportunidad no tiene vehículo elegido'; end if;
+  if exists (select 1 from public.ventas_oportunidad o join public.ventas_fase f on f.id = o.fase_id
+              where o.id = p_oportunidad and (f.compromiso or f.tipo = 'ganada')) then
+    raise exception 'En Compromiso o Ganada el vehículo no se puede quitar: elige otro (con motivo)'; end if;
+  select public.ventas_modelo_de(p.marca, p.modelo) into v_derivado from public.ventas_bc_producto p where p.no = v_no;
+  update public.ventas_oportunidad
+     set vehiculo_bc_no = null,
+         vehiculo_modelo_id = case when vehiculo_modelo_id is not distinct from v_derivado then null else vehiculo_modelo_id end
+   where id = p_oportunidad;
+  if not found then raise exception 'No tienes permiso para editar esta oportunidad'; end if;
+  if p_estado = 'descartado' then
+    update public.ventas_oportunidad_vehiculo set estado = 'descartado'
+     where oportunidad_id = p_oportunidad and vehiculo_bc_no = v_no;
+  end if;
+end $$;
+
+revoke execute on function public.ventas_modelo_de(text, text), public.ventas_modelos_desde_bc(),
+              public.ventas_modelo_fusionar(bigint, bigint), public.ventas_cambiar_vehiculo(uuid, text, text),
+              public.ventas_quitar_eleccion(uuid, text)
+  from anon, public;
+grant execute on function public.ventas_modelo_de(text, text), public.ventas_modelos_desde_bc(),
+              public.ventas_modelo_fusionar(bigint, bigint), public.ventas_cambiar_vehiculo(uuid, text, text),
+              public.ventas_quitar_eleccion(uuid, text)
+  to authenticated;
+
+-- Fin de la sección 14
 
 -- Fin del bloque 1 y del bloque 2 (stock)
