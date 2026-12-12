@@ -128,7 +128,7 @@
         children));
   }
   function Panel({ T, onClose, children }) {
-    useEffect(() => { const f = (e) => { if (e.key === "Escape") onClose(); }; window.addEventListener("keydown", f); return () => window.removeEventListener("keydown", f); }, []);
+    useEffect(() => { const f = (e) => { if (e.key === "Escape" && !document.querySelector("[role=dialog][aria-label]")) onClose(); }; window.addEventListener("keydown", f); return () => window.removeEventListener("keydown", f); }, []);
     return h("div", { onMouseDown: (e) => { if (e.target === e.currentTarget) onClose(); }, style: { position: "fixed", inset: 0, background: "rgba(15,27,46,.45)", zIndex: 900, display: "flex", justifyContent: "flex-end" } },
       h("div", { role: "dialog", "aria-modal": "true", style: { width: "100%", height: "100%", overflowY: "auto", background: T.bg, padding: "18px 20px 60px", boxShadow: "-10px 0 40px rgba(0,0,0,.2)" } }, children));
   }
@@ -482,7 +482,7 @@
           filtradas.length > 300 ? h("div", { style: { padding: "6px 10px", fontSize: "12px", color: T.inkSoft } }, "Hay más resultados: afina la búsqueda.") : null),
       alta ? h(AltaRapida, { ctx, vehiculoInicial: alta.veh || null, onClose: () => setAlta(false), onCreada: async (id) => { setAlta(false); await recargar(); setAbierta(id); } }) : null,
       actDe ? h(Modal, { T, titulo: "Actividad · #" + actDe.numero + " " + nombreCli(actDe._ficha, actDe._bc), onClose: () => setActDe(null) },
-        h(ActividadForm, { ctx, op: actDe, onHecho: async () => { setActDe(null); await recargar(); } })) : null,
+        h(ActividadForm, { ctx, op: actDe, onHecho: async () => { setActDe(null); await recargar(); }, onCambioVeh: () => recargar() })) : null,
       abierta ? h(Ficha, { ctx, id: abierta, onClose: () => { setAbierta(null); recargar(); } }) : null);
   }
 
@@ -846,6 +846,7 @@
       if (!grupos.length || grupos[grupos.length - 1].g !== g) { filas = []; grupos.push({ g, filas, n: 0 }); }
       grupos[grupos.length - 1].n++;
       const dias = s.fecha_clave ? diasEntre(s.fecha_clave, hoyISO()) : null;
+      const cuentaAtras = s.nivel === 2 && s.grupo === 2 && s.dias_para_pagar != null;
       const usos = ((ctx.st.usoPor[s.no]) || []).filter((u) => !u.anulada && u.estado !== "descartado" && ["abierta", "aplazada"].includes(u.fase_tipo));
       filas.push(h("tr", { key: s.no, "data-ventas-stock": s.no },
         td(h(NivelChip, { s })),
@@ -853,8 +854,11 @@
         td(codVeh(s), { color: T.inkSoft }),
         td(s.tipo || "—"),
         td(s.motivo, { color: T.inkSoft, maxWidth: "240px", overflow: "hidden", textOverflow: "ellipsis" }),
-        td(s.nivel === 1 ? "en stock " + fFecha(s.fecha_clave) : fFecha(s.fecha_clave)),
-        td(dias == null ? "—" : (dias > 0 ? "+" : "") + dias, { textAlign: "right", color: dias > 0 && s.nivel === 2 ? CH.rojo.fg : T.ink, fontWeight: dias > 0 && s.nivel === 2 ? 700 : 400 }),
+        td(s.nivel === 1 ? "en stock " + fFecha(s.fecha_clave) : cuentaAtras ? "pagar antes del " + fFecha(s.fecha_limite_pago) : fFecha(s.fecha_clave)),
+        cuentaAtras
+          // Cetelem (Jose 12/12/2026): cuenta atrás hasta el último día para pagar (un año desde la factura de compra)
+          ? td(s.dias_para_pagar < 0 ? "vencido " + (-s.dias_para_pagar) : "quedan " + s.dias_para_pagar, { textAlign: "right", color: s.dias_para_pagar <= 30 ? CH.rojo.fg : T.ink, fontWeight: s.dias_para_pagar <= 30 ? 700 : 400 })
+          : td(dias == null ? "—" : (dias > 0 ? "+" : "") + dias, { textAlign: "right", color: dias > 0 && s.nivel === 2 ? CH.rojo.fg : T.ink, fontWeight: dias > 0 && s.nivel === 2 ? 700 : 400 }),
         td(Number(s.intereses_cetelem) ? eur2(s.intereses_cetelem) : "—", { textAlign: "right" }),
         td(usos.length ? h("button", { type: "button", onClick: () => setVerOps(verOps === s.no ? null : s.no), style: { background: "none", border: "none", cursor: "pointer", color: MARCA.principal, fontWeight: 800, textDecoration: "underline", fontFamily: "inherit" } }, String(usos.length)) : "0", { textAlign: "right" }),
         td(h("button", { type: "button", title: "Nueva oportunidad con este vehículo", "data-ventas-stock-nueva": s.no, onClick: () => onNueva(s.no), style: { ...btn(T), padding: "1px 8px", fontSize: "12px" } }, "+ Oportunidad"), { textAlign: "right" })));
@@ -879,7 +883,7 @@
           // ~10 filas a la vista (cabecera + 10 × 24 px); si hay más, scroll dentro del grupo
           h("div", { "data-ventas-stock-scroll": "1", style: { maxHeight: "272px", overflowY: "auto" } },
             h("table", { style: { width: "100%", borderCollapse: "collapse", fontSize: "12.5px", tableLayout: "fixed" } },
-              h("colgroup", null, ["64px", null, "96px", "84px", null, "130px", "56px", "120px", "56px", "116px"].map((w, i) => h("col", { key: i, style: w ? { width: w } : null }))),
+              h("colgroup", null, ["64px", null, "96px", "84px", null, "160px", "92px", "120px", "56px", "116px"].map((w, i) => h("col", { key: i, style: w ? { width: w } : null }))),
               h("thead", null, h("tr", null, th("Nivel"), th("Vehículo"), th("Código"), th("Tipo"), th("Motivo"), th("Fecha clave"), th("Días", 1), th("Intereses Cetelem", 1), th("Oport.", 1), th(""))),
               h("tbody", null, gr.filas)))))
           : h("div", { style: { padding: "0 10px 8px 28px", color: T.inkFaint, fontSize: "12px" } }, "Ningún vehículo a la venta con estos filtros.")) : null);
@@ -1121,7 +1125,55 @@
   // La fase de la oportunidad SOLO cambia aquí (Jose 09/12/2026). Al registrar se elige la fase en que queda
   // (por defecto, la misma) y se piden los datos de la fase nueva. «Facturada» y «Dar por perdida» la cierran solas.
   const modeloInicial = (cat, op) => op.vehiculo_modelo_id || ((op._intM || []).length === 1 ? op._intM[0] : null);
-  function ActividadForm({ ctx, op, act, onHecho, onCancelar }) {
+  // Vehículos de la oportunidad desde la ventana de actividad (Jose 12/12/2026: en una visita puede cambiar de idea).
+  // Se guardan al momento, igual que en la ficha. Comprometido (Compromiso o Ganada): cambiar exige motivo.
+  function VehiculosOp({ ctx, opId, onCambio }) {
+    const { T, cat } = ctx;
+    const [o, setO] = useState(null);
+    const [vehs, setVehs] = useState([]);
+    const [err, setErr] = useState("");
+    const [cambio, setCambio] = useState(null); // { no, motivo }
+    const [abierto, setAbierto] = useState(false);
+    async function cargar() {
+      try {
+        setO(await q(sb().from("ventas_oportunidad").select("id,numero,fase_id,vehiculo_bc_no,responsable_email").eq("id", opId).single()));
+        setVehs(await q(sb().from("ventas_oportunidad_vehiculo").select("vehiculo_bc_no,estado,created_at").eq("oportunidad_id", opId).order("created_at")));
+      } catch (e) { setErr(errTxt(e)); }
+    }
+    useEffect(() => { cargar(); }, [opId]);
+    if (!o) return null;
+    const fa = cat.fase[o.fase_id] || {};
+    const comprometido = !!(fa.compromiso || fa.tipo === "ganada");
+    async function hacer(fn) { setErr(""); try { await fn(); await cargar(); if (ctx.recargarStock) ctx.recargarStock(); if (onCambio) onCambio(); } catch (e) { setErr(errTxt(e)); } }
+    const elegir = (no) => comprometido && o.vehiculo_bc_no ? setCambio({ no, motivo: "" })
+      : hacer(() => q(sb().from("ventas_oportunidad").update({ vehiculo_bc_no: no }).eq("id", opId)));
+    const elegido = vehs.find((v) => v.estado === "elegido");
+    return h("div", { "data-ventas-act-vehiculos": "1", style: { border: `1px solid ${T.border}`, borderRadius: "10px", padding: "8px 10px" } },
+      h("button", { type: "button", onClick: () => setAbierto(!abierto), "aria-expanded": abierto, style: { display: "flex", alignItems: "center", gap: "8px", background: "transparent", border: "none", cursor: "pointer", fontFamily: "inherit", padding: 0, width: "100%" } },
+        h("span", { style: { color: T.inkSoft, width: "10px", fontSize: "11px" } }, abierto ? "▾" : "▸"),
+        h("span", { style: { fontWeight: 800, fontSize: "13px", color: T.ink } }, "Vehículos"),
+        h("span", { style: { fontSize: "12px", color: T.inkSoft, textAlign: "left" } }, elegido ? "Elegido: " + elegido.vehiculo_bc_no : vehs.filter((v) => v.estado === "interes").length + " en estudio"),
+        h("span", { style: { flex: 1 } }),
+        h("span", { style: { fontSize: "11.5px", color: T.inkFaint } }, "Los cambios se guardan al momento")),
+      abierto ? h("div", { style: { display: "flex", flexDirection: "column", gap: "8px", marginTop: "8px" } },
+        err ? h(Aviso, { T, tipo: "error" }, err) : null,
+        cambio ? h("div", { "data-ventas-cambio-veh": "1", style: { border: `1px solid ${CH.ambar.bd}`, background: CH.ambar.bg, borderRadius: "10px", padding: "8px", display: "flex", flexDirection: "column", gap: "6px", fontSize: "12.5px" } },
+          h("div", null, "Cambiar el vehículo comprometido ", h("b", null, o.vehiculo_bc_no), " por ", h("b", null, cambio.no), ". El anterior queda descartado y vuelve a Stock."),
+          h(Field, { T, label: "Motivo del cambio (obligatorio)" }, h("span", { "data-ventas-motivo-veh": "1" }, h(Txt, { T, value: cambio.motivo, onChange: (v) => setCambio((x) => ({ ...x, motivo: v })), placeholder: "Por qué cambia de vehículo" }))),
+          h("div", { style: { display: "flex", gap: "6px" } },
+            h("button", { type: "button", "data-ventas-cambio-veh-ok": "1", style: btn(T, "p"), onClick: () => {
+              if (!String(cambio.motivo || "").trim()) return setErr("Indica el motivo del cambio de vehículo.");
+              hacer(async () => { await q(sb().rpc("ventas_cambiar_vehiculo", { p_oportunidad: opId, p_vehiculo: cambio.no, p_motivo: cambio.motivo.trim() })); setCambio(null); });
+            } }, "Cambiar vehículo"),
+            h("button", { type: "button", onClick: () => setCambio(null), style: btn(T) }, "Cancelar"))) : null,
+        h(VehiculosInteres, { ctx, disabled: !puedeEditar(ctx, o), items: vehs, opId, comprometido,
+          onAdd: (no) => hacer(() => q(sb().from("ventas_oportunidad_vehiculo").insert({ oportunidad_id: opId, vehiculo_bc_no: no }))),
+          onEstado: (no, estado) => hacer(() => q(sb().from("ventas_oportunidad_vehiculo").update({ estado }).eq("oportunidad_id", opId).eq("vehiculo_bc_no", no))),
+          onElegir: elegir,
+          onQuitarEleccion: (estado) => hacer(() => q(sb().rpc("ventas_quitar_eleccion", { p_oportunidad: opId, p_estado: estado }))) })) : null);
+  }
+
+  function ActividadForm({ ctx, op, act, onHecho, onCancelar, onCambioVeh }) {
     const { T, cat } = ctx;
     const faseAct = cat.fase[op.fase_id] || {};
     const [f, setF] = useState(() => act
@@ -1253,6 +1305,7 @@
       h("div", null, h(Lbl, { T }, "¿Hubo contacto?", h("span", { style: { color: T.danger } }, " *")),
         h("div", { style: { display: "flex", gap: "6px", flexWrap: "wrap" } }, CONTACTO.map(([k, l]) => h(React.Fragment, { key: k }, seg(f.contacto === k, l, () => elegirContacto(k)))))),
       h(Field, { T, label: "Comentario" }, h(Txt, { T, rows: 2, value: f.comentario, onChange: set("comentario") })),
+      op.id ? h(VehiculosOp, { ctx, opId: op.id, onCambio: onCambioVeh }) : null,
       bloqueFase,
       cierra ? h("div", { style: { fontSize: "12.5px", color: T.inkSoft } }, "La oportunidad queda ", h(Chip, { c: colorFase(faseNueva) }, faseNueva.nombre), ": no hace falta próxima acción.")
         : h(Grid, { min: 200 },
@@ -1581,13 +1634,16 @@
   function BloqueActividades({ ctx, o, acts, onHecho, nueva, setNueva }) {
     const { T, cat } = ctx;
     const [editando, setEditando] = useState(null);
+    // Alta y edición en ventana emergente (Jose 12/12/2026: desplegada abajo se veía poco)
+    const actEd = editando ? acts.find((a) => a.id === editando) : null;
     return h("div", null,
-      nueva ? h("div", { style: { ...caja(T), background: T.bgAlt, marginBottom: "12px" } }, h(ActividadForm, { ctx, op: o, onHecho: () => { setNueva(false); onHecho(); }, onCancelar: () => setNueva(false) }))
-        : h("button", { "data-ventas-nueva-act": "1", onClick: () => { setNueva(true); setEditando(null); }, style: { ...btn(T, "p"), marginBottom: "12px" } }, "+ Registrar actividad"),
+      h("button", { "data-ventas-nueva-act": "1", onClick: () => { setNueva(true); setEditando(null); }, style: { ...btn(T, "p"), marginBottom: "12px" } }, "+ Registrar actividad"),
+      nueva ? h(Modal, { T, titulo: "Nueva actividad · #" + o.numero, onClose: () => setNueva(false) },
+        h(ActividadForm, { ctx, op: o, onHecho: () => { setNueva(false); onHecho(); }, onCancelar: () => setNueva(false), onCambioVeh: onHecho })) : null,
+      actEd ? h(Modal, { T, titulo: "Editar actividad · #" + o.numero, onClose: () => setEditando(null) },
+        h("div", { style: { fontSize: "12px", color: T.inkSoft, marginBottom: "8px" } }, "Actividad de " + corto(actEd.autor_email) + " · registrada el " + fFechaHora(actEd.created_at)),
+        h(ActividadForm, { ctx, op: o, act: actEd, onHecho: () => { setEditando(null); onHecho(); }, onCancelar: () => setEditando(null), onCambioVeh: onHecho })) : null,
       acts.length ? acts.map((a) => {
-        if (editando === a.id) return h("div", { key: a.id, style: { ...caja(T), background: T.bgAlt, margin: "8px 0" } },
-          h("div", { style: { fontSize: "12px", color: T.inkSoft, marginBottom: "8px" } }, "Editando actividad de " + corto(a.autor_email) + " · registrada el " + fFechaHora(a.created_at)),
-          h(ActividadForm, { ctx, op: o, act: a, onHecho: () => { setEditando(null); onHecho(); }, onCancelar: () => setEditando(null) }));
         const c = CONTACTO.find((x) => x[0] === contactoDe(a)) || CONTACTO[3];
         const editable = puedeEditarAct(ctx, a);
         return h("div", { key: a.id, "data-ventas-act-fila": "1", onClick: editable ? () => { setEditando(a.id); setNueva(false); } : undefined, title: editable ? "Pulsa para editar" : "Solo su autor o un administrador puede editarla",

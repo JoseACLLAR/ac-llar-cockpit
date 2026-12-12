@@ -1721,7 +1721,7 @@ n as (
 select n.*,
   case nivel * 10 + grupo
     when 11 then fecha_stock when 12 then fecha_stock
-    when 21 then alquiler_optimo when 22 then primer_interes
+    when 21 then alquiler_optimo when 22 then coalesce(lp.fecha_limite_pago, primer_interes)
     when 31 then factura_compra_vencimiento when 32 then alquiler_optimo end as fecha_clave,
   case nivel * 10 + grupo
     when 11 then 'Ocasión pagado' when 12 then 'Nuevo pagado'
@@ -1735,8 +1735,15 @@ select n.*,
   (select count(*) from public.ventas_oportunidad_vehiculo ov
      join public.ventas_oportunidad o on o.id = ov.oportunidad_id
      join public.ventas_fase f on f.id = o.fase_id
-    where ov.vehiculo_bc_no = n.no and ov.estado <> 'descartado' and not o.anulada and f.tipo in ('abierta','aplazada')) as oportunidades_abiertas
-  from n;
+    where ov.vehiculo_bc_no = n.no and ov.estado <> 'descartado' and not o.anulada and f.tipo in ('abierta','aplazada')) as oportunidades_abiertas,
+  -- Cetelem (Jose 12/12/2026): el plazo de intereses acaba al año de la factura de compra (si no, de la financiación de
+  -- Cetelem) y entonces hay que pagar. Cuenta atrás: días que quedan (negativo = pasado).
+  lp.fecha_limite_pago,
+  lp.fecha_limite_pago - current_date as dias_para_pagar
+  from n
+  cross join lateral (
+    select case when n.t = 'nuevo' and n.en_cetelem and not n.pagado
+                then (coalesce(n.factura_compra_fecha, n.fecha_financiacion) + interval '1 year')::date end as fecha_limite_pago) lp;
 
 -- En qué oportunidades está cada vehículo concreto (aviso de cruce y bloqueo en color)
 create or replace view public.ventas_vehiculo_uso with (security_invoker = true) as
