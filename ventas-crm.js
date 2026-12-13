@@ -20,6 +20,8 @@
   // ================= utilidades =================
   const LS = "acllar_ventas_";
   const lsGet = (k, d) => { try { const v = localStorage.getItem(LS + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
+  // Nombre y email de un responsable para los desplegables
+  const nomPersona = (lista, e) => { const p = (lista || []).find((x) => x.email === e); return p && p.nombre ? p.nombre + " · " + e : e; };
   const lsSet = (k, v) => { try { localStorage.setItem(LS + k, JSON.stringify(v)); } catch (e) {} };
   const nube = () => window.acllarCloud || {};
   const sb = () => nube().sb;
@@ -395,7 +397,8 @@
     const [rol, setRol] = useState(null);
     const [gestor, setGestor] = useState(false);
     const [vista, setVista] = useState(() => lsGet("vista", "agenda"));
-    const [filtro, setFiltro] = useState(() => lsGet("filtro", { resp: "", centro: "", fase: "" }));
+    const [filtro, setFiltro] = useState({ resp: "", centro: "", fase: "" }); // se lee por usuario al entrar (Jose 14/12/2026)
+    const [personas, setPersonas] = useState([]);
     const [texto, setTexto] = useState("");
     const [alta, setAlta] = useState(false);
     const [abierta, setAbierta] = useState(null);
@@ -425,8 +428,10 @@
           if (!r) { try { r = await q(sb().rpc("mi_rol")); } catch (e) { r = null; } }
           let g = false; try { g = !!(await q(sb().rpc("ventas_es_gestor"))); } catch (e) { g = false; }
           const c = await cargarCatalogos();
+          let pe = []; try { pe = (await q(sb().rpc("ventas_responsables"))) || []; } catch (e) { pe = []; } // script 21
           if (!vivo) return;
-          setYo(email); setRol(r); setGestor(g); setCat(c);
+          setYo(email); setRol(r); setGestor(g); setCat(c); setPersonas(pe);
+          setFiltro(lsGet("filtro:" + email, { resp: "", centro: "", fase: "" }));
           await recargar();
         } catch (e) { if (vivo) setErr("No se pudo abrir el CRM de ventas: " + errTxt(e)); }
         if (vivo) setCargando(false);
@@ -434,11 +439,11 @@
       return () => { vivo = false; };
     }, []);
     useEffect(() => lsSet("vista", vista), [vista]);
-    useEffect(() => lsSet("filtro", filtro), [filtro]);
+    useEffect(() => { if (yo) lsSet("filtro:" + yo, filtro); }, [filtro, yo]);
 
     const recargarCat = async () => setCat(await cargarCatalogos());
-    const ctx = { T, F, cat, yo, rol, gestor, ops, recargar, st, stErr, recargarStock, recargarCat };
-    const responsables = useMemo(() => [...new Set([yo, ...ops.map((o) => o.responsable_email)].filter(Boolean))].sort(), [ops, yo]);
+    const ctx = { T, F, cat, yo, rol, gestor, ops, personas, recargar, st, stErr, recargarStock, recargarCat };
+    const responsables = useMemo(() => [...new Set([yo, ...personas.map((p) => p.email), ...ops.map((o) => o.responsable_email)].filter(Boolean))].sort(), [ops, yo, personas]);
     const filtradas = useMemo(() => ops.filter((o) =>
       (!filtro.resp || (filtro.resp === "__yo" ? o.responsable_email === yo : o.responsable_email === filtro.resp)) &&
       (!filtro.centro || String(o.centro_responsable_id) === String(filtro.centro)) &&
@@ -465,7 +470,7 @@
         h("div", { style: { fontSize: "18px", fontWeight: 800, marginRight: "4px", borderLeft: `4px solid ${MARCA.principal}`, paddingLeft: "8px" } }, "Ventas"),
         h("div", { role: "tablist", style: { display: "flex", gap: "4px" } }, tabBtn("agenda", "Agenda"), tabBtn("buscar", "Buscar"), tabBtn("stock", "Stock"), tabBtn("vendidos", "Vendidos")),
         h("div", { style: { flex: "1 1 200px", minWidth: "160px" } }, h(Txt, { T, value: texto, onChange: setTexto, placeholder: vista === "buscar" ? "Buscar: nombre, teléfono, correo, modelo, nº…" : "Filtrar…" })),
-        filtroSel(filtro.resp, "Responsable: todos", (v) => setFiltro({ ...filtro, resp: v || "" }), [["__yo", "Mías"], ...responsables.map((e) => [e, e])]),
+        filtroSel(filtro.resp, "Responsable: todos", (v) => setFiltro({ ...filtro, resp: v || "" }), [["__yo", "Mías"], ...responsables.map((e) => [e, nomPersona(personas, e)])]),
         filtroSel(filtro.centro, "Centro: todos", (v) => setFiltro({ ...filtro, centro: v || "" }), cat.ops("centro")),
         vista === "buscar" ? filtroSel(filtro.fase, "Fase: todas", (v) => setFiltro({ ...filtro, fase: v || "" }), cat.fases.map((f) => [f.id, f.nombre])) : null,
         h("button", { "data-ventas-nueva": "1", onClick: () => setAlta({}), style: btn(T, "p") }, "+ Nueva oportunidad")),
@@ -1690,7 +1695,8 @@
 
     const dis = !editable;
     const puedeReasignar = ctx.rol === "admin" || ctx.gestor; // jefe de ventas y gerente: van en ventas_gestor (script sandbox 20)
-    const responsables = [...new Set([yo, o.responsable_email, ...ctx.ops.map((x) => x.responsable_email)].filter(Boolean))];
+    // Responsables posibles: usuarios del CRM (script 21); si aún no está, los de las oportunidades
+    const responsables = [...new Set([o.responsable_email, ...(ctx.personas.length ? ctx.personas.map((p) => p.email) : [yo, ...ctx.ops.map((x) => x.responsable_email)])].filter(Boolean))].sort();
     const fa = cat.fase[o.fase_id] || {};
     const ck = CH[colorFase(fa)] || CH.gris;
     const desdeH = d.hist.find((r) => r.campo === "fase_id" && String(r.valor_nuevo) === String(o.fase_id)) || d.hist.find((r) => r.campo === "alta");
@@ -1731,8 +1737,7 @@
       h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(250px, 1fr))", gap: "12px", alignItems: "start" } },
         // 1. Oportunidad
         col("Oportunidad",
-          h(Field, { T, label: "Responsable" + (puedeReasignar ? "" : " (lo cambia jefe de ventas, gerente o admin)") }, h(Txt, { T, disabled: dis || !puedeReasignar, value: op.responsable_email, onChange: so("responsable_email"), list: "ventas-responsables" }),
-            h("datalist", { id: "ventas-responsables" }, responsables.map((e) => h("option", { key: e, value: e })))),
+          h(Field, { T, label: "Responsable" + (puedeReasignar ? "" : " (lo cambia jefe de ventas, gerente o admin)") }, h(Sel, { T, disabled: dis || !puedeReasignar, value: op.responsable_email, vacioTxt: false, onChange: so("responsable_email"), options: responsables.map((e) => [e, nomPersona(ctx.personas, e)]) })),
           h(Grid, { min: 110 },
             h(Field, { T, label: "Centro responsable" }, h(Sel, { T, disabled: dis, value: op.centro_responsable_id, onChange: so("centro_responsable_id"), options: cat.ops("centro", op.centro_responsable_id) })),
             h(Field, { T, label: "Centro de origen" }, h(Sel, { T, disabled: dis, value: op.centro_origen_id, onChange: so("centro_origen_id"), options: cat.ops("centro", op.centro_origen_id) })),
