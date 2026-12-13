@@ -1810,14 +1810,14 @@ n as (
          when t = 'nuevo' and pagado then 1
          when t = 'alquiler' and hq_fecha_entrada is not null and current_date >= alquiler_optimo then 2
          when t = 'nuevo' and primer_interes is not null and fecha_abono_total is null then 2
-         when t = 'nuevo' and (factura_compra_vencimiento is not null or en_cetelem) then 3
+         when t = 'nuevo' and (factura_compra_vencimiento is not null or en_cetelem or fecha_stock_manual is not null) then 3   -- entrada a mano: Jose 13/12/2026
          when t = 'alquiler' and hq_fecha_entrada is not null then 3
          when t like 'gesti%' then 3 end as nivel,   -- Gestión de venta: 3.3, sin coste (Jose 13/12/2026)
     case when t in ('ocasión','ocasion') and pagado then 1
          when t = 'nuevo' and pagado then 2
          when t = 'alquiler' and hq_fecha_entrada is not null and current_date >= alquiler_optimo then 1
          when t = 'nuevo' and primer_interes is not null and fecha_abono_total is null then 2
-         when t = 'nuevo' and (factura_compra_vencimiento is not null or en_cetelem) then 1
+         when t = 'nuevo' and (factura_compra_vencimiento is not null or en_cetelem or fecha_stock_manual is not null) then 1
          when t = 'alquiler' and hq_fecha_entrada is not null then 2
          when t like 'gesti%' then 3 end as grupo
     from x)
@@ -1825,12 +1825,12 @@ select n.*,
   case nivel * 10 + grupo
     when 11 then fecha_stock when 12 then fecha_stock
     when 21 then alquiler_optimo when 22 then coalesce(lp.fecha_limite_pago, primer_interes)
-    when 31 then factura_compra_vencimiento when 32 then alquiler_optimo when 33 then fecha_stock end as fecha_clave,
+    when 31 then coalesce(factura_compra_vencimiento, fecha_stock_manual) when 32 then alquiler_optimo when 33 then fecha_stock end as fecha_clave,
   case nivel * 10 + grupo
     when 11 then 'Ocasión pagado' when 12 then 'Nuevo pagado'
     when 21 then case when current_date >= alquiler_limite then 'Alquiler: pasado de 2 años' else 'Alquiler: en su punto óptimo (23 meses)' end
     when 22 then 'Cetelem: generando intereses'
-    when 31 then case when factura_compra_vencimiento is null then 'Cetelem: aún sin intereses' else 'Factura de compra sin vencer' end
+    when 31 then case when factura_compra_vencimiento is not null then 'Factura de compra sin vencer' when en_cetelem then 'Cetelem: aún sin intereses' else 'Nuevo: entrada en stock puesta a mano' end
     when 32 then 'Alquiler: menos de 23 meses'
     when 33 then 'Gestión de venta (sin coste)'
     else case when t like 'gesti%' then 'Gestión de venta' when t = 'nuevo' then 'Nuevo sin factura de compra ni Cetelem'
