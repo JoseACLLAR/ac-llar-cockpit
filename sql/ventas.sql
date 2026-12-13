@@ -236,7 +236,7 @@ create table public.ventas_oportunidad (
   fecha_reactivacion date,
   importe_previsto numeric(12,2),
   fecha_compromiso date,
-  importe_compromiso numeric(12,2),
+  importe_compromiso numeric(12,2),      -- precio de venta pactado, IVA incluido (Jose 13/12/2026)
   vehiculo_elegido_txt text,            -- detalle del vehículo (opcional)
   autocaravana_interes_txt text,        -- autocaravana por la que se interesa, en texto (Jose 11/12/2026)
   vehiculo_modelo_id bigint,            -- marca y modelo exacto (obligatorio en Compromiso de compra)
@@ -371,7 +371,7 @@ begin
     if fa.cliente_no is distinct from v_bc then
       raise exception 'La factura % es de otro cliente (%)', fa.no, fa.cliente_no; end if;
     new.fecha_real_factura := fa.fecha;
-    new.importe_final := fa.importe_con_iva;   -- con o sin IVA: pendiente de decisión
+    new.importe_final := fa.importe_con_iva;   -- con IVA (Jose 13/12/2026: precio pactado y ofertas, IVA incluido siempre)
   end if;
   -- 6. Facturada o Ganada sin pasar por Compromiso (paga todo de golpe): cuenta como compromiso en la fecha de factura
   if (f.clave = 'facturada' or f.tipo = 'ganada') and entra and new.fecha_compromiso is null then
@@ -770,7 +770,7 @@ create table public.ventas_oferta (
   presupuesto_bc text,                  -- número manual, no se consulta ni escribe en BC
   oferta_bc_no text,                    -- nº de la oferta de venta en BC cuando se sincronice (solo lectura)
   vehiculo_bc_no text,                  -- vehículo concreto ofertado (ventas_bc_producto); marca y modelo salen de él
-  importe numeric(12,2),                -- con o sin IVA: pendiente
+  importe numeric(12,2),                -- IVA incluido siempre (Jose 13/12/2026)
   condiciones text,
   estado text default 'presentada' not null,
   created_at timestamptz default now() not null,

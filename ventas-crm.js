@@ -1505,7 +1505,7 @@
           h(VehiculoSelector, { ctx, value: dat.vehiculo_bc_no, onChange: sd("vehiculo_bc_no"), opNumero: op.numero, interes: op._intV }),
           nota("De BC, HQ o alta manual. Marca, modelo, tipo y características salen del vehículo.")) : null,
         pideVeh || pideSenal ? h(Grid, { min: 160 },
-          pideVeh ? h(Field, { T, label: "Precio de venta pactado (€)", req: true }, h("span", { "data-ventas-precio": "1" }, h(Txt, { T, type: "number", value: dat.importe_compromiso, onChange: sd("importe_compromiso") }))) : null,
+          pideVeh ? h(Field, { T, label: "Precio de venta pactado, IVA incluido (€)", req: true }, h("span", { "data-ventas-precio": "1" }, h(Txt, { T, type: "number", value: dat.importe_compromiso, onChange: sd("importe_compromiso") }))) : null,
           pideSenal ? h(Field, { T, label: "Importe de la señal (€)", req: true }, h("span", { "data-ventas-senal": "1" }, h(Txt, { T, type: "number", value: dat.importe_senal, onChange: sd("importe_senal") }))) : null) : null,
         pideFactura ? h("div", null, h(Lbl, { T }, "Factura de venta (BC)", h("span", { style: { color: T.danger } }, " *")),
           h(FacturaSelector, { ctx, clienteNo: op._ficha && op._ficha.bc_no, value: dat.factura_bc_no, onChange: sd("factura_bc_no") }),
@@ -1689,7 +1689,7 @@
     }
 
     const dis = !editable;
-    const puedeReasignar = ctx.rol === "admin" || ctx.gestor; // jefe de ventas y gerente: cuando exista su rol
+    const puedeReasignar = ctx.rol === "admin" || ctx.gestor; // jefe de ventas y gerente: van en ventas_gestor (script sandbox 20)
     const responsables = [...new Set([yo, o.responsable_email, ...ctx.ops.map((x) => x.responsable_email)].filter(Boolean))];
     const fa = cat.fase[o.fase_id] || {};
     const ck = CH[colorFase(fa)] || CH.gris;
@@ -1760,7 +1760,7 @@
               onChange: (v) => vehComprometido && v && v !== o.vehiculo_bc_no ? setCambioVeh({ no: v, motivo: "", donde: "compromiso" }) : so("vehiculo_bc_no")(v) })),
             cajaCambioVeh("compromiso"),
             h(Grid, { min: 110 },
-              h(Field, { T, label: "Precio pactado (€)" }, h("span", { "data-ventas-precio-ficha": "1" }, h(Txt, { T, disabled: dis, type: "number", value: op.importe_compromiso, onChange: so("importe_compromiso") }))),
+              h(Field, { T, label: "Precio pactado, IVA incl. (€)" }, h("span", { "data-ventas-precio-ficha": "1" }, h(Txt, { T, disabled: dis, type: "number", value: op.importe_compromiso, onChange: so("importe_compromiso") }))),
               h(Field, { T, label: "Tipo (del vehículo)" }, h("div", { style: { ...inp(T), background: T.bgAlt } }, cat.nom(o.tipo_vehiculo_id))),
               h(Field, { T, label: "Fecha señal" }, h(Txt, { T, disabled: dis, type: "date", value: op.fecha_compromiso, onChange: so("fecha_compromiso") })),
               h(Field, { T, label: "Importe señal (€)" }, h(Txt, { T, disabled: dis, type: "number", value: op.importe_senal, onChange: so("importe_senal") }))))
@@ -1904,9 +1904,9 @@
           h(Field, { T, label: "Fecha" }, h(Txt, { T, type: "date", value: f.fecha, onChange: set("fecha") })),
           h("div", { style: { gridColumn: "1 / -1" } }, h(Lbl, { T }, "Vehículo concreto", h("span", { style: { color: T.danger } }, " *")), h(VehiculoSelector, { ctx, value: f.vehiculo_bc_no, onChange: set("vehiculo_bc_no"), opNumero: o.numero, interes: o._intV })),
           h(Field, { T, label: "Nº presupuesto BC" }, h(Txt, { T, value: f.presupuesto_bc, onChange: set("presupuesto_bc") })),
-          h(Field, { T, label: "Importe (€)" }, h(Txt, { T, type: "number", value: f.importe, onChange: set("importe") })),
+          h(Field, { T, label: "Importe, IVA incl. (€)" }, h(Txt, { T, type: "number", value: f.importe, onChange: set("importe") })),
           h(Field, { T, label: "Condiciones", span: 2 }, h(Txt, { T, rows: 2, value: f.condiciones, onChange: set("condiciones") }))),
-        h("div", { style: { fontSize: "12px", color: T.inkFaint } }, "Importe con o sin IVA: pendiente de decisión. El nº de presupuesto BC se escribe a mano; no se consulta BC."),
+        h("div", { style: { fontSize: "12px", color: T.inkFaint } }, "Importe con IVA incluido. El nº de presupuesto BC se escribe a mano; no se consulta BC."),
         h("div", { style: { display: "flex", gap: "8px", justifyContent: "flex-end" } }, h("button", { onClick: () => setF(null), style: btn(T) }, "Cancelar"), h("button", { onClick: guardar, style: btn(T, "p") }, "Guardar oferta")))
         : o._ficha && o._ficha.bc_no ? h("button", { onClick: () => setF(vacia), style: { ...btn(T, "p"), marginBottom: "12px" } }, "+ Nueva oferta")
           : h("div", { "data-ventas-oferta-sin-bc": "1", style: { fontSize: "12.5px", color: T.warn, fontWeight: 600, marginBottom: "12px" } }, "Para registrar una oferta, vincula antes la ficha con un cliente de BC (bloque Cliente)."),
