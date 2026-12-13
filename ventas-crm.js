@@ -200,7 +200,8 @@
   // ================= agenda =================
   function clasificar(o, cat, ahora) {
     const f = cat.fase[o.fase_id] || {};
-    if (f.tipo === "aplazada") return o.fecha_reactivacion && o.fecha_reactivacion <= hoyISO() ? "reactivar" : null;
+    // Aplazadas: todas, no solo las que ya toca reactivar (Jose 14/12/2026); las vencidas se destacan
+    if (f.tipo === "aplazada") return "reactivar";
     if (f.tipo !== "abierta") return null;
     if (cat.faseInicial && o.fase_id === cat.faseInicial.id && !o.ultimo_contacto_efectivo && !o.ultimo_intento) return "nuevas";
     if (!o.fecha_proxima_accion) return "atrasadas";
@@ -211,7 +212,7 @@
   }
   const SECCIONES = [
     ["nuevas", "Nuevas sin atender", "ambar"], ["atrasadas", "Atrasadas", "rojo"], ["hoy", "Hoy", "azul"],
-    ["proximas", "Próximas", "gris"], ["reactivar", "Aplazadas a reactivar", "violeta"],
+    ["proximas", "Próximas", "gris"], ["reactivar", "Aplazadas", "violeta"],
   ];
   // Orden D-42: próxima acción, fase (más avanzada antes) y horizonte (más cercano antes). Sin prioridad manual.
   function ordenarAgenda(lista, cat) {
@@ -252,7 +253,9 @@
         detalle ? h("span", { style: { color: T.inkSoft, fontSize: "12px" } }, "  " + detalle) : null),
       h("div", { style: { ...una, textAlign: "right" }, title: f ? f.nombre : "" }, h(Chip, { c: colorFase(f) }, f ? f.nombre : "—")),
       seccion === "reactivar"
-        ? h("div", { style: { ...una, color: T.ink } }, "Reactivar ", h("b", null, fFecha(o.fecha_reactivacion)))
+        ? (!o.fecha_reactivacion || o.fecha_reactivacion <= hoyISO()
+          ? h("div", { "data-ventas-reactivar-ya": "1", style: { ...una, color: T.danger, fontWeight: 700 } }, "Reactivar ya · ", fFecha(o.fecha_reactivacion))
+          : h("div", { style: { ...una, color: T.ink } }, "Reactivar ", h("b", null, fFecha(o.fecha_reactivacion))))
         : h("div", { style: una },
           h("span", { style: { color: atrasada ? T.danger : T.inkSoft, fontWeight: atrasada ? 700 : 500, fontSize: "12px" } }, fFechaHora(o.fecha_proxima_accion) + " "),
           h("span", { style: { color: T.ink, fontWeight: 600 }, title: textoProx(cat, o) }, o.proxima_accion_nota || (cat.accion[o.accion_siguiente_id] || {}).nombre || "Sin acción")),
@@ -457,6 +460,8 @@
       const ahora = new Date();
       for (const o of filtradas) { const s = clasificar(o, cat, ahora); if (s) g[s].push(o); }
       for (const k of Object.keys(g)) g[k] = ordenarAgenda(g[k], cat);
+      // Aplazadas por fecha de reactivación: primero las vencidas (las más antiguas arriba)
+      g.reactivar.sort((a, b) => String(a.fecha_reactivacion || "").localeCompare(String(b.fecha_reactivacion || "")));
       return g;
     }, [filtradas, cat]);
 
