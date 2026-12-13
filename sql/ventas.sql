@@ -1662,8 +1662,11 @@ select b.no,
        p.no is not null as en_bc, p.inventario, p.precio_venta, p.primera_vez,
        v.fecha_stock as fecha_stock_manual,
        coalesce(v.fecha_stock, fc.fecha, cet.fecha_financiacion, p.primera_vez) as fecha_stock,
-       coalesce(v.pagado_manual, false) or cet.fecha_abono_total is not null as pagado,
-       case when coalesce(v.pagado_manual, false) then 'manual'
+       -- Ocasión: siempre pagado, porque entra a cambio de una venta nuestra (Jose 13/12/2026)
+       lower(coalesce(p.tipo, v.tipo, '')) in ('ocasión','ocasion')
+         or coalesce(v.pagado_manual, false) or cet.fecha_abono_total is not null as pagado,
+       case when lower(coalesce(p.tipo, v.tipo, '')) in ('ocasión','ocasion') then 'ocasion'
+            when coalesce(v.pagado_manual, false) then 'manual'
             when cet.fecha_abono_total is not null then 'cetelem' end as pagado_origen,
        coalesce(cet.fecha_abono_total, v.pagado_at::date) as fecha_pagado,
        v.nota,

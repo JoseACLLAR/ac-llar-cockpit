@@ -883,7 +883,7 @@
             x.fecha_limite_pago ? fila("Último día para pagar", fFecha(x.fecha_limite_pago) + " (factura de compra + 1 año)") : null)),
         h("div", { style: { ...caja(T), background: T.bgAlt, display: "flex", flexDirection: "column", gap: "8px" } },
           h("div", { style: { fontSize: "11px", fontWeight: 800, color: T.inkSoft, textTransform: "uppercase" } }, "Entrada en stock y pagado"),
-          h("div", { style: { fontSize: "12px", color: T.inkSoft } }, "Entrada en stock: por defecto la de la factura de compra de BC (o la financiación de Cetelem, o el día que llegó a la copia); se puede corregir. Pagado: se marca solo con el «Abono Total» de Cetelem; si no, a mano. No se usa el «pagado» de BC."),
+          h("div", { style: { fontSize: "12px", color: T.inkSoft } }, "Entrada en stock: por defecto la de la factura de compra de BC (o la financiación de Cetelem, o el día que llegó a la copia); se puede corregir. Pagado: los de ocasión, siempre; los nuevos, solos con el «Abono Total» de Cetelem; si no, a mano. No se usa el «pagado» de BC."),
           err ? h(Aviso, { T, tipo: "error" }, err) : null, ok ? h(Aviso, { T }, ok) : null,
           h("div", { style: { display: "flex", gap: "12px", alignItems: "flex-end", flexWrap: "wrap" } },
             h("div", { style: { width: "190px" } }, h(Lbl, { T }, "Entrada en stock"),
@@ -891,7 +891,8 @@
             puede ? h("button", { type: "button", "data-ventas-veh-fecha-ok": s.no, onClick: () => guardar({ fecha_stock: fecha || null }, "Fecha de entrada guardada."), style: btn(T) }, "Guardar fecha") : null,
             puede && actual.fecha_stock_manual ? h("button", { type: "button", onClick: () => { setFecha(""); guardar({ fecha_stock: null }, "Vuelve a la fecha calculada."); }, style: btn(T) }, "Usar la calculada") : null,
             h("div", { style: { minWidth: "200px" } }, h(Lbl, { T }, "Pagado"),
-              actual.pagado_origen === "cetelem" ? h("div", { style: { fontSize: "13px", padding: "8px 0" } }, "✔ Abono total en Cetelem el " + fFecha(actual.fecha_pagado))
+              actual.pagado_origen === "ocasion" ? h("div", { "data-ventas-pagado-ocasion": "1", style: { fontSize: "13px", padding: "8px 0" } }, "✔ Ocasión: siempre pagado (entra a cambio de una venta nuestra)")
+              : actual.pagado_origen === "cetelem" ? h("div", { style: { fontSize: "13px", padding: "8px 0" } }, "✔ Abono total en Cetelem el " + fFecha(actual.fecha_pagado))
                 : h("label", { style: { display: "flex", gap: "6px", alignItems: "center", fontSize: "13px", padding: "8px 0" } },
                   h("input", { type: "checkbox", "data-ventas-pagado": s.no, disabled: !puede, checked: !!actual.pagado, onChange: (e) => guardar({ pagado_manual: e.target.checked }, e.target.checked ? "Marcado como pagado." : "Desmarcado.") }),
                   actual.pagado ? "Pagado (a mano) " + fFecha(actual.fecha_pagado) : "No pagado"))),
