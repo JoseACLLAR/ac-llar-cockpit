@@ -118,18 +118,21 @@ begin
 exception when others then return null;
 end $$;
 
--- Fecha «2025-03-14», «2025-03-14 00:00:00» o «14/03/2025»
+-- Fecha «2025-03-14», «2025-03-14 00:00:00», «14/03/2025», «14/03/25», «14-03-2025» o número de serie de Excel (45730)
 create or replace function public.ventas_fecha(p text)
  returns date
  language plpgsql
  immutable
  set search_path to 'public'
 as $$
-declare t text := trim(coalesce(p, ''));
+declare t text := trim(coalesce(p, '')); d text;
 begin
   if t = '' then return null; end if;
   if t ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' then return left(t, 10)::date; end if;
-  if t ~ '^[0-9]{1,2}/[0-9]{1,2}/[0-9]{4}' then return to_date(split_part(t, ' ', 1), 'DD/MM/YYYY'); end if;
+  d := split_part(t, ' ', 1);
+  if d ~ '^[0-9]{1,2}[/.-][0-9]{1,2}[/.-][0-9]{4}$' then return to_date(translate(d, '.-', '//'), 'DD/MM/YYYY'); end if;
+  if d ~ '^[0-9]{1,2}[/.-][0-9]{1,2}[/.-][0-9]{2}$' then return to_date(translate(d, '.-', '//'), 'DD/MM/YY'); end if;
+  if t ~ '^[0-9]{5}([.,][0-9]+)?$' then return date '1899-12-30' + split_part(replace(t, ',', '.'), '.', 1)::int; end if;
   return null;
 exception when others then return null;
 end $$;

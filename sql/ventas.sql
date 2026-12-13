@@ -1749,7 +1749,10 @@ select b.no,
        coalesce(p.matricula, v.matricula) as matricula, coalesce(p.codigo_ac, v.codigo_ac) as codigo_ac,
        p.no is not null as en_bc, p.inventario, p.precio_venta, p.primera_vez,
        v.fecha_stock as fecha_stock_manual,
-       coalesce(v.fecha_stock, fc.fecha, cet.fecha_financiacion, p.primera_vez) as fecha_stock,
+       -- Alquiler: la entrada es la puesta en alquiler de HQ (Jose 11/12 y 13/12/2026)
+       coalesce(v.fecha_stock,
+                case when lower(coalesce(p.tipo, v.tipo, '')) = 'alquiler' then hq.fecha_entrada end,
+                fc.fecha, cet.fecha_financiacion, p.primera_vez) as fecha_stock,
        -- Ocasión: siempre pagado, porque entra a cambio de una venta nuestra (Jose 13/12/2026)
        lower(coalesce(p.tipo, v.tipo, '')) in ('ocasión','ocasion')
          or coalesce(v.pagado_manual, false) or cet.fecha_abono_total is not null as pagado,
