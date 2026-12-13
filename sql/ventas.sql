@@ -1789,11 +1789,16 @@ select b.no,
 -- intereses en Cetelem · 3.1 nuevo aún sin coste · 3.2 alquiler con menos de 23 meses · vacío = sin nivel.
 -- Orden: nivel, grupo, fecha_clave (la más antigua o la más próxima primero).
 create or replace view public.ventas_stock_prioridad with (security_invoker = true) as
-with x as (
+-- «materialized»: cada vista se calcula una sola vez. Sin esto, con el stock real (115 vehículos) Postgres recalculaba
+-- ventas_vehiculo_datos entero por cada vehículo a la venta y la pantalla daba «statement timeout» (13/12/2026).
+with vv as materialized (
+  select no from public.ventas_vehiculo_venta where comprometido_en is null),
+dd as materialized (
+  select * from public.ventas_vehiculo_datos),
+x as (
   select d.*, lower(coalesce(d.tipo, '')) as t
-    from public.ventas_vehiculo_venta vv
-    join public.ventas_vehiculo_datos d on d.no = vv.no
-   where vv.comprometido_en is null),
+    from vv
+    join dd d on d.no = vv.no),
 n as (
   select x.*,
     case when t in ('ocasión','ocasion') and pagado then 1
@@ -1859,7 +1864,7 @@ select d.no, d.marca, d.modelo, d.tipo, d.carroceria, d.distribucion, d.chasis, 
        (select count(*) from public.ventas_oferta ofe where ofe.vehiculo_bc_no = d.no) as ofertas_total
   from public.ventas_oportunidad o
   join public.ventas_fase f on f.id = o.fase_id
-  join public.ventas_vehiculo_datos d on d.no = o.vehiculo_bc_no
+  join (select * from public.ventas_vehiculo_datos offset 0) d on d.no = o.vehiculo_bc_no   -- offset 0: se calcula una vez (13/12/2026)
  where not o.anulada and (f.compromiso or f.tipo = 'ganada');
 
 -- Seguridad: leen admin, comercial y gestores (también los intereses, Jose 11/12/2026).
