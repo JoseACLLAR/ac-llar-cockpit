@@ -6,6 +6,7 @@
 --      se marcan con la fecha (acordado 11/12) y dejan de estar a la venta en ventas_vehiculo_venta.
 --   2. Tabla de paso ventas_hq_carga (cabeceras del Excel de HQ SIN «Arrendatario Actual», que es un dato de
 --      cliente y no se carga) y función ventas_hq_importar_carga(). Después vacía la tabla de paso.
+--   Los de propietario TRAVELEANDO no se cargan (Jose 13/12/2026).
 --   Datos reales solo en el SANDBOX con OK de Jose; nunca al repo.
 -- Qué toca: solo objetos ventas_ (nuestra tabla ventas_hq_vehiculo, nuestra vista ventas_vehiculo_venta, tabla y
 --   función nuevas). Nada del cockpit, de hq_reservas ni de bc_*.
@@ -87,6 +88,7 @@ begin
          null, now()
     from public.ventas_hq_carga
    where coalesce(trim("Identificador del Vehículo"), '') <> ''
+     and upper(coalesce("Propietario", '')) not like '%TRAVELEANDO%'   -- no son nuestros (Jose 13/12/2026)
    order by trim("Identificador del Vehículo")
   on conflict (codigo) do update set
          matricula = excluded.matricula, bastidor = excluded.bastidor, marca = excluded.marca, modelo = excluded.modelo,
@@ -95,7 +97,8 @@ begin
   -- Los que ya no vienen: no se borran, se marcan con la fecha de hoy (si no lo estaban ya)
   update public.ventas_hq_vehiculo h set fuera_flota_desde = current_date
    where h.fuera_flota_desde is null
-     and not exists (select 1 from public.ventas_hq_carga c where trim(c."Identificador del Vehículo") = h.codigo);
+     and not exists (select 1 from public.ventas_hq_carga c where trim(c."Identificador del Vehículo") = h.codigo
+                      and upper(coalesce(c."Propietario", '')) not like '%TRAVELEANDO%');
   get diagnostics fuera = row_count;
   delete from public.ventas_hq_carga;   -- la tabla de paso se queda vacía
   return jsonb_build_object('filas_excel', total, 'vehiculos_cargados', n, 'marcados_fuera_de_flota', fuera,
