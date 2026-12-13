@@ -824,12 +824,91 @@
       !items.length && disabled ? h("div", { style: { fontSize: "12.5px", color: T.inkFaint } }, "Sin vehículos concretos.") : null);
   }
   // Bloque de la agenda
+  // Ventana del vehículo al pulsarlo en «Stock a vender» (Jose 13/12/2026). Consulta: identificación, ficha de BC,
+  // factura de compra y Cetelem. Editables (admin y gestores): fecha de entrada en stock, pagado a mano y nota.
+  // Sustituye a la lista «Fecha de entrada y pagado» de la pestaña Stock.
+  function VehiculoDetalle({ ctx, s, onClose, onNueva }) {
+    const { T, F } = ctx;
+    const puede = ctx.rol === "admin" || ctx.gestor;
+    const [p, setP] = useState(null);
+    const [hist, setHist] = useState([]);
+    const [fecha, setFecha] = useState(s.fecha_stock_manual || "");
+    const [nota, setNota] = useState("");
+    const [err, setErr] = useState("");
+    const [ok, setOk] = useState("");
+    useEffect(() => { (async () => {
+      setP((await leerProductos([s.no]))[0] || {});
+      try {
+        const v = await q(sb().from("ventas_vehiculo").select("nota").eq("vehiculo_bc_no", s.no).maybeSingle());
+        setNota((v && v.nota) || "");
+        setHist(await q(sb().from("ventas_vehiculo_historial").select("*").eq("vehiculo_bc_no", s.no).order("fecha", { ascending: false }).limit(50)));
+      } catch (e) { setHist([]); }
+    })(); }, [s.no]);
+    async function guardar(cambios, msg) {
+      setErr(""); setOk("");
+      try {
+        await q(sb().from("ventas_vehiculo").upsert({ vehiculo_bc_no: s.no, ...cambios }, { onConflict: "vehiculo_bc_no" }));
+        await ctx.recargarStock(); setOk(msg);
+        setHist(await q(sb().from("ventas_vehiculo_historial").select("*").eq("vehiculo_bc_no", s.no).order("fecha", { ascending: false }).limit(50)));
+      } catch (e) { setErr(errTxt(e)); }
+    }
+    const x = { ...(p || {}), ...s }; // datos de la copia de BC + los calculados del stock
+    const fila = (l, v, mono) => h("div", { style: { display: "grid", gridTemplateColumns: "150px 1fr", gap: "8px", padding: "3px 0", borderBottom: `1px solid ${T.border}`, fontSize: "12.5px" } },
+      h("span", { style: { color: T.inkSoft } }, l), h("span", { style: { fontFamily: mono ? F.mono : "inherit", color: v == null || v === "" ? T.inkFaint : T.ink } }, v == null || v === "" ? "—" : v));
+    const bloque = (titulo, ...hijos) => h("div", { style: { minWidth: 0 } }, h("div", { style: { fontSize: "11px", fontWeight: 800, color: T.inkSoft, textTransform: "uppercase", margin: "4px 0 4px" } }, titulo), ...hijos);
+    const actual = (ctx.st && ctx.st.stockIdx[s.no]) || s;
+    const km = x.kilometros != null ? Number(x.kilometros).toLocaleString("es-ES") + " km" : null;
+    return h(Modal, { T, titulo: [x.marca, x.modelo].filter(Boolean).join(" ") || s.no, onClose, ancho: 780 },
+      h("div", { "data-ventas-veh-detalle": s.no, style: { display: "flex", flexDirection: "column", gap: "10px" } },
+        h("div", { style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" } },
+          h(NivelChip, { s: actual }), h("span", { style: { fontSize: "13px", color: T.inkSoft } }, actual.motivo || ""),
+          actual.dias_para_pagar != null && actual.nivel === 2 && actual.grupo === 2 ? h(Chip, { c: actual.dias_para_pagar <= 30 ? "rojo" : "ambar" }, "Pagar antes del " + fFecha(actual.fecha_limite_pago) + " · quedan " + actual.dias_para_pagar) : null,
+          h("span", { style: { flex: 1 } }),
+          onNueva ? h("button", { type: "button", onClick: () => { onClose(); onNueva(s.no); }, style: btn(T) }, "+ Oportunidad") : null),
+        h(Grid, { min: 320 },
+          bloque("Vehículo",
+            fila("Código BC", x.no, true), fila("Código HQ / matrícula", [x.codigo_ac || x.hq_codigo, x.matricula].filter(Boolean).join(" · "), true), fila("Bastidor", x.bastidor, true),
+            fila("Tipo", x.tipo), fila("Carrocería", x.carroceria), fila("Distribución", x.distribucion), fila("Chasis", x.chasis),
+            fila("1.ª matriculación", x.fecha_matriculacion ? fFecha(x.fecha_matriculacion) : null), fila("Kilómetros", km), fila("Ubicación", x.ubicacion),
+            fila("Precio de venta (BC)", x.precio_venta != null ? eur(x.precio_venta) : null),
+            x.url_hq ? fila("HQ", h("a", { href: x.url_hq, target: "_blank", rel: "noopener" }, "Abrir en HQ")) : null,
+            x.hq_fecha_entrada ? fila("Alquiler: entrada en HQ", fFecha(x.hq_fecha_entrada) + " · óptimo " + fFecha(x.alquiler_optimo) + " · límite " + fFecha(x.alquiler_limite)) : null),
+          bloque("Coste",
+            fila("Factura de compra", x.factura_compra_no ? x.factura_compra_no + " · " + fFecha(x.factura_compra_fecha) : null, true),
+            fila("Vencimiento factura", x.factura_compra_vencimiento ? fFecha(x.factura_compra_vencimiento) : null),
+            fila("Pendiente en BC", x.factura_compra_pendiente != null ? eur(x.factura_compra_pendiente) + " (no fiable con póliza Cetelem)" : null),
+            fila("Cetelem", x.en_cetelem ? "Financiado el " + fFecha(x.fecha_financiacion) : "No está en los extractos"),
+            x.en_cetelem ? fila("Intereses acumulados", eur2(x.intereses_cetelem) + (x.primer_interes ? " · del " + fFecha(x.primer_interes) + " al " + fFecha(x.ultimo_interes) : "")) : null,
+            x.en_cetelem ? fila("Abono total", x.fecha_abono_total ? fFecha(x.fecha_abono_total) : "Todavía no") : null,
+            x.fecha_limite_pago ? fila("Último día para pagar", fFecha(x.fecha_limite_pago) + " (factura de compra + 1 año)") : null)),
+        h("div", { style: { ...caja(T), background: T.bgAlt, display: "flex", flexDirection: "column", gap: "8px" } },
+          h("div", { style: { fontSize: "11px", fontWeight: 800, color: T.inkSoft, textTransform: "uppercase" } }, "Entrada en stock y pagado"),
+          h("div", { style: { fontSize: "12px", color: T.inkSoft } }, "Entrada en stock: por defecto la de la factura de compra de BC (o la financiación de Cetelem, o el día que llegó a la copia); se puede corregir. Pagado: se marca solo con el «Abono Total» de Cetelem; si no, a mano. No se usa el «pagado» de BC."),
+          err ? h(Aviso, { T, tipo: "error" }, err) : null, ok ? h(Aviso, { T }, ok) : null,
+          h("div", { style: { display: "flex", gap: "12px", alignItems: "flex-end", flexWrap: "wrap" } },
+            h("div", { style: { width: "190px" } }, h(Lbl, { T }, "Entrada en stock"),
+              h("input", { type: "date", "data-ventas-veh-fecha": s.no, disabled: !puede, value: fecha || actual.fecha_stock || "", onChange: (e) => setFecha(e.target.value), style: inp(T) })),
+            puede ? h("button", { type: "button", "data-ventas-veh-fecha-ok": s.no, onClick: () => guardar({ fecha_stock: fecha || null }, "Fecha de entrada guardada."), style: btn(T) }, "Guardar fecha") : null,
+            puede && actual.fecha_stock_manual ? h("button", { type: "button", onClick: () => { setFecha(""); guardar({ fecha_stock: null }, "Vuelve a la fecha calculada."); }, style: btn(T) }, "Usar la calculada") : null,
+            h("div", { style: { minWidth: "200px" } }, h(Lbl, { T }, "Pagado"),
+              actual.pagado_origen === "cetelem" ? h("div", { style: { fontSize: "13px", padding: "8px 0" } }, "✔ Abono total en Cetelem el " + fFecha(actual.fecha_pagado))
+                : h("label", { style: { display: "flex", gap: "6px", alignItems: "center", fontSize: "13px", padding: "8px 0" } },
+                  h("input", { type: "checkbox", "data-ventas-pagado": s.no, disabled: !puede, checked: !!actual.pagado, onChange: (e) => guardar({ pagado_manual: e.target.checked }, e.target.checked ? "Marcado como pagado." : "Desmarcado.") }),
+                  actual.pagado ? "Pagado (a mano) " + fFecha(actual.fecha_pagado) : "No pagado"))),
+          h(Field, { T, label: "Nota del vehículo" }, h(Txt, { T, rows: 2, disabled: !puede, value: nota, onChange: setNota })),
+          puede ? h("div", null, h("button", { type: "button", onClick: () => guardar({ nota: nota.trim() || null }, "Nota guardada."), style: btn(T) }, "Guardar nota")) : null,
+          !puede ? h("div", { style: { fontSize: "12px", color: T.inkFaint } }, "Solo un administrador o un gestor del CRM puede cambiar la entrada en stock, el pagado y la nota.") : null),
+        hist.length ? h("div", null, h("div", { style: { fontSize: "11px", fontWeight: 800, color: T.inkSoft, textTransform: "uppercase", marginBottom: "4px" } }, "Cambios"),
+          hist.map((r) => h("div", { key: r.id, style: { fontSize: "12px", color: T.inkSoft } }, fFechaHora(r.fecha) + " · " + corto(r.autor_email) + " · " + ({ fecha_stock: "Entrada en stock", pagado_manual: "Pagado", nota: "Nota" }[r.campo] || r.campo) + ": " + (r.valor_anterior || "—") + " → " + (r.valor_nuevo || "—")))) : null));
+  }
+
   function StockVender({ ctx, onAbrir, onNueva }) {
     const { T } = ctx;
     const [abierto, setAbierto] = useState(() => lsGet("ver_stock", true));
     const [fNivel, setFNivel] = useState("");
     const [fTipo, setFTipo] = useState("");
     const [verOps, setVerOps] = useState(null);
+    const [verVeh, setVerVeh] = useState(null); // vehículo abierto en su ventana (Jose 13/12/2026)
     useEffect(() => lsSet("ver_stock", abierto), [abierto]);
     if (ctx.stErr) return h("section", { style: { ...caja(T), padding: "8px 12px", marginBottom: "10px" } }, h(Aviso, { T, tipo: "error" }, "Stock a vender: " + ctx.stErr));
     if (!ctx.st) return null;
@@ -850,7 +929,7 @@
       const usos = ((ctx.st.usoPor[s.no]) || []).filter((u) => !u.anulada && u.estado !== "descartado" && ["abierta", "aplazada"].includes(u.fase_tipo));
       filas.push(h("tr", { key: s.no, "data-ventas-stock": s.no },
         td(h(NivelChip, { s })),
-        td(h("b", null, [s.marca, s.modelo].filter(Boolean).join(" ") || s.no), { maxWidth: "260px", overflow: "hidden", textOverflow: "ellipsis" }),
+        td(h("button", { type: "button", "data-ventas-stock-ver": s.no, title: "Ver los datos del vehículo", onClick: () => setVerVeh(s), style: { background: "none", border: "none", padding: 0, cursor: "pointer", fontFamily: "inherit", fontSize: "inherit", fontWeight: 700, color: T.ink, textDecoration: "underline", textDecorationColor: T.borderHi, textUnderlineOffset: "3px", maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, [s.marca, s.modelo].filter(Boolean).join(" ") || s.no), { maxWidth: "260px", overflow: "hidden", textOverflow: "ellipsis" }),
         td(codVeh(s), { color: T.inkSoft }),
         td(s.tipo || "—"),
         td(s.motivo, { color: T.inkSoft, maxWidth: "240px", overflow: "hidden", textOverflow: "ellipsis" }),
@@ -867,6 +946,7 @@
           h("b", null, "#" + u.numero), " · " + corto(u.responsable_email) + " · " + u.fase_nombre)))));
     }
     return h("section", { "data-ventas-stock-bloque": "1", style: { ...caja(T), padding: 0, overflow: "hidden", marginBottom: "10px" } },
+      verVeh ? h(VehiculoDetalle, { ctx, s: verVeh, onClose: () => setVerVeh(null), onNueva }) : null,
       h("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px", padding: "6px 10px" } },
         h("button", { onClick: () => setAbierto(!abierto), "aria-expanded": abierto, style: { display: "flex", alignItems: "center", gap: "8px", background: "transparent", border: "none", cursor: "pointer", fontFamily: "inherit", padding: 0 } },
           h("span", { style: { color: T.inkSoft, width: "10px", fontSize: "11px" } }, abierto ? "▾" : "▸"),
@@ -1050,39 +1130,14 @@
                   m.activo ? mini("Fusionar con…", () => setFusion({ de: m.id, en: null })) : null), { whiteSpace: "nowrap", textAlign: "right" }))))))) : null);
   }
 
+  // Pestaña Stock: lista a vender (cada vehículo abre su ventana con entrada en stock y pagado; Jose 13/12/2026),
+  // modelos de interés y carga de extractos de Cetelem.
   function StockPantalla({ ctx, onAbrir, onNueva }) {
     const { T } = ctx;
-    const [err, setErr] = useState("");
-    const [ok, setOk] = useState("");
-    const [txt, setTxt] = useState("");
     const puede = ctx.rol === "admin" || ctx.gestor;
-    async function guardarVeh(no, cambios) {
-      setErr(""); setOk("");
-      try {
-        await q(sb().from("ventas_vehiculo").upsert({ vehiculo_bc_no: no, ...cambios }, { onConflict: "vehiculo_bc_no" }));
-        setOk("Guardado " + no); await ctx.recargarStock();
-      } catch (e) { setErr(errTxt(e)); }
-    }
-    const lista = ctx.st ? ctx.st.stock.filter((s) => !txt.trim() || norm([s.no, s.marca, s.modelo, s.tipo, s.bastidor, s.matricula, s.codigo_ac, s.motivo].join(" ")).includes(norm(txt.trim()))) : [];
     return h("div", { style: { display: "flex", flexDirection: "column", gap: "12px" } },
       h(StockVender, { ctx, onAbrir, onNueva }),
       h(ModelosInteres, { ctx }),
-      h("section", { style: caja(T) },
-        h(Titulo, { T, extra: h("div", { style: { width: "260px" } }, h(Txt, { T, value: txt, onChange: setTxt, placeholder: "Filtrar…" })) }, "Fecha de entrada y pagado"),
-        h("div", { style: { fontSize: "12px", color: T.inkSoft, marginBottom: "8px" } }, "Entrada en stock: por defecto la de la factura de compra de BC (o la financiación de Cetelem, o el día que llegó a la copia); se puede corregir. Pagado: se marca solo con el «Abono Total» de Cetelem; si no, a mano. No se usa el «pagado» de BC."),
-        h(Aviso, { T, tipo: "error" }, err), ok ? h(Aviso, { T }, ok) : null,
-        h("div", { style: { maxHeight: "420px", overflowY: "auto" } }, h("table", { style: { width: "100%", borderCollapse: "collapse", fontSize: "12.5px" } },
-          h("thead", null, h("tr", null, ["Nivel", "Vehículo", "Código", "Bastidor", "Entrada en stock", "Pagado", "Factura compra", "Cetelem"].map((t) => h("th", { key: t, style: { textAlign: "left", fontSize: "11px", color: T.inkSoft, padding: "4px 6px", borderBottom: `1px solid ${T.border}`, position: "sticky", top: 0, background: T.surface } }, t)))),
-          h("tbody", null, lista.map((s) => h("tr", { key: s.no, "data-ventas-stock-fila": s.no },
-            h("td", { style: { padding: "3px 6px" } }, h(NivelChip, { s })),
-            h("td", { style: { padding: "3px 6px" } }, h("b", null, [s.marca, s.modelo].filter(Boolean).join(" ")), h("div", { style: { color: T.inkSoft, fontSize: "11.5px" } }, s.tipo)),
-            h("td", { style: { padding: "3px 6px" } }, codVeh(s)),
-            h("td", { style: { padding: "3px 6px", fontFamily: ctx.F.mono, fontSize: "11.5px" } }, s.bastidor || "—"),
-            h("td", { style: { padding: "3px 6px", width: "150px" } }, h("input", { type: "date", disabled: !puede, defaultValue: s.fecha_stock || "", key: s.no + (s.fecha_stock || ""), onBlur: (e) => { const v = e.target.value || null; if (v !== (s.fecha_stock_manual || null) && v !== s.fecha_stock) guardarVeh(s.no, { fecha_stock: v }); }, style: { ...inp(T), padding: "3px 6px", fontSize: "12.5px", fontWeight: s.fecha_stock_manual ? 700 : 400 } })),
-            h("td", { style: { padding: "3px 6px" } }, s.pagado_origen === "cetelem" ? h("span", { title: "Abono total en Cetelem" }, "✔ Cetelem " + fFecha(s.fecha_pagado))
-              : h("label", { style: { display: "flex", gap: "6px", alignItems: "center" } }, h("input", { type: "checkbox", "data-ventas-pagado": s.no, disabled: !puede, checked: !!s.pagado, onChange: (e) => guardarVeh(s.no, { pagado_manual: e.target.checked }) }), s.pagado ? "manual" : "")),
-            h("td", { style: { padding: "3px 6px" } }, s.factura_compra_no ? s.factura_compra_no + " · vence " + fFecha(s.factura_compra_vencimiento) + (s.factura_compra_pendiente != null ? " · pte. BC " + eur(s.factura_compra_pendiente) : "") : "—"),
-            h("td", { style: { padding: "3px 6px" } }, s.en_cetelem ? "financ. " + fFecha(s.fecha_financiacion) + " · " + eur2(s.intereses_cetelem) : "—"))))))),
       h("section", { style: caja(T) }, h(Titulo, { T }, "Extractos de Cetelem"),
         puede ? h(CetelemCarga, { ctx, onCargado: ctx.recargarStock }) : h("div", { style: { fontSize: "12.5px", color: T.inkSoft } }, "Solo administradores y gestores cargan los extractos.")));
   }
