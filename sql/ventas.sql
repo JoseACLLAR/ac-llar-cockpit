@@ -1166,6 +1166,7 @@ create table public.ventas_hq_vehiculo (
   modelo text,
   fecha_entrada date,
   estatus text,
+  fuera_flota_desde date,               -- ya no viene de HQ: no se borra, se marca con la fecha (Jose 11/12/2026)
   sincronizado_at timestamptz default now() not null,
   constraint ventas_hq_vehiculo_pkey primary key (codigo)
 );
@@ -1275,7 +1276,7 @@ select p.*, hq.codigo as hq_codigo, hq.estatus as hq_estatus, hq.fecha_entrada a
  where not p.bloqueado
    and (case when p.no like 'MAN-%' then true   -- alta manual: a la venta mientras no esté de baja (Jose 13/12/2026)
              when lower(coalesce(p.tipo, '')) = 'alquiler'
-             then hq.codigo is not null and lower(coalesce(hq.estatus, '')) <> 'vendida'
+             then hq.codigo is not null and lower(coalesce(hq.estatus, '')) <> 'vendida' and hq.fuera_flota_desde is null
              else coalesce(p.inventario, 0) >= 1 end);
 
 revoke all on public.ventas_bc_producto, public.ventas_hq_vehiculo, public.ventas_bc_factura,
