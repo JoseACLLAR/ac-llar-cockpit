@@ -37,7 +37,7 @@
   const vacio = (v) => v === "" || v === undefined ? null : v;
   const likeSeguro = (s) => String(s || "").replace(/[\\%_]/g, (c) => "\\" + c);
   const norm = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
-  const errTxt = (e) => (e && (e.message || e.error_description || e.details)) || String(e || "Error");
+  const errTxt = (e) => (e && (e.message || e.error_description || e.details || e.hint || (e.code ? "error " + e.code : ""))) || (e && typeof e === "object" ? "error sin detalle (¿falta ejecutar un script?)" : String(e || "Error"));
   const trozos = (arr, n) => { const r = []; for (let i = 0; i < arr.length; i += n) r.push(arr.slice(i, i + n)); return r; };
   async function q(p) { const { data, error } = await p; if (error) throw new Error(errTxt(error)); return data; }
   // Lee filas con .in() en trozos (las URL de PostgREST tienen límite).
@@ -639,7 +639,7 @@
   // Mientras no exista la sincronización real, en el sandbox hay datos de prueba inventados.
   const textoVeh = (p) => !p ? "—" : [[p.marca, p.modelo].filter(Boolean).join(" "), p.tipo, p.codigo_ac || p.matricula || p.no].filter(Boolean).join(" · ");
   const caractVeh = (p) => !p ? "" : [p.carroceria, p.distribucion, p.motor ? "motor " + p.motor : null, p.bastidor ? "bastidor " + p.bastidor : null, p.precio_venta != null ? "PVP " + eur(p.precio_venta) : null].filter(Boolean).join(" · ");
-  async function leerProductos(nos) { try { return await enTrozos("ventas_bc_producto", "*", "no", nos); } catch (e) { return []; } }
+  async function leerProductos(nos) { try { return await enTrozos("ventas_producto", "*", "no", nos); } catch (e) { return []; } }
   function VehiculoSelector({ ctx, value, onChange, disabled, opNumero, interes }) {
     const { T } = ctx;
     const [lista, setLista] = useState(null);
@@ -824,6 +824,139 @@
       !items.length && disabled ? h("div", { style: { fontSize: "12.5px", color: T.inkFaint } }, "Sin vehículos concretos.") : null);
   }
   // Bloque de la agenda
+  // ----- Vehículos dados de alta a mano (Jose 13/12/2026) -----
+  // Gestión de venta (no están en BC ni en HQ) y cualquier vehículo concreto que no llegue de BC o HQ. Código MAN-0001…
+  // Los dan de alta todos; editan quien lo dio de alta, admin y gestores. Nunca se borran: baja con motivo.
+  const esManual = (no) => /^MAN-/.test(String(no || ""));
+  const puedeEditarManual = (ctx, m) => !!m && (ctx.rol === "admin" || ctx.gestor || (ctx.rol === "comercial" && m.created_by === ctx.yo));
+  const CAMPOS_MANUAL = ["tipo", "marca", "modelo", "carroceria", "distribucion", "chasis", "bastidor", "matricula", "codigo_ac", "kilometros", "fecha_matriculacion", "ubicacion", "precio_venta", "temporada", "fecha_entrada", "propietario_ficha_id", "nota"];
+
+  // Propietario (Gestión de venta): una ficha del CRM; si no existe (puede no haber sido nunca cliente), se crea aquí.
+  function PropietarioSel({ ctx, value, onChange }) {
+    const { T } = ctx;
+    const [actual, setActual] = useState(null);
+    const [txt, setTxt] = useState("");
+    const [res, setRes] = useState([]);
+    const [nueva, setNueva] = useState(null); // { nombre, telefono, email }
+    const [err, setErr] = useState("");
+    useEffect(() => { (async () => { setActual(value ? await q(sb().from("ventas_ficha").select("id,nombre,telefono,email,bc_no").eq("id", value).maybeSingle()) : null); })(); }, [value]);
+    useEffect(() => {
+      const t = txt.trim(); if (t.length < 3) { setRes([]); return; }
+      const id = setTimeout(async () => {
+        try { const d = t.replace(/\D/g, ""); setRes(await q(sb().from("ventas_ficha").select("id,nombre,telefono,email,bc_no").or("nombre.ilike.%" + t.replace(/[,()%]/g, " ") + "%" + (d.length >= 6 ? ",tels.ilike.%" + d + "%" : "")).limit(8))); } catch (e) { setRes([]); }
+      }, 300);
+      return () => clearTimeout(id);
+    }, [txt]);
+    async function crear() {
+      setErr("");
+      if (!nueva || !nueva.nombre.trim()) return setErr("Falta el nombre del propietario.");
+      try {
+        const r = await q(sb().from("ventas_ficha").insert({ nombre: nueva.nombre.trim(), telefono: nueva.telefono.trim() || null, email: nueva.email.trim() || null }).select("id").single());
+        setNueva(null); setTxt(""); onChange(r.id);
+      } catch (e) { setErr(errTxt(e)); }
+    }
+    if (actual) return h("div", { "data-ventas-propietario": actual.id, style: { display: "flex", gap: "8px", alignItems: "center", padding: "8px 10px", border: `1px solid ${T.border}`, borderRadius: "9px", fontSize: "13px" } },
+      h("div", { style: { flex: 1 } }, h("b", null, actual.nombre || "(sin nombre)"), " ", h("span", { style: { color: T.inkSoft } }, [actual.telefono, actual.email, actual.bc_no ? "BC " + actual.bc_no : null].filter(Boolean).join(" · "))),
+      h("button", { type: "button", onClick: () => onChange(null), style: { ...btn(T), padding: "2px 8px", fontSize: "12px" } }, "Cambiar"));
+    return h("div", { style: { display: "flex", flexDirection: "column", gap: "6px" } },
+      nueva ? h("div", { "data-ventas-propietario-nuevo": "1", style: { border: `1px solid ${T.border}`, borderRadius: "9px", padding: "8px", display: "flex", flexDirection: "column", gap: "6px" } },
+        h("div", { style: { fontSize: "12px", color: T.inkSoft } }, "Ficha nueva del propietario (no hace falta que sea cliente de BC)."),
+        h(Grid, { min: 150 },
+          h(Field, { T, label: "Nombre", req: true }, h(Txt, { T, value: nueva.nombre, onChange: (v) => setNueva({ ...nueva, nombre: v }) })),
+          h(Field, { T, label: "Teléfono" }, h(Txt, { T, type: "tel", value: nueva.telefono, onChange: (v) => setNueva({ ...nueva, telefono: v }) })),
+          h(Field, { T, label: "Correo" }, h(Txt, { T, type: "email", value: nueva.email, onChange: (v) => setNueva({ ...nueva, email: v }) }))),
+        err ? h(Aviso, { T, tipo: "error" }, err) : null,
+        h("div", { style: { display: "flex", gap: "6px" } }, h("button", { type: "button", "data-ventas-propietario-crear": "1", onClick: crear, style: btn(T, "p") }, "Crear ficha"), h("button", { type: "button", onClick: () => setNueva(null), style: btn(T) }, "Cancelar")))
+        : h(React.Fragment, null,
+          h("div", { style: { display: "flex", gap: "6px" } },
+            h("div", { style: { flex: 1 } }, h(Txt, { T, value: txt, onChange: setTxt, placeholder: "Buscar ficha: nombre o teléfono…" })),
+            h("button", { type: "button", "data-ventas-propietario-nueva": "1", onClick: () => setNueva({ nombre: txt.replace(/[0-9+]/g, "").trim(), telefono: txt.replace(/[^0-9+]/g, ""), email: "" }), style: btn(T) }, "+ Ficha nueva")),
+          res.map((f) => h("button", { type: "button", key: f.id, onClick: () => { setTxt(""); onChange(f.id); }, style: { ...btn(T), textAlign: "left", fontWeight: 500 } }, h("b", null, f.nombre || "(sin nombre)"), " · " + [f.telefono, f.email, f.bc_no ? "BC " + f.bc_no : null].filter(Boolean).join(" · ")))));
+  }
+
+  function VehiculoManualForm({ ctx, inicial, onClose, onGuardado }) {
+    const { T, cat } = ctx;
+    const [f, setF] = useState(() => Object.fromEntries(CAMPOS_MANUAL.map((k) => [k, inicial && inicial[k] != null ? String(inicial[k]) : k === "fecha_entrada" ? hoyISO() : ""])));
+    const [err, setErr] = useState("");
+    const [guardando, setGuardando] = useState(false);
+    const set = (k) => (v) => setF((x) => ({ ...x, [k]: v == null ? "" : v }));
+    const esGdV = /^gesti/i.test(norm(f.tipo));
+    const lista = (l) => (cat.porLista[l] || []).filter((c) => c.activo).map((c) => c.nombre);
+    const marcaCat = (cat.porLista.marca || []).find((c) => norm(c.nombre) === norm(f.marca));
+    const modelos = cat.modelos.filter((m) => m.activo && !m.fusionado_en && (!marcaCat || m.marca_id === marcaCat.id)).map((m) => m.nombre);
+    const dl = (id, vals) => h("datalist", { id }, [...new Set(vals)].map((v) => h("option", { key: v, value: v })));
+    async function guardar() {
+      setErr("");
+      if (!f.tipo || !f.marca.trim() || !f.modelo.trim()) return setErr("Faltan el tipo, la marca o el modelo.");
+      if (!f.bastidor.trim() && !f.matricula.trim()) return setErr("Indica el bastidor o la matrícula (sirven para no duplicarlo).");
+      if (esGdV && !f.propietario_ficha_id) return setErr("Gestión de venta: indica el propietario.");
+      const datos = Object.fromEntries(CAMPOS_MANUAL.map((k) => [k, f[k] === "" ? null : ["kilometros", "precio_venta"].includes(k) ? Number(String(f[k]).replace(",", ".")) : f[k]]));
+      if (!esGdV) datos.propietario_ficha_id = null;
+      setGuardando(true);
+      try {
+        const r = inicial
+          ? await q(sb().from("ventas_vehiculo_manual").update(datos).eq("no", inicial.no).select("no"))
+          : await q(sb().from("ventas_vehiculo_manual").insert(datos).select("no"));
+        if (!r || !r.length) throw new Error("No tienes permiso para editar este vehículo (solo quien lo dio de alta, un administrador o un gestor).");
+        await ctx.recargarStock(); onGuardado && onGuardado(r[0].no);
+      } catch (e) { setErr(errTxt(e)); }
+      setGuardando(false);
+    }
+    return h(Modal, { T, titulo: inicial ? "Editar vehículo " + inicial.no : "Vehículo a mano", onClose, ancho: 760 },
+      h("div", { "data-ventas-veh-manual-form": "1", style: { display: "flex", flexDirection: "column", gap: "12px" } },
+        !inicial ? h("div", { style: { fontSize: "12.5px", color: T.inkSoft } }, "Para los de Gestión de venta y para cualquier vehículo que no llegue de BC o HQ. Se le da un código MAN-…; si después llega de BC, un administrador lo pasa a BC con sus oportunidades.") : null,
+        dl("vm-marca", lista("marca")), dl("vm-modelo", modelos), dl("vm-carroceria", lista("carroceria")), dl("vm-distribucion", lista("distribucion")),
+        h(Grid, { min: 170 },
+          h(Field, { T, label: "Tipo", req: true }, h(Sel, { T, value: f.tipo, onChange: set("tipo"), vacioTxt: "Elige…", options: lista("estado_vehiculo").map((n) => [n, n]) })),
+          h(Field, { T, label: "Marca", req: true }, h("input", { list: "vm-marca", value: f.marca, onChange: (e) => set("marca")(e.target.value), style: inp(T) })),
+          h(Field, { T, label: "Modelo", req: true }, h("input", { list: "vm-modelo", value: f.modelo, onChange: (e) => set("modelo")(e.target.value), style: inp(T) })),
+          h(Field, { T, label: "Carrocería" }, h("input", { list: "vm-carroceria", value: f.carroceria, onChange: (e) => set("carroceria")(e.target.value), style: inp(T) })),
+          h(Field, { T, label: "Distribución" }, h("input", { list: "vm-distribucion", value: f.distribucion, onChange: (e) => set("distribucion")(e.target.value), style: inp(T) })),
+          h(Field, { T, label: "Chasis (base, CV, cambio)" }, h(Txt, { T, value: f.chasis, onChange: set("chasis"), placeholder: "FIAT 140 CV" })),
+          h(Field, { T, label: "Bastidor" }, h("span", { "data-ventas-vm-bastidor": "1" }, h(Txt, { T, value: f.bastidor, onChange: set("bastidor") }))),
+          h(Field, { T, label: "Matrícula" }, h(Txt, { T, value: f.matricula, onChange: set("matricula") })),
+          h(Field, { T, label: "Código AC (alquiler)" }, h(Txt, { T, value: f.codigo_ac, onChange: set("codigo_ac") })),
+          h(Field, { T, label: "Kilómetros" }, h(Txt, { T, type: "number", value: f.kilometros, onChange: set("kilometros") })),
+          h(Field, { T, label: "1.ª matriculación" }, h(Txt, { T, type: "date", value: f.fecha_matriculacion, onChange: set("fecha_matriculacion") })),
+          h(Field, { T, label: "Ubicación" }, h(Txt, { T, value: f.ubicacion, onChange: set("ubicacion") })),
+          h(Field, { T, label: "Precio de venta (€)" }, h(Txt, { T, type: "number", value: f.precio_venta, onChange: set("precio_venta") })),
+          h(Field, { T, label: "Temporada" }, h(Txt, { T, value: f.temporada, onChange: set("temporada") })),
+          h(Field, { T, label: "Entrada en stock" }, h(Txt, { T, type: "date", value: f.fecha_entrada, onChange: set("fecha_entrada") }))),
+        esGdV ? h("div", null, h(Lbl, { T }, "Propietario (Gestión de venta)", h("span", { style: { color: T.danger } }, " *")), h(PropietarioSel, { ctx, value: f.propietario_ficha_id || null, onChange: set("propietario_ficha_id") })) : null,
+        h(Field, { T, label: "Nota" }, h(Txt, { T, rows: 2, value: f.nota, onChange: set("nota") })),
+        h("div", { style: { fontSize: "12px", color: T.inkFaint } }, "Bastidor o matrícula obligatorio: si ya existe en BC, HQ u otro vehículo a mano, no deja grabarlo."),
+        err ? h(Aviso, { T, tipo: "error" }, err) : null,
+        h("div", { style: { display: "flex", justifyContent: "flex-end", gap: "8px" } },
+          h("button", { type: "button", onClick: onClose, style: btn(T) }, "Cancelar"),
+          h("button", { type: "button", "data-ventas-vm-guardar": "1", disabled: guardando, onClick: guardar, style: btn(T, "p") }, guardando ? "Guardando…" : inicial ? "Guardar cambios" : "Dar de alta"))));
+  }
+
+  // Manuales que ya han llegado de BC: un admin o gestor los pasa a BC (oportunidades, intereses y ofertas)
+  function ManualesCoinciden({ ctx }) {
+    const { T } = ctx;
+    const [lista, setLista] = useState([]);
+    const [conf, setConf] = useState(null);
+    const [err, setErr] = useState(""); const [ok, setOk] = useState("");
+    async function cargar() { try { setLista(await q(sb().from("ventas_vehiculo_manual_coincide").select("*"))); } catch (e) { setLista([]); } }
+    useEffect(() => { cargar(); }, [ctx.st]);
+    if (!lista.length) return null;
+    const puede = ctx.rol === "admin" || ctx.gestor;
+    async function pasar(r) {
+      setErr(""); setOk("");
+      try { const n = await q(sb().rpc("ventas_vehiculo_pasar_a_bc", { p_manual: r.no, p_bc: r.bc_no })); setConf(null); setOk(r.no + " pasado a BC " + r.bc_no + " (" + n + " oportunidades)."); await ctx.recargarStock(); await ctx.recargar(); await cargar(); }
+      catch (e) { setErr(errTxt(e)); }
+    }
+    return h("section", { "data-ventas-manual-coincide": "1", style: { ...caja(T), border: `1px solid ${CH.ambar.bd}`, background: CH.ambar.bg } },
+      h(Titulo, { T }, "Vehículos a mano que ya han llegado de BC (" + lista.length + ")"),
+      h("div", { style: { fontSize: "12px", color: T.inkSoft, marginBottom: "6px" } }, "Mismo bastidor, matrícula o código AC. Al pasarlo a BC, sus oportunidades, intereses y ofertas pasan al vehículo de BC y el de alta manual sale del stock (no se borra)."),
+      err ? h(Aviso, { T, tipo: "error" }, err) : null, ok ? h(Aviso, { T }, ok) : null,
+      lista.map((r) => h("div", { key: r.no + r.bc_no, "data-ventas-coincide": r.no, style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap", padding: "6px 0", borderTop: `1px solid ${CH.ambar.bd}`, fontSize: "12.5px" } },
+        h("div", { style: { flex: 1, minWidth: "260px" } }, h("b", null, r.no), " " + r.marca + " " + r.modelo + "  →  ", h("b", null, "BC " + r.bc_no), " " + [r.bc_marca, r.bc_modelo].filter(Boolean).join(" ") + " · coincide por " + r.coincide_por),
+        !puede ? h("span", { style: { color: T.inkFaint } }, "Lo pasa un administrador")
+          : conf === r.no ? h(React.Fragment, null, h("button", { type: "button", "data-ventas-pasar-ok": r.no, onClick: () => pasar(r), style: btn(T, "p") }, "Confirmar"), h("button", { type: "button", onClick: () => setConf(null), style: btn(T) }, "No"))
+          : h("button", { type: "button", "data-ventas-pasar": r.no, onClick: () => setConf(r.no), style: btn(T) }, "Pasar a BC"))));
+  }
+
   // Ventana del vehículo al pulsarlo en «Stock a vender» (Jose 13/12/2026). Consulta: identificación, ficha de BC,
   // factura de compra y Cetelem. Editables (admin y gestores): fecha de entrada en stock, pagado a mano y nota.
   // Sustituye a la lista «Fecha de entrada y pagado» de la pestaña Stock.
@@ -836,6 +969,25 @@
     const [nota, setNota] = useState("");
     const [err, setErr] = useState("");
     const [ok, setOk] = useState("");
+    const [man, setMan] = useState(null);      // vehículo dado de alta a mano (Jose 13/12/2026)
+    const [prop, setProp] = useState(null);    // su propietario (Gestión de venta)
+    const [editarMan, setEditarMan] = useState(false);
+    const [baja, setBaja] = useState(null);    // motivo de baja en curso
+    async function cargarManual() {
+      if (!esManual(s.no)) return;
+      try {
+        const m = await q(sb().from("ventas_vehiculo_manual").select("*").eq("no", s.no).single()); setMan(m);
+        setProp(m.propietario_ficha_id ? await q(sb().from("ventas_ficha").select("id,nombre,telefono,email").eq("id", m.propietario_ficha_id).maybeSingle()) : null);
+        setP((await leerProductos([s.no]))[0] || {});
+      } catch (e) { setErr(errTxt(e)); }
+    }
+    async function darBaja() {
+      if (!baja || !baja.trim()) return setErr("Indica el motivo de la baja.");
+      setErr("");
+      try { const r = await q(sb().from("ventas_vehiculo_manual").update({ baja: true, baja_motivo: baja.trim() }).eq("no", s.no).select("no")); if (!r || !r.length) throw new Error("No tienes permiso para darlo de baja."); await ctx.recargarStock(); onClose(); }
+      catch (e) { setErr(errTxt(e)); }
+    }
+    useEffect(() => { cargarManual(); }, [s.no]);
     useEffect(() => { (async () => {
       setP((await leerProductos([s.no]))[0] || {});
       try {
@@ -864,10 +1016,19 @@
           h(NivelChip, { s: actual }), h("span", { style: { fontSize: "13px", color: T.inkSoft } }, actual.motivo || ""),
           actual.dias_para_pagar != null && actual.nivel === 2 && actual.grupo === 2 ? h(Chip, { c: actual.dias_para_pagar <= 30 ? "rojo" : "ambar" }, "Pagar antes del " + fFecha(actual.fecha_limite_pago) + " · quedan " + actual.dias_para_pagar) : null,
           h("span", { style: { flex: 1 } }),
+          man && puedeEditarManual(ctx, man) ? h("button", { type: "button", "data-ventas-vm-editar": s.no, onClick: () => setEditarMan(true), style: btn(T) }, "Editar datos") : null,
+          man && puedeEditarManual(ctx, man) && baja == null ? h("button", { type: "button", "data-ventas-vm-baja": s.no, onClick: () => setBaja(""), style: btn(T) }, "Dar de baja") : null,
           onNueva ? h("button", { type: "button", onClick: () => { onClose(); onNueva(s.no); }, style: btn(T) }, "+ Oportunidad") : null),
+        editarMan ? h(VehiculoManualForm, { ctx, inicial: man, onClose: () => setEditarMan(false), onGuardado: () => { setEditarMan(false); cargarManual(); } }) : null,
+        man ? h("div", { "data-ventas-vm-info": "1", style: { fontSize: "12.5px", color: T.inkSoft, background: T.bgAlt, borderRadius: "9px", padding: "8px 10px" } },
+          h(Chip, { c: "gris" }, "Alta manual"), " por " + corto(man.created_by) + " el " + fFecha(man.created_at) + ".",
+          prop ? h("span", null, " Propietario: ", h("b", { style: { color: T.ink } }, prop.nombre || "(sin nombre)"), " " + [prop.telefono, prop.email].filter(Boolean).join(" · ")) : null) : null,
+        baja != null ? h("div", { "data-ventas-vm-baja-form": "1", style: { border: `1px solid ${CH.ambar.bd}`, background: CH.ambar.bg, borderRadius: "10px", padding: "8px", display: "flex", gap: "6px", alignItems: "flex-end", flexWrap: "wrap" } },
+          h("div", { style: { flex: "1 1 260px" } }, h(Field, { T, label: "Motivo de la baja (no se borra; sale del stock)" }, h(Txt, { T, value: baja, onChange: setBaja, placeholder: "El propietario lo retira, error de alta…" }))),
+          h("button", { type: "button", "data-ventas-vm-baja-ok": "1", onClick: darBaja, style: btn(T, "p") }, "Dar de baja"), h("button", { type: "button", onClick: () => setBaja(null), style: btn(T) }, "Cancelar")) : null,
         h(Grid, { min: 320 },
           bloque("Vehículo",
-            fila("Código BC", x.no, true), fila("Código HQ / matrícula", [x.codigo_ac || x.hq_codigo, x.matricula].filter(Boolean).join(" · "), true), fila("Bastidor", x.bastidor, true),
+            fila(esManual(x.no) ? "Código (alta manual)" : "Código BC", x.no, true), fila("Código HQ / matrícula", [x.codigo_ac || x.hq_codigo, x.matricula].filter(Boolean).join(" · "), true), fila("Bastidor", x.bastidor, true),
             fila("Tipo", x.tipo), fila("Carrocería", x.carroceria), fila("Distribución", x.distribucion), fila("Chasis", x.chasis),
             fila("1.ª matriculación", x.fecha_matriculacion ? fFecha(x.fecha_matriculacion) : null), fila("Kilómetros", km), fila("Ubicación", x.ubicacion),
             fila("Precio de venta (BC)", x.precio_venta != null ? eur(x.precio_venta) : null),
@@ -900,7 +1061,7 @@
           puede ? h("div", null, h("button", { type: "button", onClick: () => guardar({ nota: nota.trim() || null }, "Nota guardada."), style: btn(T) }, "Guardar nota")) : null,
           !puede ? h("div", { style: { fontSize: "12px", color: T.inkFaint } }, "Solo un administrador o un gestor del CRM puede cambiar la entrada en stock, el pagado y la nota.") : null),
         hist.length ? h("div", null, h("div", { style: { fontSize: "11px", fontWeight: 800, color: T.inkSoft, textTransform: "uppercase", marginBottom: "4px" } }, "Cambios"),
-          hist.map((r) => h("div", { key: r.id, style: { fontSize: "12px", color: T.inkSoft } }, fFechaHora(r.fecha) + " · " + corto(r.autor_email) + " · " + ({ fecha_stock: "Entrada en stock", pagado_manual: "Pagado", nota: "Nota" }[r.campo] || r.campo) + ": " + (r.valor_anterior || "—") + " → " + (r.valor_nuevo || "—")))) : null));
+          hist.map((r) => h("div", { key: r.id, style: { fontSize: "12px", color: T.inkSoft } }, fFechaHora(r.fecha) + " · " + corto(r.autor_email) + " · " + ({ fecha_stock: "Entrada en stock", pagado_manual: "Pagado", nota: "Nota", alta_manual: "Alta manual", fecha_entrada: "Entrada en stock", propietario_ficha_id: "Propietario", baja: "Baja", baja_motivo: "Motivo de baja", sustituido_por: "Pasado a BC" }[r.campo] || r.campo) + ": " + (r.valor_anterior || "—") + " → " + (r.valor_nuevo || "—")))) : null));
   }
 
   function StockVender({ ctx, onAbrir, onNueva }) {
@@ -931,7 +1092,7 @@
       filas.push(h("tr", { key: s.no, "data-ventas-stock": s.no },
         td(h(NivelChip, { s })),
         td(h("button", { type: "button", "data-ventas-stock-ver": s.no, title: "Ver los datos del vehículo", onClick: () => setVerVeh(s), style: { background: "none", border: "none", padding: 0, cursor: "pointer", fontFamily: "inherit", fontSize: "inherit", fontWeight: 700, color: T.ink, textDecoration: "underline", textDecorationColor: T.borderHi, textUnderlineOffset: "3px", maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, [s.marca, s.modelo].filter(Boolean).join(" ") || s.no), { maxWidth: "260px", overflow: "hidden", textOverflow: "ellipsis" }),
-        td(codVeh(s), { color: T.inkSoft }),
+        td(esManual(s.no) ? h("span", { title: "Alta manual" }, codVeh(s), " ", h(Chip, { c: "gris" }, "M")) : codVeh(s), { color: T.inkSoft }),
         td(s.tipo || "—"),
         td(s.motivo, { color: T.inkSoft, maxWidth: "240px", overflow: "hidden", textOverflow: "ellipsis" }),
         td(s.nivel === 1 ? "en stock " + fFecha(s.fecha_clave) : cuentaAtras ? "pagar antes del " + fFecha(s.fecha_limite_pago) : fFecha(s.fecha_clave)),
@@ -1136,7 +1297,15 @@
   function StockPantalla({ ctx, onAbrir, onNueva }) {
     const { T } = ctx;
     const puede = ctx.rol === "admin" || ctx.gestor;
+    const [alta, setAlta] = useState(false);
+    const [ok, setOk] = useState("");
     return h("div", { style: { display: "flex", flexDirection: "column", gap: "12px" } },
+      h("div", { style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" } },
+        h("button", { type: "button", "data-ventas-vm-nuevo": "1", onClick: () => { setOk(""); setAlta(true); }, style: btn(T, "p") }, "+ Vehículo a mano"),
+        h("span", { style: { fontSize: "12px", color: T.inkSoft } }, "Gestión de venta y vehículos que no llegan de BC o HQ."),
+        ok ? h(Chip, { c: "verde" }, ok) : null),
+      alta ? h(VehiculoManualForm, { ctx, onClose: () => setAlta(false), onGuardado: (no) => { setAlta(false); setOk("Dado de alta " + no); } }) : null,
+      h(ManualesCoinciden, { ctx }),
       h(StockVender, { ctx, onAbrir, onNueva }),
       h(ModelosInteres, { ctx }),
       h("section", { style: caja(T) }, h(Titulo, { T }, "Extractos de Cetelem"),

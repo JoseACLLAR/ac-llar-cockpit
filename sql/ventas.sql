@@ -343,8 +343,8 @@ begin
 
   -- 4. Vehículo concreto (Jose 10/12/2026): marca, modelo y tipo salen del vehículo de BC; no se ponen a mano.
   if new.vehiculo_bc_no is not null and (tg_op = 'INSERT' or entra or old.vehiculo_bc_no is distinct from new.vehiculo_bc_no) then
-    select * into pr from public.ventas_bc_producto p where p.no = new.vehiculo_bc_no;
-    if not found then raise exception 'El vehículo % no está en la copia de BC', new.vehiculo_bc_no; end if;
+    select * into pr from public.ventas_producto p where p.no = new.vehiculo_bc_no;
+    if not found then raise exception 'El vehículo % no está entre los vehículos (BC o alta manual)', new.vehiculo_bc_no; end if;
     select c.id into v_tipo from public.ventas_catalogo c
      where c.lista = 'estado_vehiculo' and lower(c.nombre) = lower(trim(pr.tipo));
     if v_tipo is null then
@@ -794,10 +794,10 @@ begin
   -- Vehículo concreto (Jose 10/12/2026): marca, modelo y tipo salen de él
   if new.vehiculo_bc_no is not null then
     select p.marca, p.modelo, c.id into new.marca, new.modelo, new.estado_vehiculo_id
-      from public.ventas_bc_producto p
+      from public.ventas_producto p
       left join public.ventas_catalogo c on c.lista = 'estado_vehiculo' and lower(c.nombre) = lower(trim(p.tipo))
      where p.no = new.vehiculo_bc_no;
-    if not found then raise exception 'El vehículo % no está en la copia de BC', new.vehiculo_bc_no; end if;
+    if not found then raise exception 'El vehículo % no está entre los vehículos (BC o alta manual)', new.vehiculo_bc_no; end if;
   end if;
   return new;
 end $$;
@@ -1190,13 +1190,76 @@ create policy "ventas_hq_vehiculo leer" on public.ventas_hq_vehiculo for select 
 create policy "ventas_bc_factura leer" on public.ventas_bc_factura for select to authenticated
   using ((select public.mi_rol()) in ('admin','comercial') or (select public.ventas_es_gestor()));
 
+-- Vehículos dados de alta a mano (Jose 13/12/2026): «Gestión de venta» (no están en BC ni en HQ) y cualquier vehículo
+-- concreto que no llegue de BC o HQ. Código automático MAN-0001… Nunca se borran: se dan de baja con motivo.
+-- Si luego llega de BC el mismo vehículo, un admin lo pasa a BC (ventas_vehiculo_pasar_a_bc) y queda «sustituido».
+create sequence if not exists public.ventas_vehiculo_manual_seq;
+create table if not exists public.ventas_vehiculo_manual (
+  no text default ('MAN-' || lpad(nextval('public.ventas_vehiculo_manual_seq')::text, 4, '0')) not null,
+  tipo text not null,                   -- nombre de la lista «estado_vehiculo» (Nuevo, Alquiler, Ocasión, Gestión de venta)
+  marca text not null,
+  modelo text not null,
+  carroceria text,
+  distribucion text,
+  chasis text,                          -- base, potencia y cambio (p. ej. FIAT 140 CV)
+  bastidor text,
+  matricula text,
+  codigo_ac text,
+  kilometros numeric(12,2),
+  fecha_matriculacion date,
+  ubicacion text,
+  precio_venta numeric(12,2),
+  temporada text,
+  fecha_entrada date default current_date not null,   -- entrada en stock (editable)
+  propietario_ficha_id uuid,            -- Gestión de venta: ficha del CRM del propietario (obligatoria)
+  nota text,
+  baja boolean default false not null,
+  baja_at timestamptz,
+  baja_por text,
+  baja_motivo text,
+  sustituido_por text,                  -- nº de producto de BC cuando un admin lo pasa a BC
+  sustituido_at timestamptz,
+  sustituido_quien text,
+  created_at timestamptz default now() not null,
+  created_by text not null,
+  updated_at timestamptz default now() not null,
+  updated_by text not null,
+  constraint ventas_vehiculo_manual_pkey primary key (no),
+  constraint ventas_veh_manual_ident_check check (coalesce(bastidor, matricula) is not null),
+  constraint ventas_veh_manual_prop_fkey foreign key (propietario_ficha_id) references public.ventas_ficha(id)
+);
+create index if not exists ventas_veh_manual_prop_idx on public.ventas_vehiculo_manual (propietario_ficha_id);
+
+-- Todos los vehículos que usa el CRM: la copia de BC más los dados de alta a mano (no se les ve diferencia salvo el
+-- código MAN-…). Mismas columnas y en el mismo orden que ventas_bc_producto (se construye leyendo sus columnas, porque
+-- la copia de BC es provisional y puede cambiar). Los manuales dados de baja o pasados a BC salen como «bloqueado».
+do $$
+declare c record; lista text := ''; expr text;
+  mapa jsonb := jsonb_build_object(
+    'no', 'm.no', 'descripcion', '''Alta manual''', 'marca', 'm.marca', 'modelo', 'm.modelo', 'tipo', 'm.tipo',
+    'carroceria', 'm.carroceria', 'distribucion', 'm.distribucion', 'chasis', 'm.chasis', 'temporada', 'm.temporada',
+    'kilometros', 'm.kilometros', 'fecha_matriculacion', 'm.fecha_matriculacion', 'ubicacion', 'm.ubicacion',
+    'bastidor', 'm.bastidor', 'matricula', 'm.matricula', 'codigo_ac', 'm.codigo_ac', 'inventario', '1',
+    'precio_venta', 'm.precio_venta', 'bloqueado', '(m.baja or m.sustituido_por is not null)',
+    'primera_vez', 'm.fecha_entrada', 'sincronizado_at', 'm.updated_at');
+begin
+  for c in select a.attname, format_type(a.atttypid, a.atttypmod) as tipo
+             from pg_attribute a where a.attrelid = 'public.ventas_bc_producto'::regclass and a.attnum > 0 and not a.attisdropped
+            order by a.attnum loop
+    expr := coalesce(mapa ->> c.attname, 'null');
+    lista := lista || case when lista = '' then '' else ', ' end || format('(%s)::%s as %I', expr, c.tipo, c.attname);
+  end loop;
+  execute 'create or replace view public.ventas_producto with (security_invoker = true) as '
+       || 'select p.* from public.ventas_bc_producto p union all select ' || lista || ' from public.ventas_vehiculo_manual m';
+end $$;
+
 -- Vehículos a la venta: nuevos y ocasión con inventario; alquiler si en HQ no está «Vendida»
 -- (cruce por código AC-XXX, bastidor o matrícula). Sin los ya comprometidos o vendidos en otra oportunidad.
 create view public.ventas_vehiculo_venta with (security_invoker = true) as
 select p.*, hq.codigo as hq_codigo, hq.estatus as hq_estatus, hq.fecha_entrada as hq_fecha_entrada,
        (select o.numero from public.ventas_oportunidad o join public.ventas_fase f on f.id = o.fase_id
          where o.vehiculo_bc_no = p.no and not o.anulada and (f.compromiso or f.tipo = 'ganada') limit 1) as comprometido_en
-  from public.ventas_bc_producto p
+  from public.ventas_producto p
   left join lateral (
     select h.* from public.ventas_hq_vehiculo h
      where (p.codigo_ac is not null and h.codigo = p.codigo_ac)
@@ -1204,7 +1267,8 @@ select p.*, hq.codigo as hq_codigo, hq.estatus as hq_estatus, hq.fecha_entrada a
         or (p.matricula is not null and h.matricula = p.matricula)
      limit 1) hq on true
  where not p.bloqueado
-   and (case when lower(coalesce(p.tipo, '')) = 'alquiler'
+   and (case when p.no like 'MAN-%' then true   -- alta manual: a la venta mientras no esté de baja (Jose 13/12/2026)
+             when lower(coalesce(p.tipo, '')) = 'alquiler'
              then hq.codigo is not null and lower(coalesce(hq.estatus, '')) <> 'vendida'
              else coalesce(p.inventario, 0) >= 1 end);
 
@@ -1291,13 +1355,13 @@ create or replace function public.ventas_vehiculo_antes()
 as $$
 declare p record;
 begin
-  select * into p from public.ventas_bc_producto x where x.no = new.vehiculo_bc_no;
+  select * into p from public.ventas_producto x where x.no = new.vehiculo_bc_no;
   if found then
     new.marca := p.marca; new.modelo := p.modelo; new.tipo := p.tipo; new.carroceria := p.carroceria;
     new.distribucion := p.distribucion; new.motor := p.motor; new.chasis := p.chasis; new.bastidor := p.bastidor;
     new.matricula := p.matricula; new.codigo_ac := p.codigo_ac;
   elsif tg_op = 'INSERT' then
-    raise exception 'El vehículo % no está en la copia de BC', new.vehiculo_bc_no;
+    raise exception 'El vehículo % no está entre los vehículos (BC o alta manual)', new.vehiculo_bc_no;
   end if;
   if tg_op = 'INSERT' and new.pagado_manual
      or tg_op = 'UPDATE' and new.pagado_manual is distinct from old.pagado_manual then
@@ -1343,7 +1407,7 @@ create or replace function public.ventas_vehiculo_asegurar(p_no text)
  set search_path to 'public'
 as $$
 begin
-  if p_no is null or not exists (select 1 from public.ventas_bc_producto where no = p_no) then return; end if;
+  if p_no is null or not exists (select 1 from public.ventas_producto where no = p_no) then return; end if;
   insert into public.ventas_vehiculo (vehiculo_bc_no) values (p_no)
   on conflict (vehiculo_bc_no) do update set vehiculo_bc_no = excluded.vehiculo_bc_no;
 end $$;
@@ -1382,8 +1446,8 @@ begin
     raise exception 'Los vehículos de una oportunidad no se borran: se marcan como descartados'; end if;
   select o.vehiculo_bc_no into v_elegido from public.ventas_oportunidad o where o.id = new.oportunidad_id;
   if tg_op = 'INSERT' then
-    if not exists (select 1 from public.ventas_bc_producto p where p.no = new.vehiculo_bc_no) then
-      raise exception 'El vehículo % no está en la copia de BC', new.vehiculo_bc_no; end if;
+    if not exists (select 1 from public.ventas_producto p where p.no = new.vehiculo_bc_no) then
+      raise exception 'El vehículo % no está entre los vehículos (BC o alta manual)', new.vehiculo_bc_no; end if;
     new.created_at := now();
     new.created_by := coalesce(public.ventas_email(), 'sistema');
   else
@@ -1412,7 +1476,7 @@ begin
     perform public.ventas_vehiculo_asegurar(new.vehiculo_bc_no);
     insert into public.ventas_historial (oportunidad_id, autor_email, campo, valor_nuevo)
     values (new.oportunidad_id, e, 'interes_vehiculo', new.vehiculo_bc_no || ' (' || new.estado || ')');
-    select * into p from public.ventas_bc_producto x where x.no = new.vehiculo_bc_no;
+    select * into p from public.ventas_producto x where x.no = new.vehiculo_bc_no;
     insert into public.ventas_oportunidad_catalogo (oportunidad_id, catalogo_id)
     select new.oportunidad_id, c.id from public.ventas_catalogo c
      where c.activo and (
@@ -1677,8 +1741,8 @@ select b.no,
        hq.codigo as hq_codigo, hq.estatus as hq_estatus, hq.fecha_entrada as hq_fecha_entrada,
        (hq.fecha_entrada + interval '23 months')::date as alquiler_optimo,
        (hq.fecha_entrada + interval '24 months')::date as alquiler_limite
-  from (select no from public.ventas_bc_producto union select vehiculo_bc_no from public.ventas_vehiculo) b
-  left join public.ventas_bc_producto p on p.no = b.no
+  from (select no from public.ventas_producto union select vehiculo_bc_no from public.ventas_vehiculo) b
+  left join public.ventas_producto p on p.no = b.no
   left join public.ventas_vehiculo v on v.vehiculo_bc_no = b.no
   left join lateral (
     select f.* from public.ventas_bc_factura_compra f
@@ -1713,25 +1777,28 @@ n as (
          when t = 'alquiler' and hq_fecha_entrada is not null and current_date >= alquiler_optimo then 2
          when t = 'nuevo' and primer_interes is not null and fecha_abono_total is null then 2
          when t = 'nuevo' and (factura_compra_vencimiento is not null or en_cetelem) then 3
-         when t = 'alquiler' and hq_fecha_entrada is not null then 3 end as nivel,
+         when t = 'alquiler' and hq_fecha_entrada is not null then 3
+         when t like 'gesti%' then 3 end as nivel,   -- Gestión de venta: 3.3, sin coste (Jose 13/12/2026)
     case when t in ('ocasión','ocasion') and pagado then 1
          when t = 'nuevo' and pagado then 2
          when t = 'alquiler' and hq_fecha_entrada is not null and current_date >= alquiler_optimo then 1
          when t = 'nuevo' and primer_interes is not null and fecha_abono_total is null then 2
          when t = 'nuevo' and (factura_compra_vencimiento is not null or en_cetelem) then 1
-         when t = 'alquiler' and hq_fecha_entrada is not null then 2 end as grupo
+         when t = 'alquiler' and hq_fecha_entrada is not null then 2
+         when t like 'gesti%' then 3 end as grupo
     from x)
 select n.*,
   case nivel * 10 + grupo
     when 11 then fecha_stock when 12 then fecha_stock
     when 21 then alquiler_optimo when 22 then coalesce(lp.fecha_limite_pago, primer_interes)
-    when 31 then factura_compra_vencimiento when 32 then alquiler_optimo end as fecha_clave,
+    when 31 then factura_compra_vencimiento when 32 then alquiler_optimo when 33 then fecha_stock end as fecha_clave,
   case nivel * 10 + grupo
     when 11 then 'Ocasión pagado' when 12 then 'Nuevo pagado'
     when 21 then case when current_date >= alquiler_limite then 'Alquiler: pasado de 2 años' else 'Alquiler: en su punto óptimo (23 meses)' end
     when 22 then 'Cetelem: generando intereses'
     when 31 then case when factura_compra_vencimiento is null then 'Cetelem: aún sin intereses' else 'Factura de compra sin vencer' end
     when 32 then 'Alquiler: menos de 23 meses'
+    when 33 then 'Gestión de venta (sin coste)'
     else case when t like 'gesti%' then 'Gestión de venta' when t = 'nuevo' then 'Nuevo sin factura de compra ni Cetelem'
               when t in ('ocasión','ocasion') then 'Ocasión sin marcar como pagado'
               when t = 'alquiler' then 'Alquiler sin fecha de entrada en HQ' else 'Sin datos para clasificar' end end as motivo,
@@ -1944,7 +2011,7 @@ begin
   if exists (select 1 from public.ventas_oportunidad o join public.ventas_fase f on f.id = o.fase_id
               where o.id = p_oportunidad and (f.compromiso or f.tipo = 'ganada')) then
     raise exception 'En Compromiso o Ganada el vehículo no se puede quitar: elige otro (con motivo)'; end if;
-  select public.ventas_modelo_de(p.marca, p.modelo) into v_derivado from public.ventas_bc_producto p where p.no = v_no;
+  select public.ventas_modelo_de(p.marca, p.modelo) into v_derivado from public.ventas_producto p where p.no = v_no;
   update public.ventas_oportunidad
      set vehiculo_bc_no = null,
          vehiculo_modelo_id = case when vehiculo_modelo_id is not distinct from v_derivado then null else vehiculo_modelo_id end
@@ -1966,5 +2033,201 @@ grant execute on function public.ventas_modelo_de(text, text), public.ventas_mod
   to authenticated;
 
 -- Fin de la sección 14
+
+-- ----------------------------------------------------------------------
+-- 15. VEHÍCULOS DADOS DE ALTA A MANO (Jose 13/12/2026)
+-- Tabla ventas_vehiculo_manual (sección 12) y vista ventas_producto (BC + manuales, mismas columnas que la copia de
+-- BC). Todo el CRM lee los vehículos de ventas_producto. Los dan de alta todos los roles del CRM; editan quien lo dio
+-- de alta, admin y gestores; nunca se borran (baja con motivo). Si luego llega de BC el mismo vehículo (bastidor,
+-- matrícula o código AC), aparece en ventas_vehiculo_manual_coincide y un admin o gestor lo pasa a BC.
+-- ----------------------------------------------------------------------
+
+create or replace function public.ventas_vehiculo_manual_antes()
+ returns trigger
+ language plpgsql
+ security definer
+ set search_path to 'public'
+as $$
+declare v_tipo text; v_otro text;
+begin
+  if tg_op = 'DELETE' then
+    raise exception 'Los vehículos dados de alta a mano no se borran: dalo de baja con un motivo'; end if;
+  new.marca := nullif(trim(new.marca), ''); new.modelo := nullif(trim(new.modelo), '');
+  new.bastidor := nullif(upper(trim(new.bastidor)), ''); new.matricula := nullif(upper(trim(new.matricula)), '');
+  new.codigo_ac := nullif(upper(trim(new.codigo_ac)), '');
+  if new.marca is null or new.modelo is null then raise exception 'Faltan la marca o el modelo'; end if;
+  if new.bastidor is null and new.matricula is null then raise exception 'Indica el bastidor o la matrícula'; end if;
+  select c.nombre into v_tipo from public.ventas_catalogo c
+   where c.lista = 'estado_vehiculo' and public.ventas_clave(c.nombre) = public.ventas_clave(new.tipo);
+  if v_tipo is null then raise exception 'Tipo «%» no válido: Nuevo, Alquiler, Ocasión o Gestión de venta', new.tipo; end if;
+  new.tipo := v_tipo;
+  if public.ventas_clave(v_tipo) like 'GESTION%' and new.propietario_ficha_id is null then
+    raise exception 'Gestión de venta: indica el propietario (ficha del CRM)'; end if;
+  if tg_op = 'UPDATE' then
+    new.no := old.no;
+    -- «Sustituido por BC» solo lo pone ventas_vehiculo_pasar_a_bc
+    if (new.sustituido_por is distinct from old.sustituido_por or new.sustituido_at is distinct from old.sustituido_at)
+       and coalesce(current_setting('ventas.pasar_bc', true), '') <> '1' then
+      raise exception 'Para pasar el vehículo a BC usa «Pasar a BC»'; end if;
+  end if;
+  -- Baja: motivo obligatorio; quién y cuándo
+  if new.baja and (tg_op = 'INSERT' or not old.baja) then
+    if coalesce(trim(new.baja_motivo), '') = '' then raise exception 'Para dar de baja el vehículo indica el motivo'; end if;
+    new.baja_at := now(); new.baja_por := coalesce(public.ventas_email(), 'sistema');
+  elsif not new.baja then
+    new.baja_at := null; new.baja_por := null;
+  end if;
+  -- Duplicados: mismo bastidor o matrícula en BC, en HQ o en otro manual activo
+  if not new.baja and new.sustituido_por is null
+     and (tg_op = 'INSERT' or new.bastidor is distinct from old.bastidor or new.matricula is distinct from old.matricula
+          or (old.baja and not new.baja)) then
+    select 'BC ' || p.no || ' (' || coalesce(p.marca, '') || ' ' || coalesce(p.modelo, '') || ')' into v_otro
+      from public.ventas_bc_producto p
+     where (new.bastidor is not null and public.ventas_norm(p.bastidor) = public.ventas_norm(new.bastidor))
+        or (new.matricula is not null and public.ventas_norm(p.matricula) = public.ventas_norm(new.matricula)) limit 1;
+    if v_otro is null then
+      select 'HQ ' || h.codigo || ' (' || coalesce(h.marca, '') || ' ' || coalesce(h.modelo, '') || ')' into v_otro
+        from public.ventas_hq_vehiculo h
+       where (new.bastidor is not null and public.ventas_norm(h.bastidor) = public.ventas_norm(new.bastidor))
+          or (new.matricula is not null and public.ventas_norm(h.matricula) = public.ventas_norm(new.matricula)) limit 1;
+    end if;
+    if v_otro is null then
+      select m.no || ' (' || m.marca || ' ' || m.modelo || ')' into v_otro
+        from public.ventas_vehiculo_manual m
+       where m.no <> coalesce(new.no, '') and not m.baja and m.sustituido_por is null
+         and ((new.bastidor is not null and public.ventas_norm(m.bastidor) = public.ventas_norm(new.bastidor))
+           or (new.matricula is not null and public.ventas_norm(m.matricula) = public.ventas_norm(new.matricula))) limit 1;
+    end if;
+    if v_otro is not null then
+      raise exception 'Ese vehículo ya existe (mismo bastidor o matrícula): %', v_otro; end if;
+  end if;
+  return new;
+end $$;
+
+create or replace function public.ventas_vehiculo_manual_traza()
+ returns trigger
+ language plpgsql
+ security definer
+ set search_path to 'public'
+as $$
+declare e text := coalesce(public.ventas_email(), 'sistema'); o jsonb; n jsonb; c text;
+begin
+  if tg_op = 'INSERT' then
+    insert into public.ventas_vehiculo_historial (vehiculo_bc_no, autor_email, campo, valor_nuevo)
+    values (new.no, e, 'alta_manual', new.tipo || ' · ' || new.marca || ' ' || new.modelo);
+    return null;
+  end if;
+  o := to_jsonb(old); n := to_jsonb(new);
+  foreach c in array array['tipo','marca','modelo','carroceria','distribucion','chasis','bastidor','matricula','codigo_ac',
+    'kilometros','fecha_matriculacion','ubicacion','precio_venta','temporada','fecha_entrada','propietario_ficha_id','nota',
+    'baja','baja_motivo','sustituido_por'] loop
+    if o -> c is distinct from n -> c then
+      insert into public.ventas_vehiculo_historial (vehiculo_bc_no, autor_email, campo, valor_anterior, valor_nuevo)
+      values (new.no, e, c, o ->> c, n ->> c);
+    end if;
+  end loop;
+  return null;
+end $$;
+
+drop trigger if exists ventas_veh_manual_antes on public.ventas_vehiculo_manual;
+create trigger ventas_veh_manual_antes before insert or update or delete on public.ventas_vehiculo_manual
+  for each row execute function public.ventas_vehiculo_manual_antes();
+drop trigger if exists ventas_veh_manual_sello on public.ventas_vehiculo_manual;
+create trigger ventas_veh_manual_sello before insert or update on public.ventas_vehiculo_manual
+  for each row execute function public.ventas_sello();
+drop trigger if exists ventas_veh_manual_traza on public.ventas_vehiculo_manual;
+create trigger ventas_veh_manual_traza after insert or update on public.ventas_vehiculo_manual
+  for each row execute function public.ventas_vehiculo_manual_traza();
+
+-- Manuales que ya han llegado de BC (mismo bastidor, matrícula o código AC): para «Pasar a BC»
+create or replace view public.ventas_vehiculo_manual_coincide with (security_invoker = true) as
+select m.no, m.tipo, m.marca, m.modelo, m.bastidor, m.matricula, m.codigo_ac,
+       p.no as bc_no, p.marca as bc_marca, p.modelo as bc_modelo, p.tipo as bc_tipo, p.bastidor as bc_bastidor,
+       p.matricula as bc_matricula,
+       case when public.ventas_norm(p.bastidor) = public.ventas_norm(m.bastidor) then 'bastidor'
+            when public.ventas_norm(p.matricula) = public.ventas_norm(m.matricula) then 'matrícula'
+            else 'código AC' end as coincide_por
+  from public.ventas_vehiculo_manual m
+  join public.ventas_bc_producto p
+    on (m.bastidor is not null and public.ventas_norm(p.bastidor) = public.ventas_norm(m.bastidor))
+    or (m.matricula is not null and public.ventas_norm(p.matricula) = public.ventas_norm(m.matricula))
+    or (m.codigo_ac is not null and public.ventas_norm(p.codigo_ac) = public.ventas_norm(m.codigo_ac))
+ where not m.baja and m.sustituido_por is null;
+
+-- Pasa un vehículo manual a su vehículo de BC: oportunidades (elegido, con motivo), intereses y ofertas pasan al de
+-- BC; el manual queda «sustituido» (sale del stock) y descartado en las oportunidades, sin borrar nada. Solo admin y
+-- gestores (Jose 13/12/2026).
+create or replace function public.ventas_vehiculo_pasar_a_bc(p_manual text, p_bc text)
+ returns integer
+ language plpgsql
+ security definer
+ set search_path to 'public'
+as $$
+declare m record; r record; n integer := 0;
+begin
+  if (select public.mi_rol()) is distinct from 'admin' and not public.ventas_es_gestor() then
+    raise exception 'Solo un administrador o un gestor del CRM puede pasar un vehículo a BC'; end if;
+  select * into m from public.ventas_vehiculo_manual where no = p_manual;
+  if not found then raise exception 'El vehículo % no existe', p_manual; end if;
+  if m.sustituido_por is not null then raise exception 'El vehículo % ya se pasó a BC %', p_manual, m.sustituido_por; end if;
+  if not exists (select 1 from public.ventas_bc_producto where no = p_bc) then
+    raise exception 'El vehículo % no está en la copia de BC', p_bc; end if;
+  perform set_config('ventas.motivo_vehiculo', 'Alta manual ' || p_manual || ' pasada a BC ' || p_bc, true);
+  perform set_config('ventas.pasar_bc', '1', true);
+  -- 1. Oportunidades con el manual elegido: pasan al de BC (el manual queda descartado)
+  for r in select id from public.ventas_oportunidad where vehiculo_bc_no = p_manual loop
+    update public.ventas_oportunidad set vehiculo_bc_no = p_bc where id = r.id;
+    n := n + 1;
+  end loop;
+  -- 2. Intereses: el de BC entra con el mismo estado; el manual queda descartado
+  for r in select * from public.ventas_oportunidad_vehiculo where vehiculo_bc_no = p_manual and estado <> 'elegido' loop
+    if not exists (select 1 from public.ventas_oportunidad_vehiculo x where x.oportunidad_id = r.oportunidad_id and x.vehiculo_bc_no = p_bc) then
+      insert into public.ventas_oportunidad_vehiculo (oportunidad_id, vehiculo_bc_no, estado) values (r.oportunidad_id, p_bc, r.estado);
+    end if;
+    if r.estado <> 'descartado' then
+      update public.ventas_oportunidad_vehiculo set estado = 'descartado'
+       where oportunidad_id = r.oportunidad_id and vehiculo_bc_no = p_manual;
+    end if;
+    n := n + 1;
+  end loop;
+  -- 3. Ofertas
+  update public.ventas_oferta set vehiculo_bc_no = p_bc where vehiculo_bc_no = p_manual;
+  -- 4. Entrada en stock y nota del CRM, si el de BC no las tiene
+  perform public.ventas_vehiculo_asegurar(p_bc);
+  update public.ventas_vehiculo b
+     set fecha_stock = coalesce(b.fecha_stock, (select v.fecha_stock from public.ventas_vehiculo v where v.vehiculo_bc_no = p_manual), m.fecha_entrada),
+         nota = coalesce(b.nota, (select v.nota from public.ventas_vehiculo v where v.vehiculo_bc_no = p_manual), m.nota)
+   where b.vehiculo_bc_no = p_bc;
+  -- 5. El manual queda sustituido (sale del stock)
+  update public.ventas_vehiculo_manual
+     set sustituido_por = p_bc, sustituido_at = now(), sustituido_quien = coalesce(public.ventas_email(), 'sistema')
+   where no = p_manual;
+  perform set_config('ventas.pasar_bc', '', true);
+  perform set_config('ventas.motivo_vehiculo', '', true);
+  return n;
+end $$;
+
+alter table public.ventas_vehiculo_manual enable row level security;
+drop policy if exists "ventas_vehiculo_manual leer" on public.ventas_vehiculo_manual;
+create policy "ventas_vehiculo_manual leer" on public.ventas_vehiculo_manual for select to authenticated
+  using ((select public.mi_rol()) in ('admin','comercial') or (select public.ventas_es_gestor()));
+drop policy if exists "ventas_vehiculo_manual crear" on public.ventas_vehiculo_manual;
+create policy "ventas_vehiculo_manual crear" on public.ventas_vehiculo_manual for insert to authenticated
+  with check ((select public.mi_rol()) in ('admin','comercial') or (select public.ventas_es_gestor()));
+drop policy if exists "ventas_vehiculo_manual editar" on public.ventas_vehiculo_manual;
+create policy "ventas_vehiculo_manual editar" on public.ventas_vehiculo_manual for update to authenticated
+  using ((select public.mi_rol()) = 'admin' or (select public.ventas_es_gestor())
+         or ((select public.mi_rol()) = 'comercial' and created_by = (select public.ventas_email())))
+  with check ((select public.mi_rol()) = 'admin' or (select public.ventas_es_gestor())
+         or ((select public.mi_rol()) = 'comercial' and created_by = (select public.ventas_email())));
+-- Sin policy de borrado: no se borran
+
+revoke all on public.ventas_vehiculo_manual, public.ventas_producto, public.ventas_vehiculo_manual_coincide from anon;
+revoke all on sequence public.ventas_vehiculo_manual_seq from anon;
+grant usage on sequence public.ventas_vehiculo_manual_seq to authenticated;
+revoke execute on function public.ventas_vehiculo_pasar_a_bc(text, text) from anon, public;
+grant execute on function public.ventas_vehiculo_pasar_a_bc(text, text) to authenticated;
+
+-- Fin de la sección 15
 
 -- Fin del bloque 1 y del bloque 2 (stock)
