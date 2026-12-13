@@ -1268,7 +1268,7 @@
         h(Chip, { c: "gris" }, String(activos.length))),
       abierto ? h("div", { style: { display: "flex", flexDirection: "column", gap: "8px", marginTop: "8px" } },
         h("div", { style: { fontSize: "12px", color: T.inkSoft } }, "Son los modelos que se marcan en «Interés del cliente». Los nuevos de BC entran solos (marca y modelo, sin repetir); alquiler y ocasión no, porque son unidades concretas. Añade a mano los que aún no están en stock (pedidos o sin pedir). Los obsoletos o con errores se desactivan; si hay un duplicado mal escrito, fusiónalo con el bueno. Nunca se borran."),
-        sinMarca.length ? h(Aviso, { T, tipo: "error" }, "Marcas de vehículos nuevos de BC que no están en la lista de marcas (sus modelos no entran): " + sinMarca.join(", ")) : null,
+        sinMarca.length ? h(Aviso, { T, tipo: "error" }, "Marcas de vehículos nuevos de BC que no han podido entrar en la lista de marcas: " + sinMarca.join(", ")) : null,
         err ? h(Aviso, { T, tipo: "error" }, err) : null, ok ? h(Aviso, { T }, ok) : null,
         puede ? h("div", { "data-ventas-modelo-alta": "1", style: { display: "flex", flexWrap: "wrap", gap: "6px", alignItems: "flex-end" } },
           h("div", { style: { width: "170px" } }, h(Lbl, { T }, "Marca"), h(Sel, { T, value: nuevo.marca_id, vacioTxt: "Marca…", onChange: (v) => setNuevo({ ...nuevo, marca_id: v }), options: cat.ops("marca") })),
