@@ -347,7 +347,7 @@
           h("span", { style: { fontSize: "12px", color: T.inkSoft } }, "Resultado de:"), selPeq(mesRes, setMesRes, mesesOpc, "res"),
           h("span", { style: { fontSize: "12px", color: T.inkSoft } }, "Planificado de:"), selPeq(mesPlan, setMesPlan, mesesOpc, "plan")),
         errObj ? h("div", { style: { fontSize: "12.5px", color: T.warn } }, "No se pudieron leer los objetivos (" + errObj + "). ¿Está ejecutado el script 05 en esta base de datos?")
-          : !filas.length ? h("div", { style: { fontSize: "12.5px", color: T.inkSoft } }, "Sin objetivos para la temporada " + tempTxt(temp) + ". Se cargan en la tabla ventas_objetivo (plantilla: sql/ventas_objetivos_plantilla.sql).")
+          : !filas.length ? h("div", { style: { fontSize: "12.5px", color: T.inkSoft } }, "Sin objetivos para la temporada " + tempTxt(temp) + ". Los fija el gerente en la pestaña Objetivos.")
             : h("table", { style: { borderCollapse: "collapse", width: "100%", fontSize: "13px" } },
               h("thead", null, h("tr", null, th("Tipo de vehículo", "left"), th("Planificados temporada"), th("Conseguidos temporada"), th(temp === tHoy ? "Saldo hasta hoy" : "Saldo temporada"), th("Saldo " + MESES[Number(mesHoy.slice(5, 7)) - 1]), th("Resultado " + nombreMes(mesRes).split(" ")[0]), th("Planificados " + nombreMes(mesPlan).split(" ")[0]))),
               h("tbody", null, filas.map((f) => fila(f)), filas.length > 1 ? fila(tot, true) : null)),
@@ -399,6 +399,7 @@
     const [vista, setVista] = useState(() => lsGet("vista", "agenda"));
     const [filtro, setFiltro] = useState({ resp: "", centro: "", fase: "" }); // se lee por usuario al entrar (Jose 14/12/2026)
     const [personas, setPersonas] = useState([]);
+    const [fijaObj, setFijaObj] = useState(false);
     const [texto, setTexto] = useState("");
     const [alta, setAlta] = useState(false);
     const [abierta, setAbierta] = useState(null);
@@ -428,9 +429,10 @@
           if (!r) { try { r = await q(sb().rpc("mi_rol")); } catch (e) { r = null; } }
           let g = false; try { g = !!(await q(sb().rpc("ventas_es_gestor"))); } catch (e) { g = false; }
           const c = await cargarCatalogos();
+          let fo = false; try { fo = !!(await q(sb().rpc("ventas_fija_objetivos"))); } catch (e) { fo = false; } // script 29
           let pe = []; try { pe = (await q(sb().rpc("ventas_responsables"))) || []; } catch (e) { pe = []; } // script 28
           if (!vivo) return;
-          setYo(email); setRol(r); setGestor(g); setCat(c); setPersonas(pe);
+          setYo(email); setRol(r); setGestor(g); setCat(c); setPersonas(pe); setFijaObj(fo);
           setFiltro(lsGet("filtro:" + email, { resp: "", centro: "", fase: "" }));
           await recargar();
         } catch (e) { if (vivo) setErr("No se pudo abrir el CRM de ventas: " + errTxt(e)); }
@@ -442,7 +444,7 @@
     useEffect(() => { if (yo) lsSet("filtro:" + yo, filtro); }, [filtro, yo]);
 
     const recargarCat = async () => setCat(await cargarCatalogos());
-    const ctx = { T, F, cat, yo, rol, gestor, ops, personas, recargar, st, stErr, recargarStock, recargarCat };
+    const ctx = { T, F, cat, yo, rol, gestor, fijaObj, ops, personas, recargar, st, stErr, recargarStock, recargarCat };
     const responsables = useMemo(() => [...new Set([yo, ...personas.map((p) => p.email), ...ops.map((o) => o.responsable_email)].filter(Boolean))].sort(), [ops, yo, personas]);
     const filtradas = useMemo(() => ops.filter((o) =>
       (!filtro.resp || (filtro.resp === "__yo" ? o.responsable_email === yo : o.responsable_email === filtro.resp)) &&
@@ -468,10 +470,10 @@
     return h("div", { style: { fontFamily: F.body, color: T.ink } },
       h("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px", marginBottom: "10px" } },
         h("div", { style: { fontSize: "18px", fontWeight: 800, marginRight: "4px", borderLeft: `4px solid ${MARCA.principal}`, paddingLeft: "8px" } }, "Ventas"),
-        h("div", { role: "tablist", style: { display: "flex", gap: "4px" } }, tabBtn("agenda", "Agenda"), tabBtn("buscar", "Buscar"), tabBtn("stock", "Stock"), tabBtn("vendidos", "Vendidos")),
-        h("div", { style: { flex: "1 1 200px", minWidth: "160px" } }, h(Txt, { T, value: texto, onChange: setTexto, placeholder: vista === "buscar" ? "Buscar: nombre, teléfono, correo, modelo, nº…" : "Filtrar…" })),
-        filtroSel(filtro.resp, "Responsable: todos", (v) => setFiltro({ ...filtro, resp: v || "" }), [["__yo", "Mías"], ...responsables.map((e) => [e, nomPersona(personas, e)])]),
-        filtroSel(filtro.centro, "Centro: todos", (v) => setFiltro({ ...filtro, centro: v || "" }), cat.ops("centro")),
+        h("div", { role: "tablist", style: { display: "flex", gap: "4px" } }, tabBtn("agenda", "Agenda"), tabBtn("buscar", "Buscar"), tabBtn("stock", "Stock"), tabBtn("vendidos", "Vendidos"), tabBtn("objetivos", "Objetivos")),
+        vista === "objetivos" ? h("div", { style: { flex: 1 } }) : h("div", { style: { flex: "1 1 200px", minWidth: "160px" } }, h(Txt, { T, value: texto, onChange: setTexto, placeholder: vista === "buscar" ? "Buscar: nombre, teléfono, correo, modelo, nº…" : "Filtrar…" })),
+        vista === "objetivos" ? null : filtroSel(filtro.resp, "Responsable: todos", (v) => setFiltro({ ...filtro, resp: v || "" }), [["__yo", "Mías"], ...responsables.map((e) => [e, nomPersona(personas, e)])]),
+        vista === "objetivos" ? null : filtroSel(filtro.centro, "Centro: todos", (v) => setFiltro({ ...filtro, centro: v || "" }), cat.ops("centro")),
         vista === "buscar" ? filtroSel(filtro.fase, "Fase: todas", (v) => setFiltro({ ...filtro, fase: v || "" }), cat.fases.map((f) => [f.id, f.nombre])) : null,
         h("button", { "data-ventas-nueva": "1", onClick: () => setAlta({}), style: btn(T, "p") }, "+ Nueva oportunidad")),
       err ? h("div", { style: { marginBottom: "10px" } }, h(Aviso, { T, tipo: "error" }, err)) : null,
@@ -485,6 +487,7 @@
           h(CerradasTemporada, { ctx, opsFiltro: filtradas, onAbrir: setAbierta }))
         : vista === "stock" ? h(StockPantalla, { ctx, onAbrir: setAbierta, onNueva: (no) => setAlta({ veh: no }) })
         : vista === "vendidos" ? h(Vendidos, { ctx, onAbrir: setAbierta })
+        : vista === "objetivos" ? h(Objetivos, { ctx, objetivos, onGuardado: recargar })
         : h("section", { style: { ...caja(T), padding: 0, overflow: "hidden" } },
           h("div", { style: { padding: "6px 10px", fontSize: "12px", color: T.inkSoft } }, filtradas.length + " oportunidades (no se muestran las anuladas)"),
           filtradas.slice(0, 300).map((o) => h(FilaOp, { key: o.id, ctx, o, onAbrir: setAbierta, onActividad: setActDe })),
@@ -1325,6 +1328,152 @@
   }
 
   // Vehículos comprometidos o vendidos: para analizar su proceso de venta
+  // ================= pantalla Objetivos (Jose 14/12/2026) =================
+  // Nº de compromisos por mes y tipo de vehículo, de toda la empresa (centro y comercial: pendiente de decisión).
+  // Ven todos; cambian solo el gerente, el responsable del CRM y admin (ventas_fija_objetivos, script 29).
+  // Se edita en la tabla o se sube un Excel con la misma forma; las dos cosas guardan con ventas_objetivos_guardar.
+  function Objetivos({ ctx, objetivos, onGuardado }) {
+    const { T, cat, fijaObj } = ctx;
+    const [temp, setTemp] = useState(() => tempDe(hoyISO()));
+    const [borrador, setBorrador] = useState({});   // clave mes|tipo → unidades (texto) cambiadas sin guardar
+    const [msg, setMsg] = useState(""); const [err, setErr] = useState(""); const [ocupado, setOcupado] = useState(false);
+    const [hist, setHist] = useState([]);
+    const fileRef = useRef(null);
+    const tipos = cat.ops("estado_vehiculo");
+    const meses = mesesTemp(temp);
+    const k = (mes, t) => mes + "|" + t;
+    const base = useMemo(() => {
+      const r = {};
+      for (const o of objetivos || []) if (o.centro_id == null && !o.responsable_email) r[k(String(o.mes).slice(0, 10), o.tipo_vehiculo_id)] = o.unidades;
+      return r;
+    }, [objetivos]);
+    const valor = (mes, t) => (k(mes, t) in borrador ? borrador[k(mes, t)] : base[k(mes, t)] != null ? String(base[k(mes, t)]) : "");
+    // Cambia si el número es distinto del guardado (un 0 o vacío en una casilla sin objetivo no es cambio)
+    const cambiada = (mes, t) => { if (!(k(mes, t) in borrador)) return false; const v = String(borrador[k(mes, t)]).trim(), b = base[k(mes, t)];
+      return b == null ? v !== "" && Number(v) !== 0 : v === "" || Number(v) !== Number(b); };
+    const nCambios = Object.keys(borrador).filter((x) => { const [m, t] = x.split("|"); return cambiada(m, t); }).length;
+    const num = (v) => (v === "" || v == null ? 0 : Number(v) || 0);
+
+    async function cargarHist() {
+      try { setHist(await q(sb().from("ventas_objetivo_historial").select("*").order("fecha", { ascending: false }).limit(30))); } catch (e) { setHist([]); }
+    }
+    useEffect(() => { cargarHist(); }, []);
+    useEffect(() => { setBorrador({}); setMsg(""); setErr(""); }, [temp]);
+
+    const poner = (mes, t, v) => { setMsg(""); setBorrador((b) => ({ ...b, [k(mes, t)]: v })); };
+    function copiarAnterior() {
+      const nb = { ...borrador }; let n = 0;
+      for (const mes of meses) for (const [t] of tipos) {
+        const ant = base[k(mesISO(Number(mes.slice(0, 4)) - 1, Number(mes.slice(5, 7)) - 1), t)];
+        if (ant != null) { nb[k(mes, t)] = String(ant); n++; }
+      }
+      setBorrador(nb); setMsg(n ? "Copiados los valores de " + tempTxt(temp - 1) + ". Revisa y pulsa Guardar." : "La temporada " + tempTxt(temp - 1) + " no tiene objetivos.");
+    }
+    async function guardar() {
+      setErr(""); setMsg("");
+      const filas = [];
+      for (const x of Object.keys(borrador)) {
+        const [mes, t] = x.split("|"); if (!cambiada(mes, t)) continue;
+        const v = String(borrador[x]).trim() === "" ? "0" : String(borrador[x]).trim();
+        if (!/^\d+$/.test(v)) return setErr("En " + nombreMes(mes) + " hay un valor que no es un número entero: «" + borrador[x] + "».");
+        filas.push({ mes, tipo_vehiculo_id: Number(t), unidades: Number(v) });
+      }
+      if (!filas.length) return setMsg("No hay cambios que guardar.");
+      setOcupado(true);
+      try {
+        const n = await q(sb().rpc("ventas_objetivos_guardar", { p_filas: filas }));
+        setBorrador({}); await onGuardado(); await cargarHist();
+        setMsg("Guardado: " + n + " casilla" + (n === 1 ? "" : "s") + " cambiada" + (n === 1 ? "" : "s") + ".");
+      } catch (e) { setErr(errTxt(e)); }
+      setOcupado(false);
+    }
+    // Excel: una hoja con «Mes» (AAAA-MM) y una columna por tipo de vehículo
+    function descargar() {
+      if (!window.XLSX) return setErr("Falta la librería XLSX (la carga el cockpit).");
+      const filas = [["Mes", ...tipos.map(([, n]) => n)], ...meses.map((mes) => [mes.slice(0, 7), ...tipos.map(([t]) => num(valor(mes, t)))])];
+      const ws = window.XLSX.utils.aoa_to_sheet(filas); ws["!cols"] = [{ wch: 10 }, ...tipos.map(() => ({ wch: 16 }))];
+      const wb = window.XLSX.utils.book_new(); window.XLSX.utils.book_append_sheet(wb, ws, "Objetivos " + tempTxt(temp).replace("/", "-"));
+      window.XLSX.writeFile(wb, "objetivos_ventas_" + tempTxt(temp).replace("/", "-") + ".xlsx");
+    }
+    async function subir(file) {
+      setErr(""); setMsg("");
+      try {
+        if (!window.XLSX) throw new Error("Falta la librería XLSX (la carga el cockpit).");
+        const wb = window.XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: "array" });
+        const filas = window.XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: null });
+        if (!filas.length) throw new Error("El Excel está vacío.");
+        const nrm = (s) => norm(String(s == null ? "" : s).trim());
+        const cab = filas[0].map(nrm);
+        if (cab[0] !== "mes") throw new Error("La primera columna debe llamarse «Mes». Descarga la plantilla y rellénala.");
+        const col = {}; tipos.forEach(([t, n]) => { const i = cab.indexOf(nrm(n)); if (i > 0) col[t] = i; });
+        if (!Object.keys(col).length) throw new Error("No encuentro ninguna columna de tipo de vehículo (" + tipos.map(([, n]) => n).join(", ") + ").");
+        const nb = { ...borrador }; const fuera = []; const malos = [];
+        for (const f of filas.slice(1)) {
+          if (!f || f[0] == null || String(f[0]).trim() === "") continue;
+          let mes = null; const v0 = f[0];
+          if (typeof v0 === "number") { const d = window.XLSX.SSF.parse_date_code(v0); if (d) mes = d.y + "-" + pad(d.m) + "-01"; }
+          else { const m = String(v0).trim().match(/^(\d{4})[-\/](\d{1,2})/) || String(v0).trim().match(/^(\d{1,2})[-\/](\d{4})/); if (m) mes = m[1].length === 4 ? m[1] + "-" + pad(m[2]) + "-01" : m[2] + "-" + pad(m[1]) + "-01"; }
+          if (!mes) { malos.push(String(v0)); continue; }
+          if (!meses.includes(mes)) { fuera.push(mes.slice(0, 7)); continue; }
+          for (const [t, i] of Object.entries(col)) {
+            const v = f[i] == null ? "" : String(f[i]).trim();
+            if (v !== "" && !/^\d+$/.test(v)) { malos.push(mes.slice(0, 7) + ": «" + v + "»"); continue; }
+            nb[k(mes, t)] = v === "" ? "0" : v;
+          }
+        }
+        setBorrador(nb);
+        const avisos = [];
+        if (fuera.length) avisos.push("Meses fuera de la temporada " + tempTxt(temp) + " (no se cargan): " + fuera.join(", "));
+        if (malos.length) avisos.push("Valores no válidos (no se cargan): " + malos.slice(0, 8).join(", ") + (malos.length > 8 ? "…" : ""));
+        setMsg("Excel leído. Las casillas que cambian están marcadas en naranja: revisa y pulsa Guardar." + (avisos.length ? " " + avisos.join(". ") + "." : ""));
+      } catch (e) { setErr(errTxt(e)); }
+      if (fileRef.current) fileRef.current.value = "";
+    }
+
+    const nomTipo = (t) => (tipos.find(([id]) => String(id) === String(t)) || [null, "?"])[1];
+    const th = (txt, extra) => h("th", { style: { textAlign: extra === "l" ? "left" : "right", fontSize: "11.5px", color: T.inkSoft, padding: "6px 8px", borderBottom: `1px solid ${T.border}`, textTransform: "uppercase", letterSpacing: "0.04em" } }, txt);
+    const td = (cont, extra) => h("td", { style: { padding: "3px 8px", borderBottom: `1px solid ${T.border}`, textAlign: "right", fontWeight: extra ? 700 : 400 } }, cont);
+    const totTipo = (t) => meses.reduce((s, mes) => s + num(valor(mes, t)), 0);
+    const totMes = (mes) => tipos.reduce((s, [t]) => s + num(valor(mes, t)), 0);
+    return h("div", { "data-ventas-objetivos-pantalla": "1", style: { display: "flex", flexDirection: "column", gap: "10px" } },
+      h("section", { style: caja(T) },
+        h(Titulo, { T, extra: h("div", { style: { display: "flex", alignItems: "center", gap: "6px" } },
+          h("button", { onClick: () => setTemp(temp - 1), style: btn(T), "aria-label": "Temporada anterior" }, "←"),
+          h("div", { style: { fontWeight: 800, fontSize: "16px", minWidth: "80px", textAlign: "center" } }, tempTxt(temp)),
+          h("button", { onClick: () => setTemp(temp + 1), style: btn(T), "aria-label": "Temporada siguiente" }, "→")) },
+          "Objetivos de compromisos · toda la empresa"),
+        h("div", { style: { fontSize: "12.5px", color: T.inkSoft, marginBottom: "10px" } },
+          "Nº de compromisos de compra por mes y tipo de vehículo. Temporada del 1 de septiembre al 31 de agosto. ",
+          fijaObj ? "Escribe los números y pulsa Guardar, o sube un Excel con la plantilla." : "Solo el gerente y el responsable del CRM pueden cambiarlos."),
+        h("div", { style: { overflowX: "auto" } },
+          h("table", { style: { borderCollapse: "collapse", width: "100%", fontSize: "13.5px" } },
+            h("thead", null, h("tr", null, th("Mes", "l"), ...tipos.map(([, n]) => th(n)), th("Total"))),
+            h("tbody", null,
+              meses.map((mes) => h("tr", { key: mes },
+                h("td", { style: { padding: "3px 8px", borderBottom: `1px solid ${T.border}`, textTransform: "capitalize", whiteSpace: "nowrap" } }, nombreMes(mes)),
+                ...tipos.map(([t]) => td(fijaObj
+                  ? h("input", { "data-ventas-obj": mes + "|" + t, inputMode: "numeric", value: valor(mes, t), disabled: ocupado, onChange: (e) => poner(mes, t, e.target.value.replace(/[^\d]/g, "")),
+                      style: { ...inp(T), width: "72px", textAlign: "right", padding: "5px 8px", background: cambiada(mes, t) ? CH.ambar.bg : T.surface, borderColor: cambiada(mes, t) ? CH.ambar.bd : T.borderHi } })
+                  : (valor(mes, t) === "" ? h("span", { style: { color: T.inkFaint } }, "—") : valor(mes, t)))),
+                td(totMes(mes), true))),
+              h("tr", null, h("td", { style: { padding: "6px 8px", fontWeight: 800 } }, "Total temporada"), ...tipos.map(([t]) => td(totTipo(t), true)), td(meses.reduce((s, mes) => s + totMes(mes), 0), true))))),
+        h("div", { style: { display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "12px", alignItems: "center" } },
+          fijaObj ? h("button", { "data-ventas-obj-guardar": "1", onClick: guardar, disabled: ocupado || !nCambios, style: { ...btn(T, "p"), opacity: nCambios ? 1 : 0.5 } }, ocupado ? "Guardando…" : "Guardar" + (nCambios ? " (" + nCambios + ")" : "")) : null,
+          fijaObj && nCambios ? h("button", { onClick: () => { setBorrador({}); setMsg(""); }, disabled: ocupado, style: btn(T) }, "Descartar cambios") : null,
+          fijaObj ? h("button", { onClick: copiarAnterior, disabled: ocupado, style: btn(T) }, "Copiar temporada anterior") : null,
+          h("button", { onClick: descargar, style: btn(T) }, fijaObj ? "Descargar plantilla Excel" : "Descargar Excel"),
+          fijaObj ? h("label", { style: { ...btn(T), cursor: "pointer" } }, "Subir Excel",
+            h("input", { ref: fileRef, type: "file", accept: ".xlsx,.xls", style: { display: "none" }, onChange: (e) => e.target.files[0] && subir(e.target.files[0]) })) : null),
+        msg ? h("div", { style: { marginTop: "10px" } }, h(Aviso, { T }, msg)) : null,
+        err ? h("div", { style: { marginTop: "10px" } }, h(Aviso, { T, tipo: "error" }, err)) : null),
+      h("section", { style: caja(T) },
+        h(Titulo, { T }, "Últimos cambios"),
+        !hist.length ? h("div", { style: { fontSize: "12.5px", color: T.inkSoft } }, "Sin cambios registrados.")
+          : h("div", { style: { display: "flex", flexDirection: "column", gap: "3px", fontSize: "12.5px" } },
+            hist.map((x) => h("div", { key: x.id }, fFechaHora(x.fecha) + " · " + corto(x.autor_email) + " · " + nombreMes(String(x.mes).slice(0, 10)) + " · " + nomTipo(x.tipo_vehiculo_id) + ": " +
+              (x.valor_anterior == null ? "alta con " + x.valor_nuevo : x.valor_anterior + " → " + x.valor_nuevo))))));
+  }
+
   function Vendidos({ ctx, onAbrir }) {
     const { T } = ctx;
     const [lista, setLista] = useState(null);
