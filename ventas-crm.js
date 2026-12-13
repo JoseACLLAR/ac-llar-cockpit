@@ -428,7 +428,7 @@
           if (!r) { try { r = await q(sb().rpc("mi_rol")); } catch (e) { r = null; } }
           let g = false; try { g = !!(await q(sb().rpc("ventas_es_gestor"))); } catch (e) { g = false; }
           const c = await cargarCatalogos();
-          let pe = []; try { pe = (await q(sb().rpc("ventas_responsables"))) || []; } catch (e) { pe = []; } // script 21
+          let pe = []; try { pe = (await q(sb().rpc("ventas_responsables"))) || []; } catch (e) { pe = []; } // script 28
           if (!vivo) return;
           setYo(email); setRol(r); setGestor(g); setCat(c); setPersonas(pe);
           setFiltro(lsGet("filtro:" + email, { resp: "", centro: "", fase: "" }));
@@ -1695,7 +1695,7 @@
 
     const dis = !editable;
     const puedeReasignar = ctx.rol === "admin" || ctx.gestor; // jefe de ventas y gerente: van en ventas_gestor (script sandbox 20)
-    // Responsables posibles: usuarios del CRM (script 21); si aún no está, los de las oportunidades
+    // Responsables posibles: usuarios del CRM (script 28); si aún no está, los de las oportunidades
     const responsables = [...new Set([o.responsable_email, ...(ctx.personas.length ? ctx.personas.map((p) => p.email) : [yo, ...ctx.ops.map((x) => x.responsable_email)])].filter(Boolean))].sort();
     const fa = cat.fase[o.fase_id] || {};
     const ck = CH[colorFase(fa)] || CH.gris;

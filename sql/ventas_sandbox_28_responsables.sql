@@ -1,5 +1,5 @@
 -- ======================================================================
--- CRM de ventas AC-LLAR · sql/ventas_sandbox_21_responsables.sql
+-- CRM de ventas AC-LLAR · sql/ventas_sandbox_28_responsables.sql
 -- SOLO SANDBOX («AC-LLAR Sandbox CRM»). Es la sección 14 de sql/ventas.sql.
 --
 -- Para qué (prueba de Jose 14/12/2026): el desplegable de responsable solo
