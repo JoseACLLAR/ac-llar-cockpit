@@ -1166,6 +1166,7 @@ create table public.ventas_hq_vehiculo (
   modelo text,
   fecha_entrada date,
   estatus text,
+  fuera_flota_desde date,               -- ya no viene de HQ: no se borra, se marca con la fecha (Jose 11/12/2026)
   sincronizado_at timestamptz default now() not null,
   constraint ventas_hq_vehiculo_pkey primary key (codigo)
 );
@@ -1275,7 +1276,7 @@ select p.*, hq.codigo as hq_codigo, hq.estatus as hq_estatus, hq.fecha_entrada a
  where not p.bloqueado
    and (case when p.no like 'MAN-%' then true   -- alta manual: a la venta mientras no esté de baja (Jose 13/12/2026)
              when lower(coalesce(p.tipo, '')) = 'alquiler'
-             then hq.codigo is not null and lower(coalesce(hq.estatus, '')) <> 'vendida'
+             then hq.codigo is not null and lower(coalesce(hq.estatus, '')) <> 'vendida' and hq.fuera_flota_desde is null
              else coalesce(p.inventario, 0) >= 1 end);
 
 revoke all on public.ventas_bc_producto, public.ventas_hq_vehiculo, public.ventas_bc_factura,
@@ -1440,6 +1441,23 @@ create or replace function public.ventas_clave(p text)
  set search_path to 'public'
 as $$ select public.ventas_norm(translate(upper(coalesce(p, '')), 'ÁÉÍÓÚÜËÏÀÈÌÒÙÑÇ', 'AEIOUUEIAEIOUNC')) $$;
 
+-- Clave de una distribución de BC con sus equivalencias en el catálogo del CRM (no se crean valores nuevos):
+-- Cama garaje = Cama transversal (Jose 11/12/2026); Camas literas = Literas, Cama techo = Cama basculante,
+-- Cama techo elevable = Otra (Jose 13/12/2026).
+create or replace function public.ventas_distribucion_clave(p text)
+ returns text
+ language sql
+ immutable
+ set search_path to 'public'
+as $$
+  select case public.ventas_clave(p)
+           when 'CAMAGARAJE'        then 'CAMATRANSVERSAL'
+           when 'CAMASLITERAS'      then 'LITERAS'
+           when 'CAMATECHO'         then 'CAMABASCULANTE'
+           when 'CAMATECHOELEVABLE' then 'OTRA'
+           else public.ventas_clave(p)
+         end $$;
+
 -- Valida el vehículo y el cambio de estado. «elegido» solo lo pone la oportunidad (su vehículo elegido).
 create or replace function public.ventas_op_vehiculo_antes()
  returns trigger
@@ -1489,7 +1507,7 @@ begin
            (c.lista = 'estado_vehiculo' and public.ventas_clave(c.nombre) = public.ventas_clave(p.tipo))
         or (c.lista = 'marca'           and public.ventas_clave(c.nombre) = public.ventas_clave(p.marca))
         or (c.lista = 'carroceria'      and public.ventas_clave(c.nombre) = public.ventas_clave(p.carroceria))
-        or (c.lista = 'distribucion'    and public.ventas_clave(c.nombre) = replace(public.ventas_clave(p.distribucion), 'CAMAGARAJE', 'CAMATRANSVERSAL'))   -- Jose 11/12: cama garaje = cama transversal
+        or (c.lista = 'distribucion'    and public.ventas_clave(c.nombre) = public.ventas_distribucion_clave(p.distribucion))   -- equivalencias de BC (Jose 11/12 y 13/12)
         or (c.lista = 'base'            and public.ventas_clave(c.nombre) = public.ventas_clave(split_part(trim(p.chasis), ' ', 1))))
     on conflict do nothing;
     insert into public.ventas_oportunidad_modelo (oportunidad_id, modelo_id)
@@ -1665,11 +1683,13 @@ begin
   update ventas_tmp_cetelem t set nuevo = not exists (
     select 1 from public.ventas_cetelem_movimiento m
      where m.factura = t.factura and coalesce(m.bastidor, '') = coalesce(t.bastidor, '')
-       and m.inicio = t.inicio and m.fin = t.fin and m.motivo = t.motivo);
+       and m.inicio = t.inicio and m.fin = t.fin and m.motivo = t.motivo)
+   where true;   -- pg_safeupdate de Supabase exige WHERE (13/12/2026)
   update ventas_tmp_cetelem t set primero = t.n = (
     select min(n) from ventas_tmp_cetelem u
      where u.factura = t.factura and coalesce(u.bastidor, '') = coalesce(t.bastidor, '')
-       and u.inicio = t.inicio and u.fin = t.fin and u.motivo = t.motivo);
+       and u.inicio = t.inicio and u.fin = t.fin and u.motivo = t.motivo)
+   where true;
 
   select jsonb_agg(jsonb_build_object('nombre', archivo, 'filas', filas, 'nuevos', nuevos,
                                       'repetidos', filas - nuevos, 'intereses_nuevos', intereses_nuevos) order by archivo)
@@ -1731,7 +1751,10 @@ select b.no,
        coalesce(p.matricula, v.matricula) as matricula, coalesce(p.codigo_ac, v.codigo_ac) as codigo_ac,
        p.no is not null as en_bc, p.inventario, p.precio_venta, p.primera_vez,
        v.fecha_stock as fecha_stock_manual,
-       coalesce(v.fecha_stock, fc.fecha, cet.fecha_financiacion, p.primera_vez) as fecha_stock,
+       -- Alquiler: la entrada es la puesta en alquiler de HQ (Jose 11/12 y 13/12/2026)
+       coalesce(v.fecha_stock,
+                case when lower(coalesce(p.tipo, v.tipo, '')) = 'alquiler' then hq.fecha_entrada end,
+                fc.fecha, cet.fecha_financiacion, p.primera_vez) as fecha_stock,
        -- Ocasión: siempre pagado, porque entra a cambio de una venta nuestra (Jose 13/12/2026)
        lower(coalesce(p.tipo, v.tipo, '')) in ('ocasión','ocasion')
          or coalesce(v.pagado_manual, false) or cet.fecha_abono_total is not null as pagado,
@@ -1771,25 +1794,30 @@ select b.no,
 -- intereses en Cetelem · 3.1 nuevo aún sin coste · 3.2 alquiler con menos de 23 meses · vacío = sin nivel.
 -- Orden: nivel, grupo, fecha_clave (la más antigua o la más próxima primero).
 create or replace view public.ventas_stock_prioridad with (security_invoker = true) as
-with x as (
+-- «materialized»: cada vista se calcula una sola vez. Sin esto, con el stock real (115 vehículos) Postgres recalculaba
+-- ventas_vehiculo_datos entero por cada vehículo a la venta y la pantalla daba «statement timeout» (13/12/2026).
+with vv as materialized (
+  select no from public.ventas_vehiculo_venta where comprometido_en is null),
+dd as materialized (
+  select * from public.ventas_vehiculo_datos),
+x as (
   select d.*, lower(coalesce(d.tipo, '')) as t
-    from public.ventas_vehiculo_venta vv
-    join public.ventas_vehiculo_datos d on d.no = vv.no
-   where vv.comprometido_en is null),
+    from vv
+    join dd d on d.no = vv.no),
 n as (
   select x.*,
     case when t in ('ocasión','ocasion') and pagado then 1
          when t = 'nuevo' and pagado then 1
          when t = 'alquiler' and hq_fecha_entrada is not null and current_date >= alquiler_optimo then 2
          when t = 'nuevo' and primer_interes is not null and fecha_abono_total is null then 2
-         when t = 'nuevo' and (factura_compra_vencimiento is not null or en_cetelem) then 3
+         when t = 'nuevo' and (factura_compra_vencimiento is not null or en_cetelem or fecha_stock_manual is not null) then 3   -- entrada a mano: Jose 13/12/2026
          when t = 'alquiler' and hq_fecha_entrada is not null then 3
          when t like 'gesti%' then 3 end as nivel,   -- Gestión de venta: 3.3, sin coste (Jose 13/12/2026)
     case when t in ('ocasión','ocasion') and pagado then 1
          when t = 'nuevo' and pagado then 2
          when t = 'alquiler' and hq_fecha_entrada is not null and current_date >= alquiler_optimo then 1
          when t = 'nuevo' and primer_interes is not null and fecha_abono_total is null then 2
-         when t = 'nuevo' and (factura_compra_vencimiento is not null or en_cetelem) then 1
+         when t = 'nuevo' and (factura_compra_vencimiento is not null or en_cetelem or fecha_stock_manual is not null) then 1
          when t = 'alquiler' and hq_fecha_entrada is not null then 2
          when t like 'gesti%' then 3 end as grupo
     from x)
@@ -1797,12 +1825,12 @@ select n.*,
   case nivel * 10 + grupo
     when 11 then fecha_stock when 12 then fecha_stock
     when 21 then alquiler_optimo when 22 then coalesce(lp.fecha_limite_pago, primer_interes)
-    when 31 then factura_compra_vencimiento when 32 then alquiler_optimo when 33 then fecha_stock end as fecha_clave,
+    when 31 then coalesce(factura_compra_vencimiento, fecha_stock_manual) when 32 then alquiler_optimo when 33 then fecha_stock end as fecha_clave,
   case nivel * 10 + grupo
     when 11 then 'Ocasión pagado' when 12 then 'Nuevo pagado'
     when 21 then case when current_date >= alquiler_limite then 'Alquiler: pasado de 2 años' else 'Alquiler: en su punto óptimo (23 meses)' end
     when 22 then 'Cetelem: generando intereses'
-    when 31 then case when factura_compra_vencimiento is null then 'Cetelem: aún sin intereses' else 'Factura de compra sin vencer' end
+    when 31 then case when factura_compra_vencimiento is not null then 'Factura de compra sin vencer' when en_cetelem then 'Cetelem: aún sin intereses' else 'Nuevo: entrada en stock puesta a mano' end
     when 32 then 'Alquiler: menos de 23 meses'
     when 33 then 'Gestión de venta (sin coste)'
     else case when t like 'gesti%' then 'Gestión de venta' when t = 'nuevo' then 'Nuevo sin factura de compra ni Cetelem'
@@ -1841,7 +1869,7 @@ select d.no, d.marca, d.modelo, d.tipo, d.carroceria, d.distribucion, d.chasis, 
        (select count(*) from public.ventas_oferta ofe where ofe.vehiculo_bc_no = d.no) as ofertas_total
   from public.ventas_oportunidad o
   join public.ventas_fase f on f.id = o.fase_id
-  join public.ventas_vehiculo_datos d on d.no = o.vehiculo_bc_no
+  join (select * from public.ventas_vehiculo_datos offset 0) d on d.no = o.vehiculo_bc_no   -- offset 0: se calcula una vez (13/12/2026)
  where not o.anulada and (f.compromiso or f.tipo = 'ganada');
 
 -- Seguridad: leen admin, comercial y gestores (también los intereses, Jose 11/12/2026).
