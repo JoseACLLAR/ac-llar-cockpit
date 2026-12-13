@@ -1683,11 +1683,13 @@ begin
   update ventas_tmp_cetelem t set nuevo = not exists (
     select 1 from public.ventas_cetelem_movimiento m
      where m.factura = t.factura and coalesce(m.bastidor, '') = coalesce(t.bastidor, '')
-       and m.inicio = t.inicio and m.fin = t.fin and m.motivo = t.motivo);
+       and m.inicio = t.inicio and m.fin = t.fin and m.motivo = t.motivo)
+   where true;   -- pg_safeupdate de Supabase exige WHERE (13/12/2026)
   update ventas_tmp_cetelem t set primero = t.n = (
     select min(n) from ventas_tmp_cetelem u
      where u.factura = t.factura and coalesce(u.bastidor, '') = coalesce(t.bastidor, '')
-       and u.inicio = t.inicio and u.fin = t.fin and u.motivo = t.motivo);
+       and u.inicio = t.inicio and u.fin = t.fin and u.motivo = t.motivo)
+   where true;
 
   select jsonb_agg(jsonb_build_object('nombre', archivo, 'filas', filas, 'nuevos', nuevos,
                                       'repetidos', filas - nuevos, 'intereses_nuevos', intereses_nuevos) order by archivo)
