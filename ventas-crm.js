@@ -477,6 +477,14 @@
         vista === "buscar" ? filtroSel(filtro.fase, "Fase: todas", (v) => setFiltro({ ...filtro, fase: v || "" }), cat.fases.map((f) => [f.id, f.nombre])) : null,
         h("button", { "data-ventas-nueva": "1", onClick: () => setAlta({}), style: btn(T, "p") }, "+ Nueva oportunidad")),
       err ? h("div", { style: { marginBottom: "10px" } }, h(Aviso, { T, tipo: "error" }, err)) : null,
+      // Aviso de filtro activo (Jose 14/12/2026: «se ha perdido la oportunidad»)
+      (vista === "agenda" || vista === "buscar") && (filtro.resp || filtro.centro || texto.trim() || (vista === "buscar" && filtro.fase)) && ops.length > filtradas.length
+        ? h("div", { "data-ventas-filtro-activo": "1", style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "10px", marginBottom: "10px", padding: "8px 12px", borderRadius: "9px", background: CH.ambar.bg, border: `1px solid ${CH.ambar.bd}`, color: CH.ambar.fg, fontSize: "13px", fontWeight: 600 } },
+          "Filtro activo: " + [filtro.resp ? "responsable " + (filtro.resp === "__yo" ? "mías" : nomPersona(personas, filtro.resp)) : null, filtro.centro ? "centro " + ((cat.catal[filtro.centro] || {}).nombre || filtro.centro) : null,
+            vista === "buscar" && filtro.fase ? "fase " + ((cat.fase[filtro.fase] || {}).nombre || filtro.fase) : null, texto.trim() ? "texto «" + texto.trim() + "»" : null].filter(Boolean).join(", ") +
+          ". Se ocultan " + (ops.length - filtradas.length) + " de " + ops.length + " oportunidades.",
+          h("button", { "data-ventas-quitar-filtro": "1", onClick: () => { setFiltro({ resp: "", centro: "", fase: "" }); setTexto(""); }, style: { ...btn(T), padding: "4px 10px" } }, "Quitar filtros"))
+        : null,
       vista === "agenda"
         ? h(React.Fragment, null,
           h(PanelAgenda, { ctx, opsFiltro: filtradas, objetivos, errObj }),
