@@ -1440,6 +1440,23 @@ create or replace function public.ventas_clave(p text)
  set search_path to 'public'
 as $$ select public.ventas_norm(translate(upper(coalesce(p, '')), 'ÁÉÍÓÚÜËÏÀÈÌÒÙÑÇ', 'AEIOUUEIAEIOUNC')) $$;
 
+-- Clave de una distribución de BC con sus equivalencias en el catálogo del CRM (no se crean valores nuevos):
+-- Cama garaje = Cama transversal (Jose 11/12/2026); Camas literas = Literas, Cama techo = Cama basculante,
+-- Cama techo elevable = Otra (Jose 13/12/2026).
+create or replace function public.ventas_distribucion_clave(p text)
+ returns text
+ language sql
+ immutable
+ set search_path to 'public'
+as $$
+  select case public.ventas_clave(p)
+           when 'CAMAGARAJE'        then 'CAMATRANSVERSAL'
+           when 'CAMASLITERAS'      then 'LITERAS'
+           when 'CAMATECHO'         then 'CAMABASCULANTE'
+           when 'CAMATECHOELEVABLE' then 'OTRA'
+           else public.ventas_clave(p)
+         end $$;
+
 -- Valida el vehículo y el cambio de estado. «elegido» solo lo pone la oportunidad (su vehículo elegido).
 create or replace function public.ventas_op_vehiculo_antes()
  returns trigger
@@ -1489,7 +1506,7 @@ begin
            (c.lista = 'estado_vehiculo' and public.ventas_clave(c.nombre) = public.ventas_clave(p.tipo))
         or (c.lista = 'marca'           and public.ventas_clave(c.nombre) = public.ventas_clave(p.marca))
         or (c.lista = 'carroceria'      and public.ventas_clave(c.nombre) = public.ventas_clave(p.carroceria))
-        or (c.lista = 'distribucion'    and public.ventas_clave(c.nombre) = replace(public.ventas_clave(p.distribucion), 'CAMAGARAJE', 'CAMATRANSVERSAL'))   -- Jose 11/12: cama garaje = cama transversal
+        or (c.lista = 'distribucion'    and public.ventas_clave(c.nombre) = public.ventas_distribucion_clave(p.distribucion))   -- equivalencias de BC (Jose 11/12 y 13/12)
         or (c.lista = 'base'            and public.ventas_clave(c.nombre) = public.ventas_clave(split_part(trim(p.chasis), ' ', 1))))
     on conflict do nothing;
     insert into public.ventas_oportunidad_modelo (oportunidad_id, modelo_id)
