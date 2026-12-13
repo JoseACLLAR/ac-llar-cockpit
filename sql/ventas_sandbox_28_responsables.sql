@@ -1,6 +1,6 @@
 -- ======================================================================
 -- CRM de ventas AC-LLAR · sql/ventas_sandbox_28_responsables.sql
--- SOLO SANDBOX («AC-LLAR Sandbox CRM»). Es la sección 14 de sql/ventas.sql.
+-- SOLO SANDBOX («AC-LLAR Sandbox CRM»). Es la sección 16 de sql/ventas.sql.
 --
 -- Para qué (prueba de Jose 14/12/2026): el desplegable de responsable solo
 -- ofrecía a quien ya tenía oportunidades, y se podía escribir a mano
@@ -14,7 +14,7 @@
 -- ======================================================================
 
 -- ----------------------------------------------------------------------
--- 14. RESPONSABLES POSIBLES (Jose 14/12/2026)
+-- 16. RESPONSABLES POSIBLES (Jose 14/12/2026)
 -- Lista de personas que pueden ser responsables de una oportunidad: rol
 -- admin o comercial en perfiles, y gestores activos del CRM (jefe de
 -- ventas y gerente). Solo LEE perfiles (no lo modifica): los comerciales

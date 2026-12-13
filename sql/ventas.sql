@@ -2277,7 +2277,7 @@ grant execute on function public.ventas_vehiculo_pasar_a_bc(text, text) to authe
 -- Fin del bloque 1 y del bloque 2 (stock)
 
 -- ----------------------------------------------------------------------
--- 14. RESPONSABLES POSIBLES (Jose 14/12/2026)
+-- 16. RESPONSABLES POSIBLES (Jose 14/12/2026)
 -- Lista de personas que pueden ser responsables de una oportunidad: rol
 -- admin o comercial en perfiles, y gestores activos del CRM (jefe de
 -- ventas y gerente). Solo LEE perfiles (no lo modifica): los comerciales
