@@ -50,13 +50,8 @@ select c.id, v.nombre, v.orden
   ) as v(marca, nombre, orden)
   join public.ventas_catalogo c on c.lista = 'marca' and c.nombre = v.marca;
 
--- Acciones comerciales (D-47). «Esperar decisión» y «Reactivar más adelante» no valen como actividad.
--- 09/12/2026 (Jose): añadida «Dar por perdida»; fuera «Preparar oferta», «Concertar prueba», «Realizar prueba», «Seguimiento oferta» y «Concertar visita»
--- (ya existe «Realizar visita»); «Seguimiento de pedido» pasa a «Realizar pedido». Orden según el proceso de venta.
--- Acciones de cierre (Jose 09/12/2026): «Facturada» pasa la oportunidad a Ganada (8) y «Dar por perdida» a Perdida (9).
-insert into public.ventas_accion (nombre, orden, permitir_actividad, permitir_proxima_accion, fase_destino_id) values
-  ('Llamar',1,true,true,null),('WhatsApp',2,true,true,null),('Correo electrónico',3,true,true,null),
-  ('Enviar información',4,true,true,null),('Realizar visita',5,true,true,null),('Valorar vehículo usado',6,true,true,null),
-  ('Consultar financiación',7,true,true,null),('Enviar oferta',8,true,true,null),
-  ('Esperar decisión',9,false,true,null),('Realizar pedido',10,true,true,null),('Facturada',11,true,true,8),
-  ('Reactivar más adelante',12,false,true,null),('Dar por perdida',13,true,true,9),('Otros',14,true,true,null);
+-- Tipos de actividad y de próxima acción (v4, Jose 12/12/2026): 7 tipos, opcionales. Sin acciones de cierre:
+-- la fase (también Ganada y Perdida) se elige en la actividad.
+insert into public.ventas_accion (nombre, orden, permitir_actividad, permitir_proxima_accion) values
+  ('Llamada',1,true,true),('WhatsApp',2,true,true),('Correo',3,true,true),('Visita',4,true,true),
+  ('Oferta',5,true,true),('Financiación',6,true,true),('Otros',7,true,true);
