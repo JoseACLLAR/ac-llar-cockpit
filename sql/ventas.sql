@@ -2973,3 +2973,14 @@ revoke all on function public.ventas_bc_sync_clientes(text, jsonb, timestamptz),
                        public.ventas_bc_sync_clientes_cierre(text[], timestamptz, jsonb) from public, anon, authenticated;
 grant execute on function public.ventas_bc_sync_clientes(text, jsonb, timestamptz),
                           public.ventas_bc_sync_clientes_cierre(text[], timestamptz, jsonb) to service_role;
+
+-- Una fila por nº de cliente (Producción y Costa Blanca son listas vinculadas; Jose 14/12/2026). Script sandbox 36.
+create or replace view public.ventas_bc_cliente_unico with (security_invoker = true) as
+select distinct on (c.no)
+       c.no, c.nombre, c.nif, c.telefono, c.movil, c.email, c.direccion, c.cp, c.ciudad, c.provincia,
+       c.vendedor_bc, c.centro_resp_bc, c.bloqueado, c.privacidad, c.modificado_bc, c.baja, c.tels,
+       (select array_agg(x.empresa order by x.empresa) from public.ventas_bc_cliente x where x.no = c.no and not x.baja) as empresas
+  from public.ventas_bc_cliente c
+ order by c.no, c.baja, (c.empresa ilike '%produc%') desc, c.empresa;
+revoke all on public.ventas_bc_cliente_unico from anon;
+grant select on public.ventas_bc_cliente_unico to authenticated;
