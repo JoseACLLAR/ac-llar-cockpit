@@ -2165,13 +2165,25 @@
     const [f, setF] = useState(null);
     const [err, setErr] = useState("");
     const set = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
-    // Ofertas y pedidos abiertos en BC del cliente vinculado (script 38; copia diaria). Primero los de su vehículo.
+    // Ofertas y pedidos abiertos en BC (script 38; copia diaria): los del cliente vinculado y los de las autocaravanas
+    // de la oportunidad (elegida y de interés), aunque estén a otro cliente («Clientes varios»; Jose 15/12/2026).
+    // Primero los de su vehículo.
     const clienteBC = o._ficha && o._ficha.bc_no;
+    const vehsOp = [...new Set([o.vehiculo_bc_no, ...(o._intV || [])].filter(Boolean))];
     const [docs, setDocs] = useState(null);
+    const [nomCli, setNomCli] = useState({});
     useEffect(() => { (async () => {
-      if (!clienteBC) { setDocs([]); return; }
-      try { setDocs(await q(sb().from("ventas_bc_documento").select("*").eq("cliente_no", clienteBC).eq("activo", true).order("fecha", { ascending: false }).limit(50))); } catch (e) { setDocs([]); }
-    })(); }, [clienteBC]);
+      const conds = [];
+      if (clienteBC) conds.push("cliente_no.eq." + JSON.stringify(clienteBC));
+      if (vehsOp.length) conds.push("vehiculo_bc_no.in.(" + vehsOp.map((v) => JSON.stringify(v)).join(",") + ")");
+      if (!conds.length) { setDocs([]); return; }
+      try {
+        const r = await q(sb().from("ventas_bc_documento").select("*").eq("activo", true).or(conds.join(",")).order("fecha", { ascending: false }).limit(80));
+        setDocs(r);
+        const otros = [...new Set(r.map((x) => x.cliente_no).filter((c) => c && c !== clienteBC))];
+        if (otros.length) { try { setNomCli(Object.fromEntries((await q(sb().from("ventas_bc_cliente_unico").select("no,nombre").in("no", otros))).map((c) => [c.no, c.nombre]))); } catch (e) { setNomCli({}); } }
+      } catch (e) { setDocs([]); }
+    })(); }, [clienteBC, vehsOp.join("|")]);
     const docsOrd = [...(docs || [])].sort((a, b) => (o.vehiculo_bc_no ? (b.vehiculo_bc_no === o.vehiculo_bc_no) - (a.vehiculo_bc_no === o.vehiculo_bc_no) : 0));
     const desdeBC = (dc) => setF({ ...vacia, fecha: dc.fecha || hoyISO(), vehiculo_bc_no: dc.vehiculo_bc_no || vacia.vehiculo_bc_no, presupuesto_bc: dc.numero, importe: dc.importe_con_iva != null ? String(dc.importe_con_iva) : "" });
     async function guardar() {
@@ -2201,16 +2213,17 @@
         h("div", { style: { display: "flex", gap: "8px", justifyContent: "flex-end" } }, h("button", { onClick: () => setF(null), style: btn(T) }, "Cancelar"), h("button", { onClick: guardar, style: btn(T, "p") }, "Guardar oferta")))
         : o._ficha && o._ficha.bc_no ? h("button", { onClick: () => setF(vacia), style: { ...btn(T, "p"), marginBottom: "12px" } }, "+ Nueva oferta")
           : h("div", { "data-ventas-oferta-sin-bc": "1", style: { fontSize: "12.5px", color: T.warn, fontWeight: 600, marginBottom: "12px" } }, "Para registrar una oferta, vincula antes la ficha con un cliente de BC (bloque Cliente)."),
-      clienteBC ? h("div", { "data-ventas-docs-bc": "1", style: { ...caja(T), background: T.bgAlt, marginBottom: "12px", padding: "8px 12px" } },
-        h("div", { style: { fontSize: "11px", fontWeight: 800, color: T.inkSoft, textTransform: "uppercase", marginBottom: "4px" } }, "Abiertos en BC para este cliente (copia de cada día)"),
+      clienteBC || vehsOp.length ? h("div", { "data-ventas-docs-bc": "1", style: { ...caja(T), background: T.bgAlt, marginBottom: "12px", padding: "8px 12px" } },
+        h("div", { style: { fontSize: "11px", fontWeight: 800, color: T.inkSoft, textTransform: "uppercase", marginBottom: "4px" } }, "Abiertos en BC para este cliente o sus autocaravanas (copia de cada día)"),
         docs == null ? h("div", { style: { fontSize: "12.5px", color: T.inkFaint } }, "Cargando…")
         : docsOrd.length ? docsOrd.map((dc) => h("div", { key: dc.tipo + dc.empresa + dc.numero, style: { display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center", fontSize: "12.5px", padding: "3px 0" } },
           h(Chip, { c: dc.tipo === "pedido" ? "verde" : "azul" }, dc.tipo === "pedido" ? "Pedido" : "Oferta"),
           h("b", null, (o.vehiculo_bc_no && dc.vehiculo_bc_no === o.vehiculo_bc_no ? "★ " : "") + dc.numero),
-          h("span", { style: { color: T.inkSoft } }, [fFecha(dc.fecha), eur(dc.importe_con_iva) + " IVA incl.", dc.vehiculo_bc_no, empCorta(dc.empresa), dc.tipo === "oferta" && dc.valida_hasta ? "válida hasta " + fFecha(dc.valida_hasta) : null].filter(Boolean).join(" · ")),
-          dc.tipo === "oferta" && !f && !ofs.some((x) => x.presupuesto_bc === dc.numero)
+          h("span", { style: { color: T.inkSoft } }, [fFecha(dc.fecha), eur(dc.importe_con_iva) + " IVA incl.", dc.vehiculo_bc_no, empCorta(dc.empresa), dc.tipo === "oferta" && dc.valida_hasta ? "válida hasta " + fFecha(dc.valida_hasta) : null,
+            dc.cliente_no && dc.cliente_no !== clienteBC ? "a " + (nomCli[dc.cliente_no] || "cliente " + dc.cliente_no) : null].filter(Boolean).join(" · ")),
+          dc.tipo === "oferta" && !f && clienteBC && !ofs.some((x) => x.presupuesto_bc === dc.numero)
             ? h("button", { type: "button", onClick: () => desdeBC(dc), style: { ...btn(T), padding: "1px 8px", fontSize: "12px" } }, "Registrar como oferta") : null))
-          : h("div", { style: { fontSize: "12.5px", color: T.inkFaint } }, "Ninguna oferta ni pedido abierto con autocaravana.")) : null,
+          : h("div", { style: { fontSize: "12.5px", color: T.inkFaint } }, "Ninguna oferta ni pedido abierto de este cliente ni de sus autocaravanas.")) : null,
       ofs.length ? ofs.map((of) => h("div", { key: of.id, style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "10px", padding: "9px 0", borderTop: `1px solid ${T.border}`, fontSize: "13px" } },
         h("div", { style: { width: "90px", color: T.inkSoft } }, fFecha(of.fecha)),
         h("div", { style: { flex: 1, minWidth: "180px" } }, h("b", null, of.marca + " " + of.modelo), of.vehiculo_bc_no ? " · " + of.vehiculo_bc_no : "", of.estado_vehiculo_id ? " · " + cat.nom(of.estado_vehiculo_id) : "", of.presupuesto_bc ? " · Presup. " + of.presupuesto_bc : "",
