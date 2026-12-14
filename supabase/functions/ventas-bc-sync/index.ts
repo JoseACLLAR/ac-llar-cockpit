@@ -141,7 +141,7 @@ async function sincronizarVentas(sb: any, tk: string, empresas: string[], carava
 async function sincronizarDocumentos(sb: any, tk: string, empresas: string[], caravanas: Set<string>) {
   const api = `https://api.businesscentral.dynamics.com/v2.0/${env("VENTAS_BC_TENANT_ID")}/${env("VENTAS_BC_ENTORNO")}/api/v2.0`;
   const cias = await leerTodo(`${api}/companies`, tk);
-  const comunes = "number,customerNumber,salesperson,status,totalAmountExcludingTax,totalAmountIncludingTax,lastModifiedDateTime";
+  const comunes = "number,customerNumber,salesperson,status,totalAmountExcludingTax,totalAmountIncludingTax,lastModifiedDateTime,externalDocumentNumber";
   const tipos = [
     { tipo: "oferta", ruta: "salesQuotes", campos: `${comunes},documentDate,validUntilDate`, lineas: "salesQuoteLines" },
     { tipo: "pedido", ruta: "salesOrders", campos: `${comunes},orderDate`, lineas: "salesOrderLines" },

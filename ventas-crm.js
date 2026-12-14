@@ -2174,6 +2174,7 @@
     const [nomCli, setNomCli] = useState({});
     useEffect(() => { (async () => {
       const conds = [];
+      if (o.numero) conds.push("oportunidad_numero.eq." + Number(o.numero));   // nº de oportunidad en «Nº documento externo» (script 39)
       if (clienteBC) conds.push("cliente_no.eq." + JSON.stringify(clienteBC));
       if (vehsOp.length) conds.push("vehiculo_bc_no.in.(" + vehsOp.map((v) => JSON.stringify(v)).join(",") + ")");
       if (!conds.length) { setDocs([]); return; }
@@ -2184,7 +2185,8 @@
         if (otros.length) { try { setNomCli(Object.fromEntries((await q(sb().from("ventas_bc_cliente_unico").select("no,nombre").in("no", otros))).map((c) => [c.no, c.nombre]))); } catch (e) { setNomCli({}); } }
       } catch (e) { setDocs([]); }
     })(); }, [clienteBC, vehsOp.join("|")]);
-    const docsOrd = [...(docs || [])].sort((a, b) => (o.vehiculo_bc_no ? (b.vehiculo_bc_no === o.vehiculo_bc_no) - (a.vehiculo_bc_no === o.vehiculo_bc_no) : 0));
+    const peso = (x) => (String(x.oportunidad_numero) === String(o.numero) ? 2 : 0) + (o.vehiculo_bc_no && x.vehiculo_bc_no === o.vehiculo_bc_no ? 1 : 0);
+    const docsOrd = [...(docs || [])].sort((a, b) => peso(b) - peso(a));
     const desdeBC = (dc) => setF({ ...vacia, fecha: dc.fecha || hoyISO(), vehiculo_bc_no: dc.vehiculo_bc_no || vacia.vehiculo_bc_no, presupuesto_bc: dc.numero, importe: dc.importe_con_iva != null ? String(dc.importe_con_iva) : "" });
     async function guardar() {
       setErr("");
@@ -2214,11 +2216,13 @@
         : o._ficha && o._ficha.bc_no ? h("button", { onClick: () => setF(vacia), style: { ...btn(T, "p"), marginBottom: "12px" } }, "+ Nueva oferta")
           : h("div", { "data-ventas-oferta-sin-bc": "1", style: { fontSize: "12.5px", color: T.warn, fontWeight: 600, marginBottom: "12px" } }, "Para registrar una oferta, vincula antes la ficha con un cliente de BC (bloque Cliente)."),
       clienteBC || vehsOp.length ? h("div", { "data-ventas-docs-bc": "1", style: { ...caja(T), background: T.bgAlt, marginBottom: "12px", padding: "8px 12px" } },
-        h("div", { style: { fontSize: "11px", fontWeight: 800, color: T.inkSoft, textTransform: "uppercase", marginBottom: "4px" } }, "Abiertos en BC para este cliente o sus autocaravanas (copia de cada día)"),
+        h("div", { style: { fontSize: "11px", fontWeight: 800, color: T.inkSoft, textTransform: "uppercase", marginBottom: "4px" } }, "Abiertos en BC para esta oportunidad, su cliente o sus autocaravanas (copia de cada día)"),
+        h("div", { style: { fontSize: "12px", color: T.inkFaint, marginBottom: "4px" } }, "Para enlazar una oferta de BC hecha a «Clientes varios», escribe en BC, en «Nº documento externo», el nº de esta oportunidad: " + o.numero + "."),
         docs == null ? h("div", { style: { fontSize: "12.5px", color: T.inkFaint } }, "Cargando…")
         : docsOrd.length ? docsOrd.map((dc) => h("div", { key: dc.tipo + dc.empresa + dc.numero, style: { display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center", fontSize: "12.5px", padding: "3px 0" } },
           h(Chip, { c: dc.tipo === "pedido" ? "verde" : "azul" }, dc.tipo === "pedido" ? "Pedido" : "Oferta"),
           h("b", null, (o.vehiculo_bc_no && dc.vehiculo_bc_no === o.vehiculo_bc_no ? "★ " : "") + dc.numero),
+          String(dc.oportunidad_numero) === String(o.numero) ? h(Chip, { c: "verde" }, "de esta oportunidad") : null,
           h("span", { style: { color: T.inkSoft } }, [fFecha(dc.fecha), eur(dc.importe_con_iva) + " IVA incl.", dc.vehiculo_bc_no, empCorta(dc.empresa), dc.tipo === "oferta" && dc.valida_hasta ? "válida hasta " + fFecha(dc.valida_hasta) : null,
             dc.cliente_no && dc.cliente_no !== clienteBC ? "a " + (nomCli[dc.cliente_no] || "cliente " + dc.cliente_no) : null].filter(Boolean).join(" · ")),
           dc.tipo === "oferta" && !f && clienteBC && !ofs.some((x) => x.presupuesto_bc === dc.numero)
