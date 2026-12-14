@@ -14,6 +14,10 @@
 // Clientes (Jose 14/12/2026: copia mínima diaria): llamada aparte con el cuerpo {"partes":["clientes"]}; lee la página
 // Ficha_cliente de cada empresa (solo los campos que usa el CRM) y la pasa a ventas_bc_sync_clientes().
 // Sin cuerpo (o {"partes":["vehiculos"]}) hace vehículos + facturas de compra, como hasta ahora.
+// Desde el CRM (botones, Jose 15/12/2026): un usuario con sesión (admin, comercial o gestor) puede pedir
+//   {"cliente":"C00123"}  → vuelve a leer ese cliente en BC y actualiza la copia;
+//   {"recientes":true}    → trae los clientes creados o modificados en BC desde ayer (los dados de alta hoy).
+// Esas llamadas no llevan x-guard: se comprueba la sesión del usuario y su rol con mi_rol() / ventas_es_gestor().
 //
 // Secretos (se guardan en Supabase → Edge Functions → Secrets; NUNCA en el código ni en el repo):
 //   VENTAS_BC_TENANT_ID, VENTAS_BC_CLIENT_ID, VENTAS_BC_CLIENT_SECRET   app de Entra de solo lectura
@@ -131,7 +135,50 @@ async function sincronizarCompras(sb: any, tk: string, empresas: string[], carav
   return { ok: true, filtro, ...data };
 }
 
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+const empresasConf = () => (Deno.env.get("VENTAS_BC_EMPRESAS") ?? env("VENTAS_BC_EMPRESA")).split(";").map((x) => x.trim()).filter(Boolean);
+const odataDe = (e: string) =>
+  `https://api.businesscentral.dynamics.com/v2.0/${env("VENTAS_BC_TENANT_ID")}/${env("VENTAS_BC_ENTORNO")}/ODataV4/Company(${encodeURIComponent(lit(e))})`;
+
+// Petición de un usuario del CRM (sin x-guard): actualizar un cliente o traer los de hoy. Solo lectura de BC.
+async function peticionUsuario(req: Request): Promise<Response> {
+  const resp = (b: unknown, status = 200) => Response.json(b, { status, headers: CORS });
+  const usuario = createClient(env("SUPABASE_URL"), env("SUPABASE_ANON_KEY"),
+    { auth: { persistSession: false }, global: { headers: { Authorization: req.headers.get("Authorization") ?? "" } } });
+  const { data: rol, error: e1 } = await usuario.rpc("mi_rol");
+  const { data: gestor } = await usuario.rpc("ventas_es_gestor");
+  if (e1 || !(["admin", "comercial"].includes(rol) || gestor === true)) return resp({ ok: false, error: "No autorizado" }, 403);
+  const cuerpo = await req.json().catch(() => ({}));
+  let filtro: string;
+  if (typeof cuerpo?.cliente === "string" && /^[A-Za-z0-9._\-\/]{1,30}$/.test(cuerpo.cliente)) filtro = `No eq ${lit(cuerpo.cliente)}`;
+  else if (cuerpo?.recientes === true) filtro = `Last_Date_Modified ge ${new Date(Date.now() - 864e5).toISOString().slice(0, 10)}`;
+  else return resp({ ok: false, error: "Petición no válida" }, 400);
+  const sb = createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"), { auth: { persistSession: false } });
+  try {
+    const tk = await token();
+    const ahora = new Date().toISOString();
+    const leidos: Record<string, number> = {};
+    for (const e of empresasConf()) {
+      const filas = await leerTodo(`${odataDe(e)}/Ficha_cliente?$filter=${encodeURIComponent(filtro)}&$select=${CAMPOS_CLIENTE.join(",")}`, tk);
+      leidos[e] = filas.length;
+      for (let i = 0; i < filas.length; i += 1000) {
+        const { error } = await sb.rpc("ventas_bc_sync_clientes", { p_empresa: e, p_filas: filas.slice(i, i + 1000), p_ahora: ahora });
+        if (error) throw new Error(`Base de datos: ${error.message}`);
+      }
+    }
+    return resp({ ok: true, leidos });
+  } catch (e) {
+    return resp({ ok: false, error: e instanceof Error ? e.message : String(e) }, 500);
+  }
+}
+
 Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
+  if (!req.headers.get("x-guard") && req.headers.get("Authorization")) return await peticionUsuario(req);
   if (req.headers.get("x-guard") !== Deno.env.get("VENTAS_SYNC_GUARD") || !Deno.env.get("VENTAS_SYNC_GUARD")) {
     return new Response("No autorizado", { status: 401 });
   }

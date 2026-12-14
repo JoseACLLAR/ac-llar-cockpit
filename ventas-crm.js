@@ -2067,6 +2067,17 @@
       catch (e) { setErr(errTxt(e)); }
       setBuscando(false);
     }
+    // Copia de clientes de BC al momento (Jose 15/12/2026): el cliente vinculado, o los dados de alta en BC desde ayer
+    const [trayendo, setTrayendo] = useState("");
+    async function traerBC(cuerpo, txt) {
+      setTrayendo(txt); setErr("");
+      try {
+        const r = await q(sb().functions.invoke("ventas-bc-sync", { body: cuerpo }));
+        if (!r || !r.ok) throw new Error((r && r.error) || "BC no ha respondido");
+        if (cuerpo.cliente) await recargar(); else await buscarBC();
+      } catch (e) { setErr("No se pudo consultar BC: " + errTxt(e)); }
+      setTrayendo("");
+    }
     async function vincular(b) {
       setErr("");
       try {
@@ -2082,8 +2093,11 @@
         h("div", { style: { fontWeight: 800 } }, d.bc.nombre, h("span", { style: { color: T.inkSoft, fontWeight: 600 } }, " · BC " + d.bc.no + empCli(d.bc))),
         h("div", { style: { color: T.inkSoft } }, [d.bc.movil, d.bc.telefono, d.bc.email, d.bc.nif].filter(Boolean).join(" · ")),
         h("div", { style: { color: T.inkSoft } }, [d.bc.direccion, d.bc.cp, d.bc.ciudad, d.bc.provincia].filter(Boolean).join(", ")),
-        h("div", { style: { color: T.inkFaint, fontSize: "12px", marginTop: "4px" } }, "Vinculado por " + (d.ficha.vinculado_bc_por || "—") + " el " + fFecha(d.ficha.vinculado_bc_at) + ". Mandan los datos de BC."))
-        : bcManda ? h("div", { style: { marginBottom: "12px" } }, h(Aviso, { T, tipo: "error" }, "Vinculada con BC " + d.ficha.bc_no + ", pero ese cliente aún no está en la copia de clientes de BC (se actualiza cada día a primera hora).")) : null,
+        h("div", { style: { color: T.inkFaint, fontSize: "12px", marginTop: "4px", display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" } },
+          "Vinculado por " + (d.ficha.vinculado_bc_por || "—") + " el " + fFecha(d.ficha.vinculado_bc_at) + ". Mandan los datos de BC.",
+          h("button", { type: "button", "data-ventas-actualizar-bc": "1", disabled: !!trayendo, onClick: () => traerBC({ cliente: d.ficha.bc_no }, "uno"), style: { ...btn(T), padding: "1px 8px", fontSize: "12px" } }, trayendo === "uno" ? "Consultando BC…" : "Actualizar desde BC")))
+        : bcManda ? h("div", { style: { marginBottom: "12px", display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" } }, h(Aviso, { T, tipo: "error" }, "Vinculada con BC " + d.ficha.bc_no + ", pero ese cliente aún no está en la copia de clientes de BC (se actualiza cada día a primera hora)."),
+          h("button", { type: "button", disabled: !!trayendo, onClick: () => traerBC({ cliente: d.ficha.bc_no }, "uno"), style: btn(T) }, trayendo === "uno" ? "Consultando BC…" : "Actualizar desde BC")) : null,
       h(Grid, { min: 110 },
         h(Field, { T, label: "Tipo de cliente" }, h(Sel, { T, vacioTxt: false, value: fi.tipo_cliente, onChange: sf("tipo_cliente"), options: TIPOS_CLI })),
         ver("nombre") ? h(Field, { T, label: bcManda ? "Nombre (histórico)" : "Nombre", req: !bcManda }, h(Txt, { T, disabled: disF, value: fi.nombre, onChange: sf("nombre") })) : null,
@@ -2108,7 +2122,10 @@
           confirmar === claveCli(b)
             ? h(React.Fragment, null, h("button", { onClick: () => vincular(b), style: btn(T, "p") }, "Confirmar vínculo"), h("button", { onClick: () => setConfirmar(null), style: btn(T) }, "No"))
             : h("button", { onClick: () => setConfirmar(claveCli(b)), style: btn(T) }, "Es este")))
-          : h("div", { style: { fontSize: "13px", color: T.inkSoft, marginTop: "8px" } }, "Sin coincidencias en BC. Si el cliente se acaba de dar de alta en BC, aparecerá mañana (la copia se actualiza cada día a primera hora).")) : null) : null);
+          : h("div", { style: { fontSize: "13px", color: T.inkSoft, marginTop: "8px" } }, "Sin coincidencias en BC.")) : null,
+        busq ? h("div", { style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap", marginTop: "8px" } },
+          h("button", { type: "button", "data-ventas-traer-bc-hoy": "1", disabled: !!trayendo, onClick: () => traerBC({ recientes: true }, "hoy"), style: btn(T) }, trayendo === "hoy" ? "Consultando BC…" : "Traer de BC los clientes de hoy"),
+          h("span", { style: { fontSize: "12px", color: T.inkFaint } }, "La copia de clientes se actualiza sola cada día a primera hora; si lo acabáis de dar de alta en BC, pulsa aquí y se vuelve a buscar.")) : null) : null);
   }
 
   function BloqueActividades({ ctx, o, acts, onHecho, nueva, setNueva }) {
