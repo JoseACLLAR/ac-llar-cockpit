@@ -181,7 +181,7 @@ create table public.ventas_ficha (
   cp text,
   cliente_anterior text default 'desconocido' not null,
   preferencia_contacto text default 'desconocido' not null,
-  bc_no text,                    -- enlace a bc_clientes.no (sin clave foránea)
+  bc_no text,                    -- nº de cliente de BC (ventas_bc_cliente, sección 21; sin clave foránea)
   crm_cliente_id uuid,           -- enlace a crm_clientes.id (sin clave foránea)
   vinculado_bc_at timestamptz,
   vinculado_bc_por text,
@@ -288,6 +288,7 @@ declare
   pr record;
   fa record;
   v_bc text;
+  v_bc_emp text;
   v_tipo bigint;
   v_otra bigint;
   entra boolean;
@@ -349,7 +350,7 @@ begin
     if new.motivo_perdida_id is null then raise exception 'Perdida: falta el motivo de pérdida'; end if;
     if entra and new.fecha_perdida is null then new.fecha_perdida := current_date; end if;
   end if;
-  select fi.bc_no into v_bc from public.ventas_ficha fi where fi.id = new.ficha_id;
+  select fi.bc_no, fi.bc_empresa into v_bc, v_bc_emp from public.ventas_ficha fi where fi.id = new.ficha_id;
 
   -- 4. Vehículo concreto (Jose 10/12/2026): marca, modelo y tipo salen del vehículo de BC; no se ponen a mano.
   if new.vehiculo_bc_no is not null and (tg_op = 'INSERT' or entra or old.vehiculo_bc_no is distinct from new.vehiculo_bc_no) then
@@ -423,11 +424,11 @@ begin
       raise exception '%: la factura no se puede quitar', f.nombre; end if;
   end if;
   -- 8. Facturada y Ganada: factura de venta de BC (solo se emite con el pago total; Jose 13/12/2026) y ficha
-  -- vinculada a un cliente que ya está en bc_clientes (D-13, D-55, D-56)
+  -- vinculada a un cliente que ya está en la copia de clientes de BC (D-13, D-55, D-56; sección 21)
   if (f.clave = 'facturada' or f.tipo = 'ganada') and entra then
     if v_bc is null then
       raise exception '%: la ficha debe estar vinculada con un cliente de BC', f.nombre; end if;
-    if not exists (select 1 from public.bc_clientes b where b.no = v_bc) then   -- solo lectura
+    if not public.ventas_cliente_bc_existe(v_bc, v_bc_emp) then
       raise exception '%: el cliente % aún no ha llegado de BC; espera a la sincronización', f.nombre, v_bc; end if;
     if new.factura_bc_no is null then
       raise exception '%: elige la factura de venta (de las importadas de BC)', f.nombre; end if;
@@ -2812,3 +2813,163 @@ select n.*,
   cross join lateral (
     select case when n.t = 'nuevo' and n.en_cetelem and not n.pagado
                 then (coalesce(n.factura_compra_fecha, n.fecha_financiacion) + interval '1 year')::date end as fecha_limite_pago) lp;
+
+-- ======================================================================
+-- 21. COPIA DE CLIENTES DE BC (14/12/2026). Detalle: sql/ventas_sandbox_35_clientes_bc.sql
+-- 14/12/2026 noche. Copia mínima diaria de los clientes de BC (Jose decidió: copia mínima y no solo consulta al
+-- momento, para que la Agenda, la búsqueda y el cuadro de mando no dependan de BC). De las DOS empresas
+-- (Producción y Costa Blanca tienen clientes propios). Solo los campos que usa el CRM. La carga la hace la Edge
+-- Function ventas-bc-sync (solo lectura de BC) llamada con {"partes":["clientes"]}.
+--
+-- Qué toca (todo nuestro, prefijo ventas_; nada del compañero):
+--   * tabla nueva ventas_bc_cliente (+ RLS de solo lectura para admin, comercial y gestores);
+--   * ventas_ficha: columna nueva bc_empresa; el índice único pasa de (bc_no) a (empresa, bc_no), porque el mismo
+--     nº de cliente puede existir en las dos empresas;
+--   * función nueva ventas_cliente_bc_existe() y la regla 8 de ventas_oportunidad_reglas() la usa en vez de leer
+--     bc_clientes (en tu proyecto propio no existirá bc_clientes; en el sandbox se sigue mirando por los 3 de prueba);
+--   * funciones de carga ventas_bc_sync_clientes() y ventas_bc_sync_clientes_cierre() (solo service_role);
+--   * PARTE FINAL: tarea programada ventas-bc-clientes-diario a las 05:15 UTC (usa los secretos del Vault del 34).
+-- No borra ningún dato. Se puede repetir.
+-- ======================================================================
+
+-- 1. COPIA DE CLIENTES DE BC
+create table if not exists public.ventas_bc_cliente (
+  empresa text not null,                 -- empresa de BC (AC-LLAR PRODUCCION / AC-LLAR Costa Blanca S.L.)
+  no text not null,                      -- nº de cliente en BC
+  nombre text,                           -- Name + Name_2
+  nif text,                              -- VAT_Registration_No
+  telefono text,                         -- Phone_No
+  movil text,                            -- MobilePhoneNo
+  email text,                            -- E_Mail
+  direccion text,
+  cp text,
+  ciudad text,
+  provincia text,                        -- County
+  vendedor_bc text,                      -- Salesperson_Code
+  centro_resp_bc text,                   -- Responsibility_Center
+  bloqueado boolean not null default false,   -- Blocked distinto de vacío
+  privacidad boolean not null default false,  -- Privacy_Blocked: solo se guarda el nº, sin datos personales
+  modificado_bc date,
+  baja boolean not null default false,   -- ya no llega de BC (no se borra)
+  sincronizado_at timestamptz,
+  visto_sync_at timestamptz,
+  tels text generated always as (
+    regexp_replace(coalesce(telefono, ''), '\D', '', 'g') || '|' || regexp_replace(coalesce(movil, ''), '\D', '', 'g')) stored,
+  constraint ventas_bc_cliente_pkey primary key (empresa, no)
+);
+create index if not exists ventas_bc_cliente_no_idx on public.ventas_bc_cliente (no);
+create index if not exists ventas_bc_cliente_nif_idx on public.ventas_bc_cliente (nif);
+create index if not exists ventas_bc_cliente_email_idx on public.ventas_bc_cliente (lower(email));
+alter table public.ventas_bc_cliente enable row level security;
+revoke all on public.ventas_bc_cliente from anon;
+grant select on public.ventas_bc_cliente to authenticated;
+drop policy if exists "ventas_bc_cliente leer" on public.ventas_bc_cliente;
+create policy "ventas_bc_cliente leer" on public.ventas_bc_cliente for select to authenticated
+  using ((select public.mi_rol()) in ('admin','comercial') or (select public.ventas_es_gestor()));
+
+-- 2. FICHA: empresa del cliente de BC vinculado
+alter table public.ventas_ficha add column if not exists bc_empresa text;
+drop index if exists public.ventas_ficha_bc_no_key;   -- (creado en la sección 2)
+create unique index if not exists ventas_ficha_bc_key on public.ventas_ficha (coalesce(bc_empresa, ''), bc_no) where bc_no is not null;
+
+-- 3. ¿EXISTE EL CLIENTE EN BC? En la copia propia; en el sandbox, también en bc_clientes (3 clientes de prueba).
+create or replace function public.ventas_cliente_bc_existe(p_no text, p_empresa text)
+ returns boolean
+ language plpgsql
+ stable
+ set search_path to 'public'
+as $$
+declare r boolean;
+begin
+  if exists (select 1 from public.ventas_bc_cliente b
+              where b.no = p_no and not b.baja and (p_empresa is null or b.empresa = p_empresa)) then
+    return true;
+  end if;
+  if to_regclass('public.bc_clientes') is not null then   -- solo lectura; no existirá en el proyecto propio
+    execute 'select exists (select 1 from public.bc_clientes where no = $1)' into r using p_no;
+    return coalesce(r, false);
+  end if;
+  return false;
+end $$;
+
+-- 5. CARGA (la llama la Edge Function por trozos; solo service_role)
+create or replace function public.ventas_bc_sync_clientes(p_empresa text, p_filas jsonb, p_ahora timestamptz)
+ returns integer
+ language plpgsql
+ security definer
+ set search_path to 'public'
+as $$
+declare n integer;
+begin
+  with x as (
+    select trim(e ->> 'No') as no,
+           coalesce((e ->> 'Privacy_Blocked')::boolean, false) as priv,
+           nullif(trim(concat_ws(' ', nullif(trim(e ->> 'Name'), ''), nullif(trim(e ->> 'Name_2'), ''))), '') as nombre,
+           nullif(upper(regexp_replace(e ->> 'VAT_Registration_No', '[\s.-]', '', 'g')), '') as nif,
+           nullif(trim(e ->> 'Phone_No'), '') as telefono,
+           nullif(trim(e ->> 'MobilePhoneNo'), '') as movil,
+           nullif(lower(trim(e ->> 'E_Mail')), '') as email,
+           nullif(trim(concat_ws(' ', nullif(trim(e ->> 'Address'), ''), nullif(trim(e ->> 'Address_2'), ''))), '') as direccion,
+           nullif(trim(e ->> 'Post_Code'), '') as cp,
+           nullif(trim(e ->> 'City'), '') as ciudad,
+           nullif(trim(e ->> 'County'), '') as provincia,
+           nullif(trim(e ->> 'Salesperson_Code'), '') as vendedor_bc,
+           nullif(trim(e ->> 'Responsibility_Center'), '') as centro_resp_bc,
+           coalesce(nullif(trim(e ->> 'Blocked'), ''), '_blank_') <> '_blank_' as bloqueado,
+           nullif(nullif(e ->> 'Last_Date_Modified', ''), '0001-01-01')::date as modificado_bc
+      from jsonb_array_elements(p_filas) e
+     where nullif(trim(e ->> 'No'), '') is not null)
+  insert into public.ventas_bc_cliente as c (empresa, no, nombre, nif, telefono, movil, email, direccion, cp, ciudad, provincia,
+         vendedor_bc, centro_resp_bc, bloqueado, privacidad, modificado_bc, baja, sincronizado_at, visto_sync_at)
+  select p_empresa, no,
+         case when priv then null else nombre end, case when priv then null else nif end,
+         case when priv then null else telefono end, case when priv then null else movil end,
+         case when priv then null else email end, case when priv then null else direccion end,
+         case when priv then null else cp end, case when priv then null else ciudad end,
+         case when priv then null else provincia end,
+         vendedor_bc, centro_resp_bc, bloqueado, priv, modificado_bc, false, p_ahora, p_ahora
+    from x
+  on conflict (empresa, no) do update set
+         nombre = excluded.nombre, nif = excluded.nif, telefono = excluded.telefono, movil = excluded.movil,
+         email = excluded.email, direccion = excluded.direccion, cp = excluded.cp, ciudad = excluded.ciudad,
+         provincia = excluded.provincia, vendedor_bc = excluded.vendedor_bc, centro_resp_bc = excluded.centro_resp_bc,
+         bloqueado = excluded.bloqueado, privacidad = excluded.privacidad, modificado_bc = excluded.modificado_bc,
+         baja = false, visto_sync_at = excluded.visto_sync_at,
+         sincronizado_at = case when (c.nombre, c.nif, c.telefono, c.movil, c.email, c.direccion, c.cp, c.ciudad, c.provincia,
+                                      c.bloqueado, c.privacidad, c.baja)
+                                     is distinct from (excluded.nombre, excluded.nif, excluded.telefono, excluded.movil,
+                                      excluded.email, excluded.direccion, excluded.cp, excluded.ciudad, excluded.provincia,
+                                      excluded.bloqueado, excluded.privacidad, false)
+                                then excluded.sincronizado_at else c.sincronizado_at end;
+  get diagnostics n = row_count;
+  return n;
+end $$;
+
+-- Al acabar: los de esas empresas que no han llegado en esta carga quedan de baja (no se borran). Si de una empresa
+-- no ha llegado ninguno, no se toca (sería un fallo de lectura, no que BC se haya quedado sin clientes).
+create or replace function public.ventas_bc_sync_clientes_cierre(p_empresas text[], p_ahora timestamptz, p_detalle jsonb)
+ returns jsonb
+ language plpgsql
+ security definer
+ set search_path to 'public'
+as $$
+declare nb integer := 0; n integer; e text; det jsonb := coalesce(p_detalle, '{}'::jsonb);
+begin
+  foreach e in array p_empresas loop
+    if exists (select 1 from public.ventas_bc_cliente where empresa = e and visto_sync_at = p_ahora) then
+      update public.ventas_bc_cliente set baja = true, sincronizado_at = p_ahora
+       where empresa = e and not baja and visto_sync_at is distinct from p_ahora;
+      get diagnostics n = row_count; nb := nb + n;
+    end if;
+  end loop;
+  det := det || jsonb_build_object('de_baja_por_no_llegar', nb);
+  insert into public.ventas_sync_estado as s (clave, ultimo_ok, ultimo_intento, ultimo_error, detalle)
+  values ('bc_clientes', now(), now(), null, det)
+  on conflict (clave) do update set ultimo_ok = now(), ultimo_intento = now(), ultimo_error = null, detalle = excluded.detalle;
+  return det;
+end $$;
+
+revoke all on function public.ventas_bc_sync_clientes(text, jsonb, timestamptz),
+                       public.ventas_bc_sync_clientes_cierre(text[], timestamptz, jsonb) from public, anon, authenticated;
+grant execute on function public.ventas_bc_sync_clientes(text, jsonb, timestamptz),
+                          public.ventas_bc_sync_clientes_cierre(text[], timestamptz, jsonb) to service_role;

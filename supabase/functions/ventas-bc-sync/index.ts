@@ -1,5 +1,5 @@
 // ======================================================================
-// CRM de ventas AC-LLAR · Edge Function ventas-bc-sync (parte 1: vehículos)
+// CRM de ventas AC-LLAR · Edge Function ventas-bc-sync (vehículos, facturas de compra y clientes)
 //
 // SOLO LECTURA DE BUSINESS CENTRAL. A BC solo se le hacen peticiones GET. La única petición POST es la que pide
 // el token a Microsoft (login.microsoftonline.com). Además, la app de Entra «CRM ventas - lectura BC» solo tiene
@@ -11,6 +11,9 @@
 // (ItemLedgerEntries) de cada empresa cuáles ya han salido (venta o consumo) y lo pasa todo a la función
 // ventas_bc_sync_productos() de la base de datos, que actualiza ventas_bc_producto sin borrar nada. Después trae las
 // facturas de compra registradas de esas autocaravanas (ventas_bc_sync_compras → ventas_bc_factura_compra).
+// Clientes (Jose 14/12/2026: copia mínima diaria): llamada aparte con el cuerpo {"partes":["clientes"]}; lee la página
+// Ficha_cliente de cada empresa (solo los campos que usa el CRM) y la pasa a ventas_bc_sync_clientes().
+// Sin cuerpo (o {"partes":["vehiculos"]}) hace vehículos + facturas de compra, como hasta ahora.
 //
 // Secretos (se guardan en Supabase → Edge Functions → Secrets; NUNCA en el código ni en el repo):
 //   VENTAS_BC_TENANT_ID, VENTAS_BC_CLIENT_ID, VENTAS_BC_CLIENT_SECRET   app de Entra de solo lectura
@@ -71,6 +74,29 @@ const lit = (s: string) => `'${String(s).replace(/'/g, "''")}'`;
 const num = (v: unknown) => Number(v ?? 0) || 0;
 const norm = (s: unknown) => String(s ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 
+const CAMPOS_CLIENTE = [
+  "No", "Name", "Name_2", "VAT_Registration_No", "Phone_No", "MobilePhoneNo", "E_Mail", "Address", "Address_2", "Post_Code",
+  "City", "County", "Salesperson_Code", "Responsibility_Center", "Blocked", "Privacy_Blocked", "Last_Date_Modified",
+];
+
+// Clientes de todas las empresas configuradas. Se mandan a la base de datos en trozos de 1.000 y al final se cierra
+// la carga (los que ya no llegan quedan de baja, sin borrarse).
+async function sincronizarClientes(sb: any, tk: string, empresas: string[], odata: (e: string) => string) {
+  const ahora = new Date().toISOString();
+  const leidos: Record<string, number> = {};
+  for (const e of empresas) {
+    const filas = await leerTodo(`${odata(e)}/Ficha_cliente?$select=${CAMPOS_CLIENTE.join(",")}`, tk);
+    leidos[e] = filas.length;
+    for (let i = 0; i < filas.length; i += 1000) {
+      const { error } = await sb.rpc("ventas_bc_sync_clientes", { p_empresa: e, p_filas: filas.slice(i, i + 1000), p_ahora: ahora });
+      if (error) throw new Error(`Base de datos (clientes ${e}): ${error.message}`);
+    }
+  }
+  const { data, error } = await sb.rpc("ventas_bc_sync_clientes_cierre", { p_empresas: empresas, p_ahora: ahora, p_detalle: { leidos } });
+  if (error) throw new Error(`Base de datos (cierre de clientes): ${error.message}`);
+  return { ok: true, ...data };
+}
+
 async function sincronizarCompras(sb: any, tk: string, empresas: string[], caravanas: Set<string>, cuerpo: any) {
   const api = `https://api.businesscentral.dynamics.com/v2.0/${env("VENTAS_BC_TENANT_ID")}/${env("VENTAS_BC_ENTORNO")}/api/v2.0`;
   const cias = await leerTodo(`${api}/companies`, tk);
@@ -110,6 +136,21 @@ Deno.serve(async (req) => {
     return new Response("No autorizado", { status: 401 });
   }
   const sb = createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"), { auth: { persistSession: false } });
+  const cuerpo = await req.json().catch(() => ({}));
+  const partes: string[] = Array.isArray(cuerpo?.partes) && cuerpo.partes.length ? cuerpo.partes : ["vehiculos"];
+  if (partes.includes("clientes")) {
+    try {
+      const tk = await token();
+      const empresas = (Deno.env.get("VENTAS_BC_EMPRESAS") ?? env("VENTAS_BC_EMPRESA")).split(";").map((x) => x.trim()).filter(Boolean);
+      const raiz = `https://api.businesscentral.dynamics.com/v2.0/${env("VENTAS_BC_TENANT_ID")}/${env("VENTAS_BC_ENTORNO")}/ODataV4`;
+      const clientes = await sincronizarClientes(sb, tk, empresas, (e) => `${raiz}/Company(${encodeURIComponent(lit(e))})`);
+      if (!partes.includes("vehiculos")) return Response.json({ ok: true, empresas, clientes });
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      await sb.rpc("ventas_sync_error", { p_clave: "bc_clientes", p_error: msg });
+      if (!partes.includes("vehiculos")) return Response.json({ ok: false, error: msg }, { status: 500 });
+    }
+  }
   try {
     const tk = await token();
     const empresas = (Deno.env.get("VENTAS_BC_EMPRESAS") ?? env("VENTAS_BC_EMPRESA")).split(";").map((x) => x.trim()).filter(Boolean);
@@ -177,7 +218,7 @@ Deno.serve(async (req) => {
     //    la última sincronización correcta (menos 2 días de margen). Un fallo aquí no deshace lo de los vehículos.
     let compras: unknown;
     try {
-      compras = await sincronizarCompras(sb, tk, empresas, new Set(nums), await req.json().catch(() => ({})));
+      compras = await sincronizarCompras(sb, tk, empresas, new Set(nums), cuerpo);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       await sb.rpc("ventas_sync_error", { p_clave: "bc_compras", p_error: msg });

@@ -167,9 +167,7 @@
   async function cargarOportunidades() {
     const ops = await q(sb().from("ventas_oportunidad_resumen").select("*").eq("anulada", false).order("fecha_entrada", { ascending: false }).limit(3000));
     const fichas = await enTrozos("ventas_ficha", "*", "id", ops.map((o) => o.ficha_id));
-    const bcNos = fichas.map((f) => f.bc_no).filter(Boolean);
-    let bcs = [];
-    try { bcs = await enTrozos("bc_clientes", "no,nombre,telefono,movil,email,nif", "no", bcNos); } catch (e) { bcs = []; } // solo lectura
+    const cliDe = await leerClientesBC(fichas);
     const ids = ops.map((o) => o.id);
     const [icat, imod] = await Promise.all([
       enTrozos("ventas_oportunidad_catalogo", "oportunidad_id,catalogo_id", "oportunidad_id", ids),
@@ -182,11 +180,10 @@
     const vehs = await leerProductos(ops.map((o) => o.vehiculo_bc_no).filter(Boolean));
     const vehIdx = Object.fromEntries(vehs.map((v) => [v.no, v]));
     const fichaIdx = Object.fromEntries(fichas.map((f) => [f.id, f]));
-    const bcIdx = Object.fromEntries(bcs.map((b) => [b.no, b]));
     const intC = {}, intM = {};
     for (const r of icat) (intC[r.oportunidad_id] = intC[r.oportunidad_id] || []).push(r.catalogo_id);
     for (const r of imod) (intM[r.oportunidad_id] = intM[r.oportunidad_id] || []).push(r.modelo_id);
-    return ops.map((o) => { const fi = fichaIdx[o.ficha_id] || null; return { ...o, _ficha: fi, _bc: fi && fi.bc_no ? bcIdx[fi.bc_no] || null : null, _intC: intC[o.id] || [], _intM: intM[o.id] || [], _intV: intV[o.id] || [], _veh: o.vehiculo_bc_no ? vehIdx[o.vehiculo_bc_no] || null : null }; });
+    return ops.map((o) => { const fi = fichaIdx[o.ficha_id] || null; return { ...o, _ficha: fi, _bc: cliDe(fi), _intC: intC[o.id] || [], _intM: intM[o.id] || [], _intV: intV[o.id] || [], _veh: o.vehiculo_bc_no ? vehIdx[o.vehiculo_bc_no] || null : null }; });
   }
   const nombreModelo = (cat, id) => { let m = cat.modelo[id]; if (m && m.fusionado_en && cat.modelo[m.fusionado_en]) m = cat.modelo[m.fusionado_en]; if (!m) return null; const marca = cat.nom(m.marca_id); return (marca && marca !== "—" && !/^otras$/i.test(marca) ? marca + " " : "") + m.nombre; };
   const nombreCli = (fi, bc) => (bc && bc.nombre) || (fi && (fi.nombre || fi.persona_contacto)) || (fi ? "(ficha sin nombre)" : "(anónimo)");
@@ -530,6 +527,22 @@
           modelos.map((m) => chipBtn(valM.includes(m.id), m.nombre + (marcasSel.length === 1 ? "" : " · " + cat.nom(m.marca_id)), () => toggle(valM, m.id, onM), m.id)))));
   }
 
+  // ================= clientes de BC (copia mínima diaria propia, script 35; Jose 14/12/2026) =================
+  // ventas_bc_cliente: clientes de las dos empresas de BC (el mismo nº puede estar en las dos). En el sandbox se mira
+  // también bc_clientes (solo lectura), donde están los 3 clientes de prueba; en el proyecto propio no existirá.
+  const COLS_CLI = "empresa,no,nombre,telefono,movil,email,nif,direccion,cp,ciudad,provincia,bloqueado,baja";
+  const COLS_CLI_VIEJA = "no,nombre,telefono,movil,email,nif,direccion,cp,ciudad,provincia";
+  const claveCli = (b) => (b.empresa || "") + "|" + b.no;
+  async function leerClientesBC(fichas) {
+    const nos = [...new Set(fichas.map((f) => f && f.bc_no).filter(Boolean))];
+    let a = []; try { a = await enTrozos("ventas_bc_cliente", COLS_CLI, "no", nos); } catch (e) { a = []; }
+    const faltan = nos.filter((n) => !a.some((b) => b.no === n));
+    let v = []; if (faltan.length) { try { v = await enTrozos("bc_clientes", COLS_CLI_VIEJA, "no", faltan); } catch (e) { v = []; } }
+    const porClave = {}, porNo = {};
+    for (const b of [...a, ...v]) { porClave[claveCli(b)] = b; if (!porNo[b.no] || porNo[b.no].baja) porNo[b.no] = b; }
+    return (f) => (f && f.bc_no ? (f.bc_empresa && porClave[f.bc_empresa + "|" + f.bc_no]) || porNo[f.bc_no] || null : null);
+  }
+  const empCli = (b) => (b && b.empresa ? " · " + empCorta(b.empresa) : "") + (b && b.bloqueado ? " · bloqueado en BC" : "");
   // ================= búsqueda de coincidencias (antes de crear o para vincular con BC) =================
   async function buscarCoincidencias({ telefono, email, nif, soloBC }) {
     const t = tel9(telefono), e = String(email || "").trim().toLowerCase(), n = String(nif || "").trim().toUpperCase();
@@ -539,13 +552,15 @@
       if (t.length >= 6) jobs.push(q(sb().from("ventas_ficha").select("*").ilike("tels", "%" + t + "%").limit(8)).then((r) => res.fichas.push(...r)));
       if (e.includes("@")) jobs.push(q(sb().from("ventas_ficha").select("*").eq("email_norm", e.replace(/\s/g, "")).limit(8)).then((r) => res.fichas.push(...r)));
     }
-    // bc_clientes: solo lectura
-    if (t.length >= 6) jobs.push(q(sb().from("bc_clientes").select("no,nombre,telefono,movil,email,nif,ciudad").ilike("tels", "%" + t + "%").limit(8)).then((r) => res.bc.push(...r)).catch(() => {}));
-    if (e.includes("@")) jobs.push(q(sb().from("bc_clientes").select("no,nombre,telefono,movil,email,nif,ciudad").ilike("email", likeSeguro(e)).limit(8)).then((r) => res.bc.push(...r)).catch(() => {}));
-    if (n.length >= 5) jobs.push(q(sb().from("bc_clientes").select("no,nombre,telefono,movil,email,nif,ciudad").eq("nif", n).limit(8)).then((r) => res.bc.push(...r)).catch(() => {}));
+    // Clientes de BC: copia propia (ventas_bc_cliente) y, en el sandbox, bc_clientes. Solo lectura.
+    for (const [tabla, cols, extra] of [["ventas_bc_cliente", COLS_CLI, (qq) => qq.eq("baja", false)], ["bc_clientes", COLS_CLI_VIEJA, (qq) => qq]]) {
+      if (t.length >= 6) jobs.push(q(extra(sb().from(tabla).select(cols)).ilike("tels", "%" + t + "%").limit(8)).then((r) => res.bc.push(...r)).catch(() => {}));
+      if (e.includes("@")) jobs.push(q(extra(sb().from(tabla).select(cols)).ilike("email", likeSeguro(e)).limit(8)).then((r) => res.bc.push(...r)).catch(() => {}));
+      if (n.length >= 5) jobs.push(q(extra(sb().from(tabla).select(cols)).eq("nif", n).limit(8)).then((r) => res.bc.push(...r)).catch(() => {}));
+    }
     await Promise.all(jobs);
-    const uniq = (arr, k) => { const s = new Set(); return arr.filter((x) => (s.has(x[k]) ? false : (s.add(x[k]), true))); };
-    return { fichas: uniq(res.fichas, "id"), bc: uniq(res.bc, "no") };
+    const uniq = (arr, k) => { const s = new Set(); return arr.filter((x) => { const c = k(x); return s.has(c) ? false : (s.add(c), true); }); };
+    return { fichas: uniq(res.fichas, (x) => x.id), bc: uniq(res.bc, claveCli) };
   }
 
   // ================= alta rápida =================
@@ -593,8 +608,9 @@
         let fichaId = null;
         if (elegido && elegido.tipo === "ficha") fichaId = elegido.ficha.id;
         else if (elegido && elegido.tipo === "bc") {
-          const ya = await q(sb().from("ventas_ficha").select("id").eq("bc_no", elegido.bc.no).maybeSingle());
-          fichaId = ya ? ya.id : (fichaCreada.current || (await q(sb().from("ventas_ficha").insert({ bc_no: elegido.bc.no, vinculado_bc_at: new Date().toISOString(), vinculado_bc_por: yo }).select("id").single())).id);
+          const emp = elegido.bc.empresa || null;
+          const ya = (await q(sb().from("ventas_ficha").select("id,bc_empresa").eq("bc_no", elegido.bc.no))).find((x) => !emp || !x.bc_empresa || x.bc_empresa === emp);
+          fichaId = ya ? ya.id : (fichaCreada.current || (await q(sb().from("ventas_ficha").insert({ bc_no: elegido.bc.no, bc_empresa: emp, vinculado_bc_at: new Date().toISOString(), vinculado_bc_por: yo }).select("id").single())).id);
         } else if (hayContacto) {
           fichaId = fichaCreada.current || (await q(sb().from("ventas_ficha").insert({ nombre: f.nombre.trim(), telefono: vacio(f.telefono.trim()), email: vacio(f.email.trim()) }).select("id").single())).id;
         }
@@ -625,7 +641,7 @@
         elegido
           ? h("div", { style: { ...caja(T), background: T.bgAlt, padding: "10px 12px", display: "flex", alignItems: "center", gap: "10px" } },
             h("div", { style: { flex: 1 } }, h("div", { style: { fontWeight: 700 } }, elegido.tipo === "bc" ? elegido.bc.nombre : nombreCli(elegido.ficha)),
-              h("div", { style: { fontSize: "12px", color: T.inkSoft } }, elegido.tipo === "bc" ? "Cliente de BC " + elegido.bc.no + " · se enlaza sin copiar sus datos" : "Ficha existente del CRM" + (elegido.ficha.bc_no ? " · BC " + elegido.ficha.bc_no : ""))),
+              h("div", { style: { fontSize: "12px", color: T.inkSoft } }, elegido.tipo === "bc" ? "Cliente de BC " + elegido.bc.no + empCli(elegido.bc) + " · se enlaza sin copiar sus datos a la ficha" : "Ficha existente del CRM" + (elegido.ficha.bc_no ? " · BC " + elegido.ficha.bc_no : ""))),
             h("button", { type: "button", onClick: () => setElegido(null), style: btn(T) }, "Cambiar"))
           : h(Grid, { min: 190 },
             h(Field, { T, label: "Nombre" }, h(Txt, { T, value: f.nombre, onChange: set("nombre"), autoFocus: true })),
@@ -635,7 +651,7 @@
           h("div", { style: { padding: "8px 10px", fontWeight: 700, fontSize: "13px", color: CH.ambar.fg } }, "Posibles coincidencias: comprueba que no exista ya"),
           h("div", { style: { background: T.surface } },
             coinc.fichas.map((fi) => { const ab = abiertasDe(fi.id); return filaCoinc("f" + fi.id, nombreCli(fi) + " · ficha CRM", [fi.telefono, fi.email].filter(Boolean).join(" · "), () => setElegido({ tipo: "ficha", ficha: fi }), ab.length ? "Ya tiene " + ab.length + " oportunidad(es) abierta(s): #" + ab.map((o) => o.numero).join(", #") : null); }),
-            coinc.bc.map((b) => filaCoinc("b" + b.no, b.nombre + " · cliente BC " + b.no, [b.movil || b.telefono, b.email, b.ciudad].filter(Boolean).join(" · "), () => setElegido({ tipo: "bc", bc: b }))))) : null,
+            coinc.bc.map((b) => filaCoinc("b" + claveCli(b), b.nombre + " · cliente BC " + b.no + empCli(b), [b.movil || b.telefono, b.email, b.ciudad].filter(Boolean).join(" · "), () => setElegido({ tipo: "bc", bc: b }))))) : null,
         !elegido && !hayContacto ? h("label", { style: { display: "flex", gap: "8px", alignItems: "center", fontSize: "13px", color: T.inkSoft } },
           h("input", { type: "checkbox", checked: anonimo, onChange: (e) => setAnonimo(e.target.checked) }), "Interesado anónimo (sin datos de contacto)") : null,
         h(Grid, { min: 190 },
@@ -1849,7 +1865,7 @@
           q(sb().from("ventas_historial").select("*").eq("oportunidad_id", id).order("fecha", { ascending: false }).limit(300)),
         ]);
         let bc = null;
-        if (ficha && ficha.bc_no) { try { bc = await q(sb().from("bc_clientes").select("no,nombre,telefono,movil,email,nif,direccion,cp,ciudad,provincia").eq("no", ficha.bc_no).maybeSingle()); } catch (e) { bc = null; } }
+        if (ficha && ficha.bc_no) { try { bc = (await leerClientesBC([ficha]))(ficha); } catch (e) { bc = null; } }
         setD({ o, ficha, bc, intC: icat.map((r) => r.catalogo_id), intM: imod.map((r) => r.modelo_id), intV: iveh.map((r) => r.vehiculo_bc_no), vehs: iveh, acts, ofs, hist });
         setOp(Object.fromEntries(CAMPOS_OP.map((k) => [k, aForm(k, o[k])])));
         setFi(Object.fromEntries(CAMPOS_FICHA.map((k) => [k, aForm(k, ficha ? ficha[k] : (k === "tipo_cliente" ? "particular" : k === "cliente_anterior" || k === "preferencia_contacto" ? "desconocido" : null))])));
@@ -2043,20 +2059,20 @@
     async function vincular(b) {
       setErr("");
       try {
-        await q(sb().from("ventas_ficha").update({ bc_no: b.no, vinculado_bc_at: new Date().toISOString(), vinculado_bc_por: yo }).eq("id", d.ficha.id));
+        await q(sb().from("ventas_ficha").update({ bc_no: b.no, bc_empresa: b.empresa || null, vinculado_bc_at: new Date().toISOString(), vinculado_bc_por: yo }).eq("id", d.ficha.id));
         setConfirmar(null); setBusq(null); await recargar();
-      } catch (e) { setErr(/ventas_ficha_bc_no_key/.test(errTxt(e)) ? "Ese cliente de BC ya está vinculado a otra ficha del CRM." : errTxt(e)); }
+      } catch (e) { setErr(/ventas_ficha_bc_(no_)?key/.test(errTxt(e)) ? "Ese cliente de BC ya está vinculado a otra ficha del CRM." : errTxt(e)); }
     }
     const ver = (k) => !bcManda || !!fi[k]; // vinculada con BC: solo se muestran los datos propios que tengan valor
     const disF = bcManda; // vinculada con BC: los datos propios quedan como histórico (D-57)
     return h("div", { style: caja(T) },
       h(Titulo, { T }, "Cliente"),
       d.bc ? h("div", { style: { background: T.bgAlt, borderRadius: "10px", padding: "10px 12px", marginBottom: "12px", fontSize: "13px" } },
-        h("div", { style: { fontWeight: 800 } }, d.bc.nombre, h("span", { style: { color: T.inkSoft, fontWeight: 600 } }, " · BC " + d.bc.no)),
+        h("div", { style: { fontWeight: 800 } }, d.bc.nombre, h("span", { style: { color: T.inkSoft, fontWeight: 600 } }, " · BC " + d.bc.no + empCli(d.bc))),
         h("div", { style: { color: T.inkSoft } }, [d.bc.movil, d.bc.telefono, d.bc.email, d.bc.nif].filter(Boolean).join(" · ")),
         h("div", { style: { color: T.inkSoft } }, [d.bc.direccion, d.bc.cp, d.bc.ciudad, d.bc.provincia].filter(Boolean).join(", ")),
         h("div", { style: { color: T.inkFaint, fontSize: "12px", marginTop: "4px" } }, "Vinculado por " + (d.ficha.vinculado_bc_por || "—") + " el " + fFecha(d.ficha.vinculado_bc_at) + ". Mandan los datos de BC."))
-        : bcManda ? h("div", { style: { marginBottom: "12px" } }, h(Aviso, { T, tipo: "error" }, "Vinculada con BC " + d.ficha.bc_no + ", pero ese cliente aún no aparece en bc_clientes (espera a la sincronización).")) : null,
+        : bcManda ? h("div", { style: { marginBottom: "12px" } }, h(Aviso, { T, tipo: "error" }, "Vinculada con BC " + d.ficha.bc_no + ", pero ese cliente aún no está en la copia de clientes de BC (se actualiza cada día a primera hora).")) : null,
       h(Grid, { min: 110 },
         h(Field, { T, label: "Tipo de cliente" }, h(Sel, { T, vacioTxt: false, value: fi.tipo_cliente, onChange: sf("tipo_cliente"), options: TIPOS_CLI })),
         ver("nombre") ? h(Field, { T, label: bcManda ? "Nombre (histórico)" : "Nombre", req: !bcManda }, h(Txt, { T, disabled: disF, value: fi.nombre, onChange: sf("nombre") })) : null,
@@ -2076,12 +2092,12 @@
         h("div", { style: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" } },
           h("button", { "data-ventas-buscar-bc": "1", onClick: buscarBC, disabled: buscando, style: btn(T) }, buscando ? "Buscando…" : "Buscar en BC para vincular"),
           h("span", { style: { fontSize: "12px", color: T.inkFaint } }, "Por teléfono, correo o NIF. Nunca se vincula solo: confirma tú. Obligatorio para Ganada.")),
-        busq ? (busq.length ? busq.map((b) => h("div", { key: b.no, style: { display: "flex", alignItems: "center", gap: "8px", padding: "8px 0", borderTop: `1px solid ${T.border}`, marginTop: "8px", fontSize: "13px" } },
-          h("div", { style: { flex: 1 } }, h("b", null, b.nombre), " · BC " + b.no, h("div", { style: { color: T.inkSoft, fontSize: "12px" } }, [b.movil || b.telefono, b.email, b.nif, b.ciudad].filter(Boolean).join(" · "))),
-          confirmar === b.no
+        busq ? (busq.length ? busq.map((b) => h("div", { key: claveCli(b), style: { display: "flex", alignItems: "center", gap: "8px", padding: "8px 0", borderTop: `1px solid ${T.border}`, marginTop: "8px", fontSize: "13px" } },
+          h("div", { style: { flex: 1 } }, h("b", null, b.nombre), " · BC " + b.no + empCli(b), h("div", { style: { color: T.inkSoft, fontSize: "12px" } }, [b.movil || b.telefono, b.email, b.nif, b.ciudad].filter(Boolean).join(" · "))),
+          confirmar === claveCli(b)
             ? h(React.Fragment, null, h("button", { onClick: () => vincular(b), style: btn(T, "p") }, "Confirmar vínculo"), h("button", { onClick: () => setConfirmar(null), style: btn(T) }, "No"))
-            : h("button", { onClick: () => setConfirmar(b.no), style: btn(T) }, "Es este")))
-          : h("div", { style: { fontSize: "13px", color: T.inkSoft, marginTop: "8px" } }, "Sin coincidencias en BC. Si el cliente se acaba de dar de alta, puede tardar hasta la próxima sincronización.")) : null) : null);
+            : h("button", { onClick: () => setConfirmar(claveCli(b)), style: btn(T) }, "Es este")))
+          : h("div", { style: { fontSize: "13px", color: T.inkSoft, marginTop: "8px" } }, "Sin coincidencias en BC. Si el cliente se acaba de dar de alta en BC, aparecerá mañana (la copia se actualiza cada día a primera hora).")) : null) : null);
   }
 
   function BloqueActividades({ ctx, o, acts, onHecho, nueva, setNueva }) {
