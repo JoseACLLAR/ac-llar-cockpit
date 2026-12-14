@@ -412,8 +412,9 @@
     const [st, setSt] = useState(null);
     const [stErr, setStErr] = useState("");
 
+    const verRevisarRef = React.useRef(false); // admin o gestor: lista «Revisar» y errores de la sincronización
     async function recargarStock() {
-      try { setSt(await cargarStock()); setStErr(""); } catch (e) { setStErr("no se pudo leer (" + errTxt(e) + "). ¿Está ejecutado el script 09?"); }
+      try { setSt(await cargarStock(verRevisarRef.current)); setStErr(""); } catch (e) { setStErr("no se pudo leer (" + errTxt(e) + "). ¿Está ejecutado el script 09?"); }
     }
 
     async function recargar() {
@@ -436,6 +437,7 @@
           let pe = []; try { pe = (await q(sb().rpc("ventas_responsables"))) || []; } catch (e) { pe = []; } // script 28
           if (!vivo) return;
           setYo(email); setRol(r); setGestor(g); setCat(c); setPersonas(pe); setFijaObj(fo);
+          verRevisarRef.current = r === "admin" || g;
           setFiltro(lsGet("filtro:" + email, { resp: "", centro: "", fase: "" }));
           await recargar();
         } catch (e) { if (vivo) setErr("No se pudo abrir el CRM de ventas: " + errTxt(e)); }
@@ -721,16 +723,25 @@
   const codVeh = (p) => (p && (p.codigo_ac || p.hq_codigo || p.matricula || p.no)) || "—";
   const eur2 = (n) => (n == null || n === "" ? "—" : Number(n).toLocaleString("es-ES", { style: "currency", currency: "EUR", minimumFractionDigits: 2, maximumFractionDigits: 2 }));
   const diasEntre = (a, b) => Math.round((new Date(b + "T12:00:00") - new Date(a + "T12:00:00")) / 86400000);
-  async function cargarStock() {
-    const [stock, uso] = await Promise.all([
+  // Empresa de BC donde está la unidad (script 31): nombre corto para la lista
+  const empCorta = (e) => (!e ? "" : /costa\s*blanca/i.test(e) ? "Costa Blanca" : /producci/i.test(e) ? "Producción" : e);
+  // Lecturas que pueden fallar si aún no está ejecutado su script: no bloquean la pantalla
+  const leerSuave = async (pr) => { try { return await q(pr); } catch (e) { return null; } };
+  async function cargarStock(verRevisar) {
+    const [stock, uso, emp, sync, revisar] = await Promise.all([
       q(sb().from("ventas_stock_prioridad").select("*").limit(2000)),
       q(sb().from("ventas_vehiculo_uso").select("*").limit(10000)),
+      leerSuave(sb().from("ventas_bc_producto").select("no,empresa").limit(5000)),                  // script 31
+      leerSuave(sb().from("ventas_sync_estado").select("*")),                                       // script 31
+      verRevisar ? leerSuave(sb().from("ventas_vehiculo_revisar").select("*").limit(500)) : null,  // script 31
     ]);
+    const empPor = Object.fromEntries((emp || []).map((r) => [r.no, r.empresa]));
+    for (const s of stock) s.empresa = s.empresa || empPor[s.no] || null;
     const orden = (s) => [s.nivel || 9, s.grupo || 9, s.fecha_clave || "9999-12-31", s.no].join("|");
     stock.sort((a, b) => (orden(a) < orden(b) ? -1 : 1));
     const usoPor = {};
     for (const u of uso) (usoPor[u.vehiculo_bc_no] = usoPor[u.vehiculo_bc_no] || []).push(u);
-    return { stock, stockIdx: Object.fromEntries(stock.map((s) => [s.no, s])), uso, usoPor };
+    return { stock, stockIdx: Object.fromEntries(stock.map((s) => [s.no, s])), uso, usoPor, sync: sync || [], revisar: revisar || [] };
   }
   // Otras oportunidades con el vehículo: la que lo compromete (bloquea) y las abiertas (aviso de cruce)
   function cruceVeh(ctx, no, opId) {
@@ -1059,10 +1070,15 @@
             fila(esManual(x.no) ? "Código (alta manual)" : "Código BC", x.no, true), fila("Código HQ / matrícula", [x.codigo_ac || x.hq_codigo, x.matricula].filter(Boolean).join(" · "), true), fila("Bastidor", x.bastidor, true),
             fila("Tipo", x.tipo), fila("Carrocería", x.carroceria), fila("Distribución", x.distribucion), fila("Chasis", x.chasis),
             fila("1.ª matriculación", x.fecha_matriculacion ? fFecha(x.fecha_matriculacion) : null), fila("Kilómetros", km), fila("Ubicación", x.ubicacion),
+            fila("Empresa (BC)", empCorta(x.empresa) || null),
             fila("Precio de venta (BC)", x.precio_venta != null ? eur(x.precio_venta) : null),
+            fila("Precio de oferta (BC)", x.precio_oferta != null && Number(x.precio_oferta) ? eur(x.precio_oferta) : null),
+            fila("Pedidos (BC)", x.cant_pedido_venta != null || x.cant_pedido_compra != null ? "de venta " + Number(x.cant_pedido_venta || 0) + " · de compra " + Number(x.cant_pedido_compra || 0) : null),
             x.url_hq ? fila("HQ", h("a", { href: x.url_hq, target: "_blank", rel: "noopener" }, "Abrir en HQ")) : null,
             x.hq_fecha_entrada ? fila("Alquiler: entrada en HQ", fFecha(x.hq_fecha_entrada) + " · óptimo " + fFecha(x.alquiler_optimo) + " · límite " + fFecha(x.alquiler_limite)) : null),
           bloque("Coste",
+            fila("Coste unitario (BC)", x.coste_unitario != null && Number(x.coste_unitario) ? eur(x.coste_unitario) : null),
+            fila("Último coste directo", x.ultimo_coste_directo != null && Number(x.ultimo_coste_directo) ? eur(x.ultimo_coste_directo) : null),
             fila("Factura de compra", x.factura_compra_no ? x.factura_compra_no + " · " + fFecha(x.factura_compra_fecha) : null, true),
             fila("Vencimiento factura", x.factura_compra_vencimiento ? fFecha(x.factura_compra_vencimiento) : null),
             fila("Pendiente en BC", x.factura_compra_pendiente != null ? eur(x.factura_compra_pendiente) + " (no fiable con póliza Cetelem)" : null),
@@ -1090,6 +1106,51 @@
           !puede ? h("div", { style: { fontSize: "12px", color: T.inkFaint } }, "Solo un administrador o un gestor del CRM puede cambiar la entrada en stock, el pagado y la nota.") : null),
         hist.length ? h("div", null, h("div", { style: { fontSize: "11px", fontWeight: 800, color: T.inkSoft, textTransform: "uppercase", marginBottom: "4px" } }, "Cambios"),
           hist.map((r) => h("div", { key: r.id, style: { fontSize: "12px", color: T.inkSoft } }, fFechaHora(r.fecha) + " · " + corto(r.autor_email) + " · " + ({ fecha_stock: "Entrada en stock", pagado_manual: "Pagado", nota: "Nota", alta_manual: "Alta manual", fecha_entrada: "Entrada en stock", propietario_ficha_id: "Propietario", baja: "Baja", baja_motivo: "Motivo de baja", sustituido_por: "Pasado a BC" }[r.campo] || r.campo) + ": " + (r.valor_anterior || "—") + " → " + (r.valor_nuevo || "—")))) : null));
+  }
+
+  // Fecha y hora de los datos de BC (Jose 14/12/2026): a la vista de todos. Si la última sincronización falló,
+  // el detalle del error solo lo ven admin y gestores (jefe de ventas, gerente, Jose).
+  const SYNC_NOMBRE = { bc_productos: "vehículos", bc_compras: "facturas de compra" };
+  function SyncBC({ ctx }) {
+    const { T } = ctx;
+    const ver = ctx.rol === "admin" || ctx.gestor;
+    const filas = ((ctx.st && ctx.st.sync) || []).filter((r) => SYNC_NOMBRE[r.clave]);
+    if (!filas.length) return null;
+    const fallo = (r) => r.ultimo_error && (!r.ultimo_ok || new Date(r.ultimo_intento) > new Date(r.ultimo_ok));
+    const prod = filas.find((r) => r.clave === "bc_productos") || filas[0];
+    const malas = filas.filter(fallo);
+    const bloq = prod.detalle && Number(prod.detalle.bloqueados_por_no_llegar);
+    return h("span", { "data-ventas-sync-bc": "1", style: { display: "inline-flex", gap: "6px", alignItems: "center", flexWrap: "wrap", fontSize: "12px", color: T.inkSoft, marginLeft: "8px" } },
+      h("span", { title: filas.map((r) => "BC " + SYNC_NOMBRE[r.clave] + ": " + fFechaHora(r.ultimo_ok)).join(" · ") }, "Datos de BC: " + fFechaHora(prod.ultimo_ok)),
+      malas.length ? (ver
+        ? h(Chip, { c: "rojo" }, malas.map((r) => "Falló " + SYNC_NOMBRE[r.clave] + " " + fFechaHora(r.ultimo_intento) + ": " + String(r.ultimo_error).slice(0, 160)).join(" · "))
+        : h(Chip, { c: "ambar" }, "Última actualización con incidencias")) : null,
+      ver && bloq ? h(Chip, { c: "ambar" }, bloq + " dejaron de llegar de BC") : null);
+  }
+
+  // Productos nuevos de BC que no entran a la venta porque no tienen temporada: los revisan admin y gestores
+  function RevisarBC({ ctx }) {
+    const { T } = ctx;
+    const [abierto, setAbierto] = useState(() => lsGet("ver_revisar_bc", true));
+    useEffect(() => lsSet("ver_revisar_bc", abierto), [abierto]);
+    if (!(ctx.rol === "admin" || ctx.gestor) || !ctx.st) return null;
+    const lista = ctx.st.revisar || [];
+    const td = (c, st) => h("td", { style: { padding: "3px 6px", borderBottom: `1px solid ${T.border}`, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", ...st } }, c);
+    return h("section", { "data-ventas-revisar-bc": "1", style: { ...caja(T), padding: "6px 10px" } },
+      h("button", { onClick: () => setAbierto(!abierto), "aria-expanded": abierto, style: { display: "flex", alignItems: "center", gap: "8px", background: "transparent", border: "none", cursor: "pointer", fontFamily: "inherit", padding: 0 } },
+        h("span", { style: { color: T.inkSoft, width: "10px", fontSize: "11px" } }, abierto ? "▾" : "▸"),
+        h("span", { style: { fontWeight: 800, color: T.ink, fontSize: "13px" } }, "Revisar en BC"),
+        h(Chip, { c: lista.length ? "ambar" : "gris" }, String(lista.length)),
+        h("span", { style: { fontSize: "12px", color: T.inkSoft } }, "Solo admin y gestores")),
+      abierto ? (lista.length
+        ? h("div", { style: { maxHeight: "272px", overflowY: "auto", marginTop: "6px" } },
+          h("table", { style: { width: "100%", borderCollapse: "collapse", fontSize: "12.5px", tableLayout: "fixed" } },
+            h("colgroup", null, ["120px", null, "110px", "90px", "110px", null].map((w, i) => h("col", { key: i, style: w ? { width: w } : null }))),
+            h("thead", null, h("tr", null, ["Código BC", "Vehículo", "Empresa", "Ped. compra", "Modificado BC", "Motivo"].map((t) => h("th", { key: t, style: { textAlign: "left", fontSize: "11px", color: T.inkSoft, fontWeight: 700, padding: "4px 6px", borderBottom: `1px solid ${T.border}` } }, t)))),
+            h("tbody", null, lista.map((r) => h("tr", { key: r.no, "data-ventas-revisar": r.no },
+              td(r.no, { fontFamily: ctx.F.mono }), td([r.marca, r.modelo].filter(Boolean).join(" ") || r.descripcion || "—"), td(empCorta(r.empresa) || "—"),
+              td(r.cant_pedido_compra != null ? String(Number(r.cant_pedido_compra)) : "—"), td(r.modificado_bc ? fFecha(r.modificado_bc) : "—"), td(r.motivo, { color: T.inkSoft }))))))
+        : h("div", { style: { fontSize: "12px", color: T.inkFaint, padding: "4px 0 2px 18px" } }, "Nada que revisar: todos los productos nuevos de BC tienen temporada o están fuera de la venta.")) : null);
   }
 
   function StockVender({ ctx, onAbrir, onNueva }) {
@@ -1120,7 +1181,8 @@
       filas.push(h("tr", { key: s.no, "data-ventas-stock": s.no },
         td(h(NivelChip, { s })),
         td(h("button", { type: "button", "data-ventas-stock-ver": s.no, title: "Ver los datos del vehículo", onClick: () => setVerVeh(s), style: { background: "none", border: "none", padding: 0, cursor: "pointer", fontFamily: "inherit", fontSize: "inherit", fontWeight: 700, color: T.ink, textDecoration: "underline", textDecorationColor: T.borderHi, textUnderlineOffset: "3px", maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, [s.marca, s.modelo].filter(Boolean).join(" ") || s.no), { maxWidth: "260px", overflow: "hidden", textOverflow: "ellipsis" }),
-        td(esManual(s.no) ? h("span", { title: "Alta manual" }, codVeh(s), " ", h(Chip, { c: "gris" }, "M")) : codVeh(s), { color: T.inkSoft }),
+        td(esManual(s.no) ? h("span", { title: "Alta manual" }, codVeh(s), " ", h(Chip, { c: "gris" }, "M"))
+          : /costa\s*blanca/i.test(s.empresa || "") ? h("span", { title: "Empresa de BC: " + s.empresa }, codVeh(s), " ", h(Chip, { c: "gris" }, "CB")) : codVeh(s), { color: T.inkSoft }),
         td(s.tipo || "—"),
         td(s.motivo, { color: T.inkSoft, maxWidth: "240px", overflow: "hidden", textOverflow: "ellipsis" }),
         td(s.nivel === 1 ? "en stock " + fFecha(s.fecha_clave) : cuentaAtras ? "pagar antes del " + fFecha(s.fecha_limite_pago) : fFecha(s.fecha_clave)),
@@ -1142,6 +1204,7 @@
           h("span", { style: { color: T.inkSoft, width: "10px", fontSize: "11px" } }, abierto ? "▾" : "▸"),
           h("span", { style: { fontWeight: 800, color: T.ink, fontSize: "13px" } }, "Stock a vender"),
           h(Chip, { c: "gris" }, String(ctx.st.stock.length))),
+        h(SyncBC, { ctx }),
         abierto ? h(React.Fragment, null,
           h("span", { style: { fontSize: "12px", color: T.inkSoft, marginLeft: "8px" } }, "Nivel"),
           pill(!fNivel, "Todos", () => setFNivel("")), ["1", "2", "3", "0"].map((n) => h(React.Fragment, { key: n }, pill(fNivel === n, n === "0" ? "Sin nivel" : n, () => setFNivel(n)))),
@@ -1153,7 +1216,7 @@
           // ~10 filas a la vista (cabecera + 10 × 24 px); si hay más, scroll dentro del grupo
           h("div", { "data-ventas-stock-scroll": "1", style: { maxHeight: "272px", overflowY: "auto" } },
             h("table", { style: { width: "100%", borderCollapse: "collapse", fontSize: "12.5px", tableLayout: "fixed" } },
-              h("colgroup", null, ["64px", null, "96px", "84px", null, "160px", "92px", "120px", "56px", "116px"].map((w, i) => h("col", { key: i, style: w ? { width: w } : null }))),
+              h("colgroup", null, ["64px", null, "124px", "84px", null, "160px", "92px", "120px", "56px", "116px"].map((w, i) => h("col", { key: i, style: w ? { width: w } : null }))),
               h("thead", null, h("tr", null, th("Nivel"), th("Vehículo"), th("Código"), th("Tipo"), th("Motivo"), th("Fecha clave"), th("Días", 1), th("Intereses Cetelem", 1), th("Oport.", 1), th(""))),
               h("tbody", null, gr.filas)))))
           : h("div", { style: { padding: "0 10px 8px 28px", color: T.inkFaint, fontSize: "12px" } }, "Ningún vehículo a la venta con estos filtros.")) : null);
@@ -1335,6 +1398,7 @@
       alta ? h(VehiculoManualForm, { ctx, onClose: () => setAlta(false), onGuardado: (no) => { setAlta(false); setOk("Dado de alta " + no); } }) : null,
       h(ManualesCoinciden, { ctx }),
       h(StockVender, { ctx, onAbrir, onNueva }),
+      h(RevisarBC, { ctx }),
       h(ModelosInteres, { ctx }),
       h("section", { style: caja(T) }, h(Titulo, { T }, "Extractos de Cetelem"),
         puede ? h(CetelemCarga, { ctx, onCargado: ctx.recargarStock }) : h("div", { style: { fontSize: "12.5px", color: T.inkSoft } }, "Solo administradores y gestores cargan los extractos.")));
