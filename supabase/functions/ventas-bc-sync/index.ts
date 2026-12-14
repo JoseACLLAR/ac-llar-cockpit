@@ -78,6 +78,10 @@ async function leerTodo(url: string, tk: string): Promise<any[]> {
 const lit = (s: string) => `'${String(s).replace(/'/g, "''")}'`;
 
 const num = (v: unknown) => Number(v ?? 0) || 0;
+// Autocaravana en una factura, oferta o pedido de venta: una de las que llegan de la ficha de producto o un código con
+// prefijo de autocaravana (ACT nuevas, ACOC ocasión, AC- y CB- alquiler). Las vendidas de temporadas pasadas ya no
+// tienen marcada «Caravana» en BC (Jose 15/12/2026: 294 facturas con autocaravana en Producción desde 2024).
+const esAutocaravana = (caravanas: Set<string>, n: string) => caravanas.has(n) || /^(ACT|ACOC|AC-|CB-)/i.test(n ?? "");
 const norm = (s: unknown) => String(s ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 
 const CAMPOS_CLIENTE = [
@@ -121,7 +125,7 @@ async function sincronizarVentas(sb: any, tk: string, empresas: string[], carava
       `&$select=number,postingDate,dueDate,customerNumber,orderNumber,salesperson,totalAmountExcludingTax,totalAmountIncludingTax,remainingAmount` +
       `&$expand=salesInvoiceLines($select=lineType,lineObjectNumber)`, tk);
     for (const f of facturas) {
-      const l = (f.salesInvoiceLines ?? []).find((x: any) => x.lineType === "Item" && caravanas.has(x.lineObjectNumber));
+      const l = (f.salesInvoiceLines ?? []).find((x: any) => x.lineType === "Item" && esAutocaravana(caravanas, x.lineObjectNumber));
       if (!l) continue;
       const { salesInvoiceLines: _, ...cab } = f;
       filas.push({ Empresa: e, ...cab, lineObjectNumber: l.lineObjectNumber });
@@ -150,7 +154,7 @@ async function sincronizarDocumentos(sb: any, tk: string, empresas: string[], ca
       const docs = await leerTodo(`${api}/companies(${cia.id})/${t.ruta}?$select=${t.campos}` +
         `&$expand=${t.lineas}($select=lineType,lineObjectNumber)`, tk);
       for (const d of docs) {
-        const l = (d[t.lineas] ?? []).find((x: any) => x.lineType === "Item" && caravanas.has(x.lineObjectNumber));
+        const l = (d[t.lineas] ?? []).find((x: any) => x.lineType === "Item" && esAutocaravana(caravanas, x.lineObjectNumber));
         if (!l) continue;
         const { [t.lineas]: _, ...cab } = d;
         filas.push({ Tipo: t.tipo, Empresa: e, ...cab, lineObjectNumber: l.lineObjectNumber });
