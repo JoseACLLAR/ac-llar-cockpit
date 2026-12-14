@@ -9,7 +9,8 @@
 // su inventario y pedidos en todas las empresas configuradas (los productos se dan de alta en Producción y se
 // replican a Costa Blanca, donde se opera con sus unidades; Jose 14/12/2026). Mira en los movimientos de producto
 // (ItemLedgerEntries) de cada empresa cuáles ya han salido (venta o consumo) y lo pasa todo a la función
-// ventas_bc_sync_productos() de la base de datos, que actualiza ventas_bc_producto sin borrar nada.
+// ventas_bc_sync_productos() de la base de datos, que actualiza ventas_bc_producto sin borrar nada. Después trae las
+// facturas de compra registradas de esas autocaravanas (ventas_bc_sync_compras → ventas_bc_factura_compra).
 //
 // Secretos (se guardan en Supabase → Edge Functions → Secrets; NUNCA en el código ni en el repo):
 //   VENTAS_BC_TENANT_ID, VENTAS_BC_CLIENT_ID, VENTAS_BC_CLIENT_SECRET   app de Entra de solo lectura
@@ -68,6 +69,41 @@ async function leerTodo(url: string, tk: string): Promise<any[]> {
 const lit = (s: string) => `'${String(s).replace(/'/g, "''")}'`;
 
 const num = (v: unknown) => Number(v ?? 0) || 0;
+const norm = (s: unknown) => String(s ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+
+async function sincronizarCompras(sb: any, tk: string, empresas: string[], caravanas: Set<string>, cuerpo: any) {
+  const api = `https://api.businesscentral.dynamics.com/v2.0/${env("VENTAS_BC_TENANT_ID")}/${env("VENTAS_BC_ENTORNO")}/api/v2.0`;
+  const cias = await leerTodo(`${api}/companies`, tk);
+  // Proveedores que son empresas del grupo (compra interna): nombre de una empresa configurada, AC-LLAR o Liberty Road,
+  // o los del secreto opcional VENTAS_BC_PROVEEDORES_INTERNOS (separados por «;»).
+  const internos = [...empresas, ...(Deno.env.get("VENTAS_BC_PROVEEDORES_INTERNOS") ?? "").split(";")].map(norm).filter(Boolean);
+  const esInterno = (nombre: string) => { const n = norm(nombre); return n.includes("ACLLAR") || n.includes("LIBERTYROAD") || internos.some((i) => n.includes(i)); };
+  const { data: est } = await sb.from("ventas_sync_estado").select("ultimo_ok").eq("clave", "bc_compras").maybeSingle();
+  let filtro: string;
+  if (cuerpo?.compras_desde) filtro = `postingDate ge ${cuerpo.compras_desde}`;
+  else if (est?.ultimo_ok) filtro = `lastModifiedDateTime gt ${new Date(new Date(est.ultimo_ok).getTime() - 2 * 864e5).toISOString()}`;
+  else filtro = "postingDate ge 2024-01-01";
+  const filas: any[] = [];
+  for (const e of empresas) {
+    const cia = cias.find((c) => c.name === e);
+    if (!cia) throw new Error(`No encuentro la empresa ${e} en BC`);
+    const facturas = await leerTodo(`${api}/companies(${cia.id})/purchaseInvoices?$filter=${encodeURIComponent(filtro)}` +
+      `&$select=number,postingDate,dueDate,vendorInvoiceNumber,vendorNumber,vendorName` +
+      `&$expand=purchaseInvoiceLines($select=lineType,lineObjectNumber,amountExcludingTax,amountIncludingTax)`, tk);
+    for (const f of facturas) {
+      for (const l of f.purchaseInvoiceLines ?? []) {
+        if (l.lineType !== "Item" || !caravanas.has(l.lineObjectNumber)) continue;
+        filas.push({ Empresa: e, number: f.number, postingDate: f.postingDate, dueDate: f.dueDate,
+          vendorInvoiceNumber: f.vendorInvoiceNumber, vendorNumber: f.vendorNumber, vendorName: f.vendorName,
+          Interempresa: esInterno(f.vendorName), lineObjectNumber: l.lineObjectNumber,
+          amountExcludingTax: l.amountExcludingTax, amountIncludingTax: l.amountIncludingTax });
+      }
+    }
+  }
+  const { data, error } = await sb.rpc("ventas_bc_sync_compras", { p_filas: filas });
+  if (error) throw new Error(`Base de datos (compras): ${error.message}`);
+  return { ok: true, filtro, ...data };
+}
 
 Deno.serve(async (req) => {
   if (req.headers.get("x-guard") !== Deno.env.get("VENTAS_SYNC_GUARD") || !Deno.env.get("VENTAS_SYNC_GUARD")) {
@@ -135,7 +171,19 @@ Deno.serve(async (req) => {
     });
     const { data, error } = await sb.rpc("ventas_bc_sync_productos", { p_filas: filas });
     if (error) throw new Error(`Base de datos: ${error.message}`);
-    return Response.json({ ok: true, empresas, leidos_bc: productos.length, con_salida: conSalida.size, resultado: data });
+
+    // 5. Facturas de compra registradas de las autocaravanas, en todas las empresas (API estándar v2.0, solo GET).
+    //    Primera vez: desde «compras_desde» (cuerpo de la llamada) o el 01/01/2024. Después, solo las modificadas desde
+    //    la última sincronización correcta (menos 2 días de margen). Un fallo aquí no deshace lo de los vehículos.
+    let compras: unknown;
+    try {
+      compras = await sincronizarCompras(sb, tk, empresas, new Set(nums), await req.json().catch(() => ({})));
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      await sb.rpc("ventas_sync_error", { p_clave: "bc_compras", p_error: msg });
+      compras = { ok: false, error: msg };
+    }
+    return Response.json({ ok: true, empresas, leidos_bc: productos.length, con_salida: conSalida.size, resultado: data, compras });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     await sb.rpc("ventas_sync_error", { p_clave: "bc_productos", p_error: msg });
