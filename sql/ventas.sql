@@ -2446,7 +2446,7 @@ grant execute on function public.ventas_fija_objetivos(), public.ventas_objetivo
 
 -- ----------------------------------------------------------------------
 -- 18. COPIA DE VEHÍCULOS DESDE BC CON LA APP DE SOLO LECTURA DE JOSE (14/12/2026)
--- Edge Function supabase/functions/ventas-bc-sync. Detalle: sql/ventas_sandbox_31_sync_vehiculos_bc.sql
+-- Edge Function supabase/functions/ventas-bc-sync (empresas Producción y Costa Blanca). Detalle: sql/ventas_sandbox_31_sync_vehiculos_bc.sql
 -- ----------------------------------------------------------------------
 -- 1. COLUMNAS NUEVAS
 alter table public.ventas_bc_producto add column if not exists grupo_contable text;              -- «Grupo contable prod. gen.» tal cual
@@ -2457,6 +2457,7 @@ alter table public.ventas_bc_producto add column if not exists cant_pedido_venta
 alter table public.ventas_bc_producto add column if not exists cant_pedido_compra numeric(12,2);
 alter table public.ventas_bc_producto add column if not exists con_salida boolean default false not null; -- vendida o consumida
 alter table public.ventas_bc_producto add column if not exists visto_sync_at timestamptz;        -- última vez que llegó de BC
+alter table public.ventas_bc_producto add column if not exists empresa text;                     -- empresa de BC donde está la unidad
 
 -- ventas_producto (BC + altas manuales) se rehace con las columnas nuevas al final (los manuales las llevan vacías)
 do $$
@@ -2522,7 +2523,7 @@ end $$;
 create or replace view public.ventas_vehiculo_revisar with (security_invoker = true) as
 select p.no, p.descripcion, p.marca, p.modelo, p.tipo, p.grupo_contable, p.inventario, p.cant_pedido_compra,
        p.precio_venta, p.modificado_bc, p.primera_vez,
-       'Sin temporada en BC: rellénala en BC o bloquea el producto' as motivo
+       'Sin temporada en BC: rellénala en BC o bloquea el producto' as motivo, p.empresa
   from public.ventas_bc_producto p
  where not p.bloqueado and lower(coalesce(p.tipo, '')) = 'nuevo'
    and not p.con_salida and coalesce(p.cant_pedido_venta, 0) <= 0
@@ -2587,19 +2588,20 @@ begin
            (e ->> 'Qty_on_Purch_Order')::numeric as cant_pedido_compra,
            coalesce((e ->> 'Con_salida')::boolean, false) as con_salida,
            (coalesce(e ->> 'Blocked', 'false') = 'true' or coalesce(e ->> 'Sales_Blocked', 'false') = 'true') as bloqueado,
-           nullif(nullif(e ->> 'Last_Date_Modified', ''), '0001-01-01')::date::timestamptz as modificado_bc
+           nullif(nullif(e ->> 'Last_Date_Modified', ''), '0001-01-01')::date::timestamptz as modificado_bc,
+           nullif(trim(e ->> 'Empresa'), '') as empresa
       from jsonb_array_elements(p_filas) e
      where coalesce(trim(e ->> 'No'), '') <> ''
   )
   insert into public.ventas_bc_producto as p (no, descripcion, marca, modelo, tipo, grupo_contable, carroceria, distribucion,
          chasis, destino_previsto, financiacion, temporada, kilometros, fecha_matriculacion, ubicacion, url_hq, bastidor,
          matricula, codigo_ac, inventario, precio_venta, precio_oferta, coste_unitario, ultimo_coste_directo,
-         cant_pedido_venta, cant_pedido_compra, con_salida, bloqueado, modificado_bc, sincronizado_at, visto_sync_at)
+         cant_pedido_venta, cant_pedido_compra, con_salida, bloqueado, modificado_bc, empresa, sincronizado_at, visto_sync_at)
   select no, descripcion, marca, modelo, tipo, grupo_contable, carroceria, distribucion, chasis, destino_previsto,
          financiacion, temporada, kilometros, fecha_matriculacion, ubicacion, url_hq, bastidor, matricula,
          case when no ~ '^(AC|CB)-' then no end,          -- CB- = alquiler de Costa Blanca (centro Alicante)
          inventario, precio_venta, precio_oferta, coste_unitario, ultimo_coste_directo, cant_pedido_venta,
-         cant_pedido_compra, con_salida, bloqueado, modificado_bc, ahora, ahora
+         cant_pedido_compra, con_salida, bloqueado, modificado_bc, empresa, ahora, ahora
     from x
   on conflict (no) do update set
          descripcion = excluded.descripcion, marca = excluded.marca, modelo = excluded.modelo, tipo = excluded.tipo,
@@ -2612,6 +2614,7 @@ begin
          coste_unitario = excluded.coste_unitario, ultimo_coste_directo = excluded.ultimo_coste_directo,
          cant_pedido_venta = excluded.cant_pedido_venta, cant_pedido_compra = excluded.cant_pedido_compra,
          con_salida = excluded.con_salida, bloqueado = excluded.bloqueado, modificado_bc = excluded.modificado_bc,
+         empresa = excluded.empresa,
          sincronizado_at = ahora, visto_sync_at = ahora;   -- primera_vez no se toca
   get diagnostics n = row_count;
   -- Los que ya no llegan de BC (borrados o sin la marca «Caravana»): no se borran, se bloquean

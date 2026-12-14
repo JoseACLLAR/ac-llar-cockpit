@@ -5,13 +5,18 @@
 // el token a Microsoft (login.microsoftonline.com). Además, la app de Entra «CRM ventas - lectura BC» solo tiene
 // el permiso D365 READ en BC: aunque este código intentara escribir, BC lo rechazaría (comprobado el 14/12/2026).
 //
-// Qué hace: lee de la página publicada Ficha_producto las autocaravanas (Caravana = sí) de la empresa configurada,
-// mira en los movimientos de producto (ItemLedgerEntries) cuáles ya han salido (venta o consumo) y lo pasa todo a
-// la función ventas_bc_sync_productos() de la base de datos, que actualiza ventas_bc_producto sin borrar nada.
+// Qué hace: lee de la página publicada Ficha_producto las autocaravanas (Caravana = sí) de la empresa principal y
+// su inventario y pedidos en todas las empresas configuradas (los productos se dan de alta en Producción y se
+// replican a Costa Blanca, donde se opera con sus unidades; Jose 14/12/2026). Mira en los movimientos de producto
+// (ItemLedgerEntries) de cada empresa cuáles ya han salido (venta o consumo) y lo pasa todo a la función
+// ventas_bc_sync_productos() de la base de datos, que actualiza ventas_bc_producto sin borrar nada.
 //
 // Secretos (se guardan en Supabase → Edge Functions → Secrets; NUNCA en el código ni en el repo):
 //   VENTAS_BC_TENANT_ID, VENTAS_BC_CLIENT_ID, VENTAS_BC_CLIENT_SECRET   app de Entra de solo lectura
-//   VENTAS_BC_ENTORNO   (p. ej. PRODUCTION)        VENTAS_BC_EMPRESA   (p. ej. AC-LLAR PRODUCCION)
+//   VENTAS_BC_ENTORNO   (p. ej. PRODUCTION)
+//   VENTAS_BC_EMPRESAS  empresas separadas por «;». La primera es la que da de alta los productos (sus datos mandan);
+//                       en las demás solo se suman inventario, pedidos y movimientos. Ej.:
+//                       AC-LLAR PRODUCCION;AC-LLAR Costa Blanca S.L.   (si no está, se usa VENTAS_BC_EMPRESA, una sola)
 //   VENTAS_SYNC_GUARD   clave que debe venir en la cabecera x-guard para poder ejecutar la función
 // SUPABASE_URL y SUPABASE_SERVICE_ROLE_KEY los pone Supabase solo.
 // ======================================================================
@@ -62,6 +67,8 @@ async function leerTodo(url: string, tk: string): Promise<any[]> {
 
 const lit = (s: string) => `'${String(s).replace(/'/g, "''")}'`;
 
+const num = (v: unknown) => Number(v ?? 0) || 0;
+
 Deno.serve(async (req) => {
   if (req.headers.get("x-guard") !== Deno.env.get("VENTAS_SYNC_GUARD") || !Deno.env.get("VENTAS_SYNC_GUARD")) {
     return new Response("No autorizado", { status: 401 });
@@ -69,27 +76,66 @@ Deno.serve(async (req) => {
   const sb = createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"), { auth: { persistSession: false } });
   try {
     const tk = await token();
-    const odata = `https://api.businesscentral.dynamics.com/v2.0/${env("VENTAS_BC_TENANT_ID")}/${env("VENTAS_BC_ENTORNO")}/ODataV4/Company(${encodeURIComponent(lit(env("VENTAS_BC_EMPRESA")))})`;
+    const empresas = (Deno.env.get("VENTAS_BC_EMPRESAS") ?? env("VENTAS_BC_EMPRESA")).split(";").map((x) => x.trim()).filter(Boolean);
+    const raiz = `https://api.businesscentral.dynamics.com/v2.0/${env("VENTAS_BC_TENANT_ID")}/${env("VENTAS_BC_ENTORNO")}/ODataV4`;
+    const odata = (empresa: string) => `${raiz}/Company(${encodeURIComponent(lit(empresa))})`;
 
-    // 1. Autocaravanas de la ficha de producto
+    // 1. Autocaravanas de la ficha de producto de la empresa principal (sus datos son los que se guardan)
     const productos = await leerTodo(
-      `${odata}/Ficha_producto?$filter=${encodeURIComponent("Caravana eq true")}&$select=${CAMPOS.join(",")}`, tk);
+      `${odata(empresas[0])}/Ficha_producto?$filter=${encodeURIComponent("Caravana eq true")}&$select=${CAMPOS.join(",")}`, tk);
+    const nums = productos.map((p) => p.No);
 
-    // 2. ¿Han salido? Solo hace falta mirarlo en las que no tienen inventario. Salida = movimiento con cantidad
-    //    negativa (venta, consumo en ensamblado, ajuste negativo…). Se consulta en grupos de 15 productos.
-    const sinInventario = productos.filter((p) => Number(p.Inventory ?? 0) < 1).map((p) => p.No);
+    // 2. Las mismas autocaravanas en cada empresa: inventario, pedidos y coste. Se consultan en grupos de 15.
+    //    porEmpresa[empresa][nº] = fila de esa empresa
+    const porEmpresa: Record<string, Record<string, any>> = { [empresas[0]]: Object.fromEntries(productos.map((p) => [p.No, p])) };
+    for (const e of empresas.slice(1)) {
+      porEmpresa[e] = {};
+      for (let i = 0; i < nums.length; i += 15) {
+        const filtro = nums.slice(i, i + 15).map((n) => `No eq ${lit(n)}`).join(" or ");
+        const filas = await leerTodo(`${odata(e)}/Ficha_producto?$filter=${encodeURIComponent(filtro)}` +
+          `&$select=No,Inventory,Qty_on_Sales_Order,Qty_on_Purch_Order,Unit_Cost,Last_Direct_Cost`, tk);
+        filas.forEach((f) => (porEmpresa[e][f.No] = f));
+      }
+    }
+    const suma = (n: string, campo: string) => empresas.reduce((t, e) => t + num(porEmpresa[e][n]?.[campo]), 0);
+
+    // 3. Movimientos de las que no tienen inventario en ninguna empresa: ¿en qué empresa se movieron y han salido?
+    //    Salida = movimiento con cantidad negativa (venta, consumo en ensamblado, ajuste negativo…).
+    const sinInventario = nums.filter((n) => suma(n, "Inventory") < 1);
     const conSalida = new Set<string>();
-    for (let i = 0; i < sinInventario.length; i += 15) {
-      const grupo = sinInventario.slice(i, i + 15);
-      const filtro = `(${grupo.map((n) => `Item_No eq ${lit(n)}`).join(" or ")}) and Quantity lt 0`;
-      const movs = await leerTodo(`${odata}/ItemLedgerEntries?$filter=${encodeURIComponent(filtro)}&$select=Item_No`, tk);
-      movs.forEach((m) => conSalida.add(m.Item_No));
+    const empresaMov: Record<string, string> = {};
+    for (const e of empresas) {
+      for (let i = 0; i < sinInventario.length; i += 15) {
+        const filtro = sinInventario.slice(i, i + 15).map((n) => `Item_No eq ${lit(n)}`).join(" or ");
+        const movs = await leerTodo(`${odata(e)}/ItemLedgerEntries?$filter=${encodeURIComponent(filtro)}&$select=Item_No,Quantity`, tk);
+        movs.forEach((m) => {
+          empresaMov[m.Item_No] = e;   // la última empresa de la lista con movimientos (Costa Blanca si los tiene)
+          if (num(m.Quantity) < 0) conSalida.add(m.Item_No);
+        });
+      }
     }
 
-    const filas = productos.map((p) => ({ ...p, Con_salida: conSalida.has(p.No) }));
+    // 4. Una fila por autocaravana: datos de la empresa principal + sumas de todas + empresa donde está la unidad
+    const filas = productos.map((p) => {
+      const n = p.No;
+      const conStock = empresas.find((e) => num(porEmpresa[e][n]?.Inventory) >= 1);
+      const conPedido = empresas.find((e) => num(porEmpresa[e][n]?.Qty_on_Sales_Order) > 0 || num(porEmpresa[e][n]?.Qty_on_Purch_Order) > 0);
+      const empresa = conStock ?? conPedido ?? empresaMov[n] ?? empresas[0];
+      const fe = porEmpresa[empresa][n] ?? p;
+      return {
+        ...p,
+        Inventory: suma(n, "Inventory"),
+        Qty_on_Sales_Order: suma(n, "Qty_on_Sales_Order"),
+        Qty_on_Purch_Order: suma(n, "Qty_on_Purch_Order"),
+        Unit_Cost: fe.Unit_Cost ?? p.Unit_Cost,
+        Last_Direct_Cost: fe.Last_Direct_Cost ?? p.Last_Direct_Cost,
+        Con_salida: conSalida.has(n),
+        Empresa: empresa,
+      };
+    });
     const { data, error } = await sb.rpc("ventas_bc_sync_productos", { p_filas: filas });
     if (error) throw new Error(`Base de datos: ${error.message}`);
-    return Response.json({ ok: true, leidos_bc: productos.length, con_salida: conSalida.size, resultado: data });
+    return Response.json({ ok: true, empresas, leidos_bc: productos.length, con_salida: conSalida.size, resultado: data });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     await sb.rpc("ventas_sync_error", { p_clave: "bc_productos", p_error: msg });
