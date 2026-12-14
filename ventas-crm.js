@@ -721,7 +721,10 @@
       error ? h("div", { style: { fontSize: "12px", color: T.warn } }, error) : null);
   }
   // Facturas de venta de BC del cliente vinculado
-  function FacturaSelector({ ctx, clienteNo, value, onChange, disabled }) {
+  // Facturas reales de BC (script 37): «no» = empresa/nº; se enseña el nº tal cual, la empresa y la autocaravana.
+  // Primero las de la autocaravana de la oportunidad.
+  const facNo = (no) => String(no || "").split("/").pop();
+  function FacturaSelector({ ctx, clienteNo, value, onChange, disabled, vehiculoNo }) {
     const { T } = ctx;
     const [lista, setLista] = useState(null);
     useEffect(() => { (async () => {
@@ -733,7 +736,8 @@
     return h("div", { "data-ventas-factura": "1", style: { display: "flex", flexDirection: "column", gap: "6px" } },
       h("select", { disabled, value: value || "", onChange: (e) => onChange(e.target.value || null), style: inp(T) },
         h("option", { value: "" }, lista == null ? "Cargando facturas…" : lista.length ? "Elige la factura de venta" : "Sin facturas de este cliente en BC"),
-        (lista || []).map((x) => h("option", { key: x.no, value: x.no }, x.no + " · " + fFecha(x.fecha) + " · " + eur(x.importe_con_iva)))),
+        [...(lista || [])].sort((a, b) => (vehiculoNo ? (b.vehiculo_bc_no === vehiculoNo) - (a.vehiculo_bc_no === vehiculoNo) : 0))
+          .map((x) => h("option", { key: x.no, value: x.no }, (vehiculoNo && x.vehiculo_bc_no === vehiculoNo ? "★ " : "") + facNo(x.factura_no || x.no) + " · " + fFecha(x.fecha) + " · " + eur(x.importe_con_iva) + (x.vehiculo_bc_no ? " · " + x.vehiculo_bc_no : "") + (x.empresa ? " · " + empCorta(x.empresa) : "")))),
       sel ? h("div", { style: { fontSize: "12.5px", color: T.inkSoft } }, "Fecha " + fFecha(sel.fecha) + " · importe con IVA " + eur(sel.importe_con_iva) + " · sin IVA " + eur(sel.importe_sin_iva) + (sel.pendiente ? " · pendiente " + eur(sel.pendiente) : "")) : null);
   }
 
@@ -1132,7 +1136,7 @@
 
   // Fecha y hora de los datos de BC (Jose 14/12/2026): a la vista de todos. Si la última sincronización falló,
   // el detalle del error solo lo ven admin y gestores (jefe de ventas, gerente, Jose).
-  const SYNC_NOMBRE = { bc_productos: "vehículos", bc_compras: "facturas de compra" };
+  const SYNC_NOMBRE = { bc_productos: "vehículos", bc_compras: "facturas de compra", bc_ventas: "facturas de venta", bc_clientes: "clientes" };
   function SyncBC({ ctx }) {
     const { T } = ctx;
     const ver = ctx.rol === "admin" || ctx.gestor;
@@ -1590,7 +1594,7 @@
           h("tbody", null, vis.map((v) => h(React.Fragment, { key: v.oportunidad_id },
             h("tr", { "data-ventas-vendido": v.no, onClick: () => setAbierto(abierto === v.oportunidad_id ? null : v.oportunidad_id), style: { cursor: "pointer" } },
               h("td", { style: { padding: "4px 6px", borderTop: `1px solid ${T.border}` } }, h("b", null, [v.marca, v.modelo].filter(Boolean).join(" ")), h("div", { style: { color: T.inkSoft, fontSize: "11.5px" } }, [v.tipo, v.bastidor].filter(Boolean).join(" · "))),
-              ...[codVeh(v), h(Chip, { c: v.fase_tipo === "ganada" ? "fg" : "f7" }, v.fase_nombre), "#" + v.numero + " · " + corto(v.responsable_email), fFecha(v.fecha_stock), fFecha(v.fecha_compromiso), v.factura_bc_no ? v.factura_bc_no + " · " + fFecha(v.fecha_real_factura) : "—",
+              ...[codVeh(v), h(Chip, { c: v.fase_tipo === "ganada" ? "fg" : "f7" }, v.fase_nombre), "#" + v.numero + " · " + corto(v.responsable_email), fFecha(v.fecha_stock), fFecha(v.fecha_compromiso), v.factura_bc_no ? facNo(v.factura_bc_no) + " · " + fFecha(v.fecha_real_factura) : "—",
                 v.dias_en_stock == null ? "—" : String(v.dias_en_stock), eur(v.importe_compromiso), eur(v.importe_final), Number(v.intereses_cetelem) ? eur2(v.intereses_cetelem) : "—", v.oportunidades_total + " / " + v.ofertas_total]
                 .map((c, i) => h("td", { key: i, style: { padding: "4px 6px", borderTop: `1px solid ${T.border}`, whiteSpace: "nowrap" } }, c))),
             abierto === v.oportunidad_id ? h("tr", null, h("td", { colSpan: 12, style: { padding: "4px 6px 10px 20px", background: T.bgAlt } },
@@ -1763,7 +1767,7 @@
           pideVeh ? h(Field, { T, label: "Precio de venta pactado, IVA incluido (€)", req: true }, h("span", { "data-ventas-precio": "1" }, h(Txt, { T, type: "number", value: dat.importe_compromiso, onChange: sd("importe_compromiso") }))) : null,
           pideSenal ? h(Field, { T, label: "Importe de la señal (€)", req: true }, h("span", { "data-ventas-senal": "1" }, h(Txt, { T, type: "number", value: dat.importe_senal, onChange: sd("importe_senal") }))) : null) : null,
         pideFactura ? h("div", null, h(Lbl, { T }, "Factura de venta (BC)", h("span", { style: { color: T.danger } }, " *")),
-          h(FacturaSelector, { ctx, clienteNo: op._ficha && op._ficha.bc_no, value: dat.factura_bc_no, onChange: sd("factura_bc_no") }),
+          h(FacturaSelector, { ctx, clienteNo: op._ficha && op._ficha.bc_no, vehiculoNo: dat.vehiculo_bc_no || op.vehiculo_bc_no, value: dat.factura_bc_no, onChange: sd("factura_bc_no") }),
           nota("Solo se emite con el pago total. La fecha y el importe salen de la factura de BC.")) : null,
         sinBC ? h(Aviso, { T, tipo: "error" }, "Para pasar a " + faseNueva.nombre + " la ficha debe estar vinculada con un cliente de BC (bloque Cliente de la ficha).") : null,
         cambia && faseNueva.tipo === "perdida" ? h(Grid, { min: 220 },
@@ -2027,9 +2031,9 @@
             : h("div", { style: { fontSize: "12.5px", color: T.inkFaint } }, "Sin compromiso todavía. El vehículo y el precio se piden al pasar a Compromiso (con la señal) o a Facturada desde una actividad."),
           h(Field, { T, label: "Fecha prevista factura" }, h(Txt, { T, disabled: dis, type: "date", value: op.fecha_prevista_factura, onChange: so("fecha_prevista_factura") })),
           h("div", null, h(Lbl, { T }, "Factura de venta (BC)"),
-            conFactura ? h(FacturaSelector, { ctx, disabled: dis, clienteNo: d.ficha && d.ficha.bc_no, value: op.factura_bc_no || null, onChange: so("factura_bc_no") }) : null,
+            conFactura ? h(FacturaSelector, { ctx, disabled: dis, clienteNo: d.ficha && d.ficha.bc_no, vehiculoNo: op.vehiculo_bc_no, value: op.factura_bc_no || null, onChange: so("factura_bc_no") }) : null,
             h("div", { "data-ventas-factura-ro": "1", style: { ...inp(T), background: T.bgAlt, marginTop: conFactura ? "6px" : 0 } },
-              o.factura_bc_no || o.fecha_real_factura ? [o.factura_bc_no || "—", fFecha(o.fecha_real_factura), eur(o.importe_final)].join(" · ") : h("span", { style: { color: T.inkFaint } }, "Se elige al pasar a Facturada desde una actividad"))),
+              o.factura_bc_no || o.fecha_real_factura ? [o.factura_bc_no ? facNo(o.factura_bc_no) : "—", fFecha(o.fecha_real_factura), eur(o.importe_final)].join(" · ") : h("span", { style: { color: T.inkFaint } }, "Se elige al pasar a Facturada desde una actividad"))),
           fa.tipo === "ganada" ? h(Field, { T, label: "Fecha de entrega (matriculada y entregada)" }, h(Txt, { T, disabled: dis, type: "date", value: op.fecha_entrega, onChange: so("fecha_entrega") })) : null,
           fa.tipo === "perdida" || o.motivo_perdida_id ? h(Grid, { min: 110 },
             h(Field, { T, label: "Fecha de pérdida" }, h(Txt, { T, disabled: dis, type: "date", value: op.fecha_perdida, onChange: so("fecha_perdida") })),
