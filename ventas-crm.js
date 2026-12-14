@@ -2087,7 +2087,22 @@
       try {
         await q(sb().from("ventas_ficha").update({ bc_no: b.no, vinculado_bc_at: new Date().toISOString(), vinculado_bc_por: yo }).eq("id", d.ficha.id));
         setConfirmar(null); setBusq(null); await recargar();
-      } catch (e) { setErr(/ventas_ficha_bc_(no_)?key/.test(errTxt(e)) ? "Ese cliente de BC ya está vinculado a otra ficha del CRM." : errTxt(e)); }
+      } catch (e) {
+        if (!/ventas_ficha_bc_(no_)?key/.test(errTxt(e))) return setErr(errTxt(e));
+        // El cliente ya tiene su ficha en el CRM (un cliente = una ficha con todas sus oportunidades; Jose 15/12/2026):
+        // se ofrece pasar ESTA oportunidad a esa ficha. La ficha de ahora no se borra; el cambio queda en el historial.
+        try { const ya = (await q(sb().from("ventas_ficha").select("id,nombre,bc_no").eq("bc_no", b.no)))[0]; setConflicto(ya ? { b, ficha: ya } : null); setConfirmar(null); }
+        catch (e2) { setErr(errTxt(e2)); }
+      }
+    }
+    const [conflicto, setConflicto] = useState(null);
+    async function pasarAFicha() {
+      setErr("");
+      try {
+        const r = await q(sb().from("ventas_oportunidad").update({ ficha_id: conflicto.ficha.id }).eq("id", d.o.id).select("id"));
+        if (!r || !r.length) throw new Error("No tienes permiso para cambiar la ficha de esta oportunidad.");
+        setConflicto(null); setBusq(null); await recargar();
+      } catch (e) { setErr(errTxt(e)); }
     }
     const ver = (k) => !bcManda || !!fi[k]; // vinculada con BC: solo se muestran los datos propios que tengan valor
     const disF = bcManda; // vinculada con BC: los datos propios quedan como histórico (D-57)
@@ -2127,6 +2142,10 @@
             ? h(React.Fragment, null, h("button", { onClick: () => vincular(b), style: btn(T, "p") }, "Confirmar vínculo"), h("button", { onClick: () => setConfirmar(null), style: btn(T) }, "No"))
             : h("button", { onClick: () => setConfirmar(claveCli(b)), style: btn(T) }, "Es este")))
           : h("div", { style: { fontSize: "13px", color: T.inkSoft, marginTop: "8px" } }, "Sin coincidencias en BC.")) : null,
+        conflicto ? h("div", { "data-ventas-ficha-existente": "1", style: { border: `1px solid ${CH.ambar.bd}`, background: CH.ambar.bg, borderRadius: "10px", padding: "8px 10px", marginTop: "8px", fontSize: "13px", display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" } },
+          h("div", { style: { flex: 1, minWidth: "240px" } }, "El cliente BC " + conflicto.b.no + " (" + (conflicto.b.nombre || "") + ") ya tiene su ficha en el CRM. Un cliente puede tener varias oportunidades, todas en esa ficha. ¿Pasamos esta oportunidad a su ficha? La ficha actual no se borra y el cambio queda en el historial."),
+          h("button", { type: "button", "data-ventas-pasar-ficha": "1", onClick: pasarAFicha, style: btn(T, "p") }, "Pasar a su ficha"),
+          h("button", { type: "button", onClick: () => setConflicto(null), style: btn(T) }, "Cancelar")) : null,
         busq ? h("div", { style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap", marginTop: "8px" } },
           h("button", { type: "button", "data-ventas-traer-bc-hoy": "1", disabled: !!trayendo, onClick: () => traerBC({ recientes: true }, "hoy"), style: btn(T) }, trayendo === "hoy" ? "Consultando BC…" : "Traer de BC los clientes de hoy"),
           h("span", { style: { fontSize: "12px", color: T.inkFaint } }, "La copia de clientes se actualiza sola cada día a primera hora; si lo acabáis de dar de alta en BC, pulsa aquí y se vuelve a buscar.")) : null) : null);
