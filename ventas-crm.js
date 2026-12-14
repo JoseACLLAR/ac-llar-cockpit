@@ -2165,6 +2165,15 @@
     const [f, setF] = useState(null);
     const [err, setErr] = useState("");
     const set = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
+    // Ofertas y pedidos abiertos en BC del cliente vinculado (script 38; copia diaria). Primero los de su vehículo.
+    const clienteBC = o._ficha && o._ficha.bc_no;
+    const [docs, setDocs] = useState(null);
+    useEffect(() => { (async () => {
+      if (!clienteBC) { setDocs([]); return; }
+      try { setDocs(await q(sb().from("ventas_bc_documento").select("*").eq("cliente_no", clienteBC).eq("activo", true).order("fecha", { ascending: false }).limit(50))); } catch (e) { setDocs([]); }
+    })(); }, [clienteBC]);
+    const docsOrd = [...(docs || [])].sort((a, b) => (o.vehiculo_bc_no ? (b.vehiculo_bc_no === o.vehiculo_bc_no) - (a.vehiculo_bc_no === o.vehiculo_bc_no) : 0));
+    const desdeBC = (dc) => setF({ ...vacia, fecha: dc.fecha || hoyISO(), vehiculo_bc_no: dc.vehiculo_bc_no || vacia.vehiculo_bc_no, presupuesto_bc: dc.numero, importe: dc.importe_con_iva != null ? String(dc.importe_con_iva) : "" });
     async function guardar() {
       setErr("");
       if (!f.vehiculo_bc_no) return setErr("Elige el vehículo concreto: la oferta es siempre sobre un vehículo concreto.");
@@ -2184,13 +2193,24 @@
         h(Grid, { min: 160 },
           h(Field, { T, label: "Fecha" }, h(Txt, { T, type: "date", value: f.fecha, onChange: set("fecha") })),
           h("div", { style: { gridColumn: "1 / -1" } }, h(Lbl, { T }, "Vehículo concreto", h("span", { style: { color: T.danger } }, " *")), h(VehiculoSelector, { ctx, value: f.vehiculo_bc_no, onChange: set("vehiculo_bc_no"), opNumero: o.numero, interes: o._intV })),
-          h(Field, { T, label: "Nº presupuesto BC" }, h(Txt, { T, value: f.presupuesto_bc, onChange: set("presupuesto_bc") })),
+          h(Field, { T, label: "Nº presupuesto BC" }, h("input", { list: "ventas-bc-ofertas", value: f.presupuesto_bc || "", onChange: (e) => set("presupuesto_bc")(e.target.value), style: inp(T) }),
+            h("datalist", { id: "ventas-bc-ofertas" }, docsOrd.filter((dc) => dc.tipo === "oferta").map((dc) => h("option", { key: dc.empresa + dc.numero, value: dc.numero }, fFecha(dc.fecha) + " · " + eur(dc.importe_con_iva) + " · " + (dc.vehiculo_bc_no || ""))))),
           h(Field, { T, label: "Importe, IVA incl. (€)" }, h(Txt, { T, type: "number", value: f.importe, onChange: set("importe") })),
           h(Field, { T, label: "Condiciones", span: 2 }, h(Txt, { T, rows: 2, value: f.condiciones, onChange: set("condiciones") }))),
-        h("div", { style: { fontSize: "12px", color: T.inkFaint } }, "Importe con IVA incluido. El nº de presupuesto BC se escribe a mano; no se consulta BC."),
+        h("div", { style: { fontSize: "12px", color: T.inkFaint } }, "Importe con IVA incluido. El nº de presupuesto BC se puede elegir de las ofertas abiertas del cliente en BC (abajo) o escribir a mano."),
         h("div", { style: { display: "flex", gap: "8px", justifyContent: "flex-end" } }, h("button", { onClick: () => setF(null), style: btn(T) }, "Cancelar"), h("button", { onClick: guardar, style: btn(T, "p") }, "Guardar oferta")))
         : o._ficha && o._ficha.bc_no ? h("button", { onClick: () => setF(vacia), style: { ...btn(T, "p"), marginBottom: "12px" } }, "+ Nueva oferta")
           : h("div", { "data-ventas-oferta-sin-bc": "1", style: { fontSize: "12.5px", color: T.warn, fontWeight: 600, marginBottom: "12px" } }, "Para registrar una oferta, vincula antes la ficha con un cliente de BC (bloque Cliente)."),
+      clienteBC ? h("div", { "data-ventas-docs-bc": "1", style: { ...caja(T), background: T.bgAlt, marginBottom: "12px", padding: "8px 12px" } },
+        h("div", { style: { fontSize: "11px", fontWeight: 800, color: T.inkSoft, textTransform: "uppercase", marginBottom: "4px" } }, "Abiertos en BC para este cliente (copia de cada día)"),
+        docs == null ? h("div", { style: { fontSize: "12.5px", color: T.inkFaint } }, "Cargando…")
+        : docsOrd.length ? docsOrd.map((dc) => h("div", { key: dc.tipo + dc.empresa + dc.numero, style: { display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center", fontSize: "12.5px", padding: "3px 0" } },
+          h(Chip, { c: dc.tipo === "pedido" ? "verde" : "azul" }, dc.tipo === "pedido" ? "Pedido" : "Oferta"),
+          h("b", null, (o.vehiculo_bc_no && dc.vehiculo_bc_no === o.vehiculo_bc_no ? "★ " : "") + dc.numero),
+          h("span", { style: { color: T.inkSoft } }, [fFecha(dc.fecha), eur(dc.importe_con_iva) + " IVA incl.", dc.vehiculo_bc_no, empCorta(dc.empresa), dc.tipo === "oferta" && dc.valida_hasta ? "válida hasta " + fFecha(dc.valida_hasta) : null].filter(Boolean).join(" · ")),
+          dc.tipo === "oferta" && !f && !ofs.some((x) => x.presupuesto_bc === dc.numero)
+            ? h("button", { type: "button", onClick: () => desdeBC(dc), style: { ...btn(T), padding: "1px 8px", fontSize: "12px" } }, "Registrar como oferta") : null))
+          : h("div", { style: { fontSize: "12.5px", color: T.inkFaint } }, "Ninguna oferta ni pedido abierto con autocaravana.")) : null,
       ofs.length ? ofs.map((of) => h("div", { key: of.id, style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "10px", padding: "9px 0", borderTop: `1px solid ${T.border}`, fontSize: "13px" } },
         h("div", { style: { width: "90px", color: T.inkSoft } }, fFecha(of.fecha)),
         h("div", { style: { flex: 1, minWidth: "180px" } }, h("b", null, of.marca + " " + of.modelo), of.vehiculo_bc_no ? " · " + of.vehiculo_bc_no : "", of.estado_vehiculo_id ? " · " + cat.nom(of.estado_vehiculo_id) : "", of.presupuesto_bc ? " · Presup. " + of.presupuesto_bc : "",

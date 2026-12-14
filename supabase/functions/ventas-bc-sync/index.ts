@@ -11,7 +11,8 @@
 // (ItemLedgerEntries) de cada empresa cuáles ya han salido (venta o consumo) y lo pasa todo a la función
 // ventas_bc_sync_productos() de la base de datos, que actualiza ventas_bc_producto sin borrar nada. Después trae las
 // facturas de compra registradas de esas autocaravanas (ventas_bc_sync_compras → ventas_bc_factura_compra).
-// Facturas de venta registradas de esas autocaravanas (ventas_bc_sync_ventas → ventas_bc_factura), en la misma carga.
+// Facturas de venta registradas de esas autocaravanas (ventas_bc_sync_ventas → ventas_bc_factura), y ofertas y pedidos
+// de venta abiertos (ventas_bc_sync_documentos → ventas_bc_documento), en la misma carga.
 // Clientes (Jose 14/12/2026: copia mínima diaria): llamada aparte con el cuerpo {"partes":["clientes"]}; lee la página
 // Ficha_cliente de cada empresa (solo los campos que usa el CRM) y la pasa a ventas_bc_sync_clientes().
 // Sin cuerpo (o {"partes":["vehiculos"]}) hace vehículos + facturas de compra, como hasta ahora.
@@ -129,6 +130,36 @@ async function sincronizarVentas(sb: any, tk: string, empresas: string[], carava
   const { data, error } = await sb.rpc("ventas_bc_sync_ventas", { p_filas: filas });
   if (error) throw new Error(`Base de datos (ventas): ${error.message}`);
   return { ok: true, filtro, ...data };
+}
+
+// Ofertas y pedidos de venta ABIERTOS (API v2.0 salesQuotes / salesOrders) con línea de autocaravana, de todas las
+// empresas. Se leen enteros cada vez (son pocos): lo que ya no llega queda inactivo en la copia (no se borra).
+async function sincronizarDocumentos(sb: any, tk: string, empresas: string[], caravanas: Set<string>) {
+  const api = `https://api.businesscentral.dynamics.com/v2.0/${env("VENTAS_BC_TENANT_ID")}/${env("VENTAS_BC_ENTORNO")}/api/v2.0`;
+  const cias = await leerTodo(`${api}/companies`, tk);
+  const comunes = "number,customerNumber,salesperson,status,totalAmountExcludingTax,totalAmountIncludingTax,lastModifiedDateTime";
+  const tipos = [
+    { tipo: "oferta", ruta: "salesQuotes", campos: `${comunes},documentDate,validUntilDate`, lineas: "salesQuoteLines" },
+    { tipo: "pedido", ruta: "salesOrders", campos: `${comunes},orderDate`, lineas: "salesOrderLines" },
+  ];
+  const filas: any[] = [];
+  for (const e of empresas) {
+    const cia = cias.find((c) => c.name === e);
+    if (!cia) throw new Error(`No encuentro la empresa ${e} en BC`);
+    for (const t of tipos) {
+      const docs = await leerTodo(`${api}/companies(${cia.id})/${t.ruta}?$select=${t.campos}` +
+        `&$expand=${t.lineas}($select=lineType,lineObjectNumber)`, tk);
+      for (const d of docs) {
+        const l = (d[t.lineas] ?? []).find((x: any) => x.lineType === "Item" && caravanas.has(x.lineObjectNumber));
+        if (!l) continue;
+        const { [t.lineas]: _, ...cab } = d;
+        filas.push({ Tipo: t.tipo, Empresa: e, ...cab, lineObjectNumber: l.lineObjectNumber });
+      }
+    }
+  }
+  const { data, error } = await sb.rpc("ventas_bc_sync_documentos", { p_filas: filas });
+  if (error) throw new Error(`Base de datos (ofertas y pedidos): ${error.message}`);
+  return { ok: true, ...data };
 }
 
 async function sincronizarCompras(sb: any, tk: string, empresas: string[], caravanas: Set<string>, cuerpo: any) {
@@ -310,7 +341,16 @@ Deno.serve(async (req) => {
       await sb.rpc("ventas_sync_error", { p_clave: "bc_ventas", p_error: msg });
       ventas = { ok: false, error: msg };
     }
-    return Response.json({ ok: true, empresas, leidos_bc: productos.length, con_salida: conSalida.size, resultado: data, compras, ventas });
+    // 7. Ofertas y pedidos de venta abiertos con autocaravana.
+    let documentos: unknown;
+    try {
+      documentos = await sincronizarDocumentos(sb, tk, empresas, new Set(nums));
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      await sb.rpc("ventas_sync_error", { p_clave: "bc_documentos", p_error: msg });
+      documentos = { ok: false, error: msg };
+    }
+    return Response.json({ ok: true, empresas, leidos_bc: productos.length, con_salida: conSalida.size, resultado: data, compras, ventas, documentos });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     await sb.rpc("ventas_sync_error", { p_clave: "bc_productos", p_error: msg });
