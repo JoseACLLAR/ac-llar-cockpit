@@ -1022,6 +1022,25 @@
           : h("button", { type: "button", "data-ventas-pasar": r.no, onClick: () => setConf(r.no), style: btn(T) }, "Pasar a BC"))));
   }
 
+  // Precio de venta de los de ALQUILER con depreciación (Jose 15/12/2026):
+  // referencia = PVP de BC sin IVA + IEDMT (16 % - 30 % = 11,2 %) + IVA (21 %) sobre ese total;
+  // se resta un 1 % de la referencia por cada mes natural desde la entrada en HQ (= ensamblado) hasta el mes de la columna.
+  // Columnas: del mes actual -5 al +3. Lineal (no compuesto). Sin depreciación por debajo de 0.
+  const ALQ_DEPRECIACION_MES = 0.01, ALQ_IEDMT = 0.16 * (1 - 0.30), ALQ_IVA = 0.21;
+  function preciosAlquiler(x, hoy) {
+    if (!x || String(x.tipo || "").toLowerCase() !== "alquiler" || x.precio_venta == null || !Number(x.precio_venta)) return null;
+    const entrada = x.hq_fecha_entrada || x.fecha_stock || null;
+    const base = Number(x.precio_venta), iedmt = base * ALQ_IEDMT, ref = (base + iedmt) * (1 + ALQ_IVA);
+    const d0 = new Date((hoy || hoyISO()) + "T12:00:00");
+    const e = entrada ? new Date(String(entrada).slice(0, 10) + "T12:00:00") : null;
+    const meses = [-5, -4, -3, -2, -1, 0, 1, 2, 3].map((off) => {
+      const m = new Date(d0.getFullYear(), d0.getMonth() + off, 1, 12);
+      const n = e ? Math.max(0, (m.getFullYear() - e.getFullYear()) * 12 + (m.getMonth() - e.getMonth())) : null;
+      return { off, etiqueta: m.toLocaleDateString("es-ES", { month: "short", year: "2-digit" }), n, precio: n == null ? null : Math.max(0, ref * (1 - ALQ_DEPRECIACION_MES * n)) };
+    });
+    return { base, iedmt, ref, entrada, origen: x.hq_fecha_entrada ? "entrada en HQ" : "entrada en stock", meses };
+  }
+
   // Ventana del vehículo al pulsarlo en «Stock a vender» (Jose 13/12/2026). Consulta: identificación, ficha de BC,
   // factura de compra y Cetelem. Editables (admin y gestores): fecha de entrada en stock, pagado a mano y nota.
   // Sustituye a la lista «Fecha de entrada y pagado» de la pestaña Stock.
@@ -1091,6 +1110,22 @@
         baja != null ? h("div", { "data-ventas-vm-baja-form": "1", style: { border: `1px solid ${CH.ambar.bd}`, background: CH.ambar.bg, borderRadius: "10px", padding: "8px", display: "flex", gap: "6px", alignItems: "flex-end", flexWrap: "wrap" } },
           h("div", { style: { flex: "1 1 260px" } }, h(Field, { T, label: "Motivo de la baja (no se borra; sale del stock)" }, h(Txt, { T, value: baja, onChange: setBaja, placeholder: "El propietario lo retira, error de alta…" }))),
           h("button", { type: "button", "data-ventas-vm-baja-ok": "1", onClick: darBaja, style: btn(T, "p") }, "Dar de baja"), h("button", { type: "button", onClick: () => setBaja(null), style: btn(T) }, "Cancelar")) : null,
+        (() => {
+          const pa = preciosAlquiler(x);
+          if (!pa) return null;
+          const celda = (v, cur, extra) => h("td", { style: { padding: "4px 6px", textAlign: "right", whiteSpace: "nowrap", fontWeight: cur ? 800 : 400, background: cur ? "#FCE6CC" : "transparent", borderBottom: `1px solid ${T.border}`, ...(extra || {}) } }, v);
+          return h("div", { "data-ventas-veh-depreciacion": s.no, style: { border: `1px solid ${T.border}`, borderRadius: "10px", padding: "8px 10px" } },
+            h("div", { style: { fontSize: "11px", fontWeight: 800, color: T.inkSoft, textTransform: "uppercase", marginBottom: "4px" } }, "Precio de venta de alquiler (IVA incluido, con depreciación)"),
+            h("div", { style: { fontSize: "12px", color: T.inkSoft, marginBottom: "6px" } },
+              "Referencia: PVP BC sin IVA " + eur(pa.base) + " + IEDMT 11,2 % " + eur(pa.iedmt) + " + IVA 21 % = ", h("b", { style: { color: T.ink } }, eur(pa.ref)),
+              " · −1 % de la referencia por mes desde la " + pa.origen + " (" + fFecha(pa.entrada) + ")"),
+            pa.entrada ? h("div", { style: { overflowX: "auto" } }, h("table", { style: { borderCollapse: "collapse", fontSize: "12.5px", width: "100%" } },
+              h("tbody", null,
+                h("tr", null, h("td", { style: { color: T.inkSoft, padding: "4px 6px" } }, "Mes"), ...pa.meses.map((m) => celda((m.off > 0 ? "+" : "") + (m.off || "") + (m.off ? " · " : "") + m.etiqueta, m.off === 0, { color: T.inkSoft }))),
+                h("tr", null, h("td", { style: { color: T.inkSoft, padding: "4px 6px" } }, "Depreciación"), ...pa.meses.map((m) => celda("−" + m.n + " %", m.off === 0, { color: T.inkSoft }))),
+                h("tr", null, h("td", { style: { color: T.inkSoft, padding: "4px 6px" } }, "Precio"), ...pa.meses.map((m) => celda(eur(m.precio), m.off === 0))))))
+              : h("div", { style: { fontSize: "12.5px", color: CH.rojo.fg } }, "Sin fecha de entrada en HQ ni en stock: no se puede calcular la depreciación."));
+        })(),
         h(Grid, { min: 320 },
           bloque("Vehículo",
             fila(esManual(x.no) ? "Código (alta manual)" : "Código BC", x.no, true), fila("Código HQ / matrícula", [x.codigo_ac || x.hq_codigo, x.matricula].filter(Boolean).join(" · "), true), fila("Bastidor", x.bastidor, true),
