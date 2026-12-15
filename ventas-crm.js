@@ -1023,23 +1023,36 @@
   }
 
   // Precio de venta de los de ALQUILER con depreciación (Jose 15/12/2026):
-  // referencia = PVP de BC sin IVA + IEDMT (16 % - 30 % = 11,2 %) + IVA (21 %) sobre ese total;
-  // se resta un 1 % de la referencia por cada mes natural desde la entrada en HQ (= ensamblado) hasta el mes de la columna.
-  // Columnas: del mes actual -5 al +3. Lineal (no compuesto). Sin depreciación por debajo de 0.
-  const ALQ_DEPRECIACION_MES = 0.01, ALQ_IEDMT = 0.16 * (1 - 0.30), ALQ_IVA = 0.21;
+  // referencia = PVP de BC sin IVA + IEDMT (16 % - 30 % = 11,2 %) y sobre ese total IVA (21 %); el IEDMT lleva IVA porque
+  // no se repercute al cliente: lo paga AC-LLAR si vende antes de 2 años (desde el mes 24 ya no se suma).
+  // Se resta un 1 % de la referencia por cada mes natural desde la entrada en HQ (= ensamblado) hasta el mes de la columna.
+  // Columnas: del mes actual -5 al +3; se corre solo cada mes. Lineal (no compuesto).
+  // PENDIENTE DE DECISIÓN: los 2 años del IEDMT se cuentan aquí desde la entrada en HQ (¿o desde la 1.ª matriculación?).
+  const ALQ_DEPRECIACION_MES = 0.01, ALQ_IEDMT = 0.16 * (1 - 0.30), ALQ_IEDMT_MESES = 24, IVA = 0.21;
+  const esAlquiler = (x) => String((x && x.tipo) || "").toLowerCase() === "alquiler";
   function preciosAlquiler(x, hoy) {
-    if (!x || String(x.tipo || "").toLowerCase() !== "alquiler" || x.precio_venta == null || !Number(x.precio_venta)) return null;
+    if (!esAlquiler(x) || x.precio_venta == null || !Number(x.precio_venta)) return null;
     const entrada = x.hq_fecha_entrada || x.fecha_stock || null;
-    const base = Number(x.precio_venta), iedmt = base * ALQ_IEDMT, ref = (base + iedmt) * (1 + ALQ_IVA);
+    const base = Number(x.precio_venta), iedmt = base * ALQ_IEDMT, ref = (base + iedmt) * (1 + IVA), refSin = base * (1 + IVA);
     const d0 = new Date((hoy || hoyISO()) + "T12:00:00");
     const e = entrada ? new Date(String(entrada).slice(0, 10) + "T12:00:00") : null;
     const meses = [-5, -4, -3, -2, -1, 0, 1, 2, 3].map((off) => {
       const m = new Date(d0.getFullYear(), d0.getMonth() + off, 1, 12);
       const n = e ? Math.max(0, (m.getFullYear() - e.getFullYear()) * 12 + (m.getMonth() - e.getMonth())) : null;
-      return { off, etiqueta: m.toLocaleDateString("es-ES", { month: "short", year: "2-digit" }), n, precio: n == null ? null : Math.max(0, ref * (1 - ALQ_DEPRECIACION_MES * n)) };
+      const conIedmt = n == null || n < ALQ_IEDMT_MESES;
+      return { off, etiqueta: m.toLocaleDateString("es-ES", { month: "short", year: "2-digit" }), n, conIedmt,
+        precio: n == null ? null : Math.max(0, (conIedmt ? ref : refSin) * (1 - ALQ_DEPRECIACION_MES * n)) };
     });
-    return { base, iedmt, ref, entrada, origen: x.hq_fecha_entrada ? "entrada en HQ" : "entrada en stock", meses };
+    return { base, iedmt, ref, refSin, entrada, origen: x.hq_fecha_entrada ? "entrada en HQ" : "entrada en stock", meses };
   }
+  // Precio de venta del mes, IVA incluido, de cualquier vehículo (lista de Stock y botón de la oportunidad).
+  // Alquiler: el del cuadro de depreciación. Nuevos y ocasión: PVP de BC + IVA (PENDIENTE DE DECISIÓN: ¿llevan algo más?).
+  function precioMes(x) {
+    if (!x || x.precio_venta == null || !Number(x.precio_venta)) return null;
+    if (esAlquiler(x)) { const pa = preciosAlquiler(x); const m = pa && pa.meses.find((k) => k.off === 0); return m && m.precio != null ? m.precio : null; }
+    return Number(x.precio_venta) * (1 + IVA);
+  }
+  const mesActualTxt = () => new Date(hoyISO() + "T12:00:00").toLocaleDateString("es-ES", { month: "long", year: "numeric" });
 
   // Ventana del vehículo al pulsarlo en «Stock a vender» (Jose 13/12/2026). Consulta: identificación, ficha de BC,
   // factura de compra y Cetelem. Editables (admin y gestores): fecha de entrada en stock, pagado a mano y nota.
@@ -1118,10 +1131,11 @@
             h("div", { style: { fontSize: "11px", fontWeight: 800, color: T.inkSoft, textTransform: "uppercase", marginBottom: "4px" } }, "Precio de venta de alquiler (IVA incluido, con depreciación)"),
             h("div", { style: { fontSize: "12px", color: T.inkSoft, marginBottom: "6px" } },
               "Referencia: PVP BC sin IVA " + eur(pa.base) + " + IEDMT 11,2 % " + eur(pa.iedmt) + " + IVA 21 % = ", h("b", { style: { color: T.ink } }, eur(pa.ref)),
-              " · −1 % de la referencia por mes desde la " + pa.origen + " (" + fFecha(pa.entrada) + ")"),
+              " (desde el mes 24, sin IEDMT: " + eur(pa.refSin) + ") · −1 % de la referencia por mes desde la " + pa.origen + " (" + fFecha(pa.entrada) + ")"),
             pa.entrada ? h("div", { style: { overflowX: "auto" } }, h("table", { style: { borderCollapse: "collapse", fontSize: "12.5px", width: "100%" } },
               h("tbody", null,
                 h("tr", null, h("td", { style: { color: T.inkSoft, padding: "4px 6px" } }, "Mes"), ...pa.meses.map((m) => celda((m.off > 0 ? "+" : "") + (m.off || "") + (m.off ? " · " : "") + m.etiqueta, m.off === 0, { color: T.inkSoft }))),
+                h("tr", null, h("td", { style: { color: T.inkSoft, padding: "4px 6px" } }, "IEDMT"), ...pa.meses.map((m) => celda(m.conIedmt ? "sí" : "no (≥ 24 m)", m.off === 0, { color: T.inkSoft }))),
                 h("tr", null, h("td", { style: { color: T.inkSoft, padding: "4px 6px" } }, "Depreciación"), ...pa.meses.map((m) => celda("−" + m.n + " %", m.off === 0, { color: T.inkSoft }))),
                 h("tr", null, h("td", { style: { color: T.inkSoft, padding: "4px 6px" } }, "Precio"), ...pa.meses.map((m) => celda(eur(m.precio), m.off === 0))))))
               : h("div", { style: { fontSize: "12.5px", color: CH.rojo.fg } }, "Sin fecha de entrada en HQ ni en stock: no se puede calcular la depreciación."));
@@ -1245,6 +1259,7 @@
         td(esManual(s.no) ? h("span", { title: "Alta manual" }, codVeh(s), " ", h(Chip, { c: "gris" }, "M"))
           : /costa\s*blanca/i.test(s.empresa || "") ? h("span", { title: "Empresa de BC: " + s.empresa }, codVeh(s), " ", h(Chip, { c: "gris" }, "CB")) : codVeh(s), { color: T.inkSoft }),
         td(s.tipo || "—"),
+        td(precioMes(s) != null ? eur(precioMes(s)) : "—", { textAlign: "right", fontVariantNumeric: "tabular-nums" }),
         td(s.motivo, { color: T.inkSoft, maxWidth: "240px", overflow: "hidden", textOverflow: "ellipsis" }),
         td(s.nivel === 1 ? "en stock " + fFecha(s.fecha_clave) : cuentaAtras ? "pagar antes del " + fFecha(s.fecha_limite_pago) : fFecha(s.fecha_clave)),
         cuentaAtras
@@ -1254,7 +1269,7 @@
         td(Number(s.intereses_cetelem) ? eur2(s.intereses_cetelem) : "—", { textAlign: "right" }),
         td(usos.length ? h("button", { type: "button", onClick: () => setVerOps(verOps === s.no ? null : s.no), style: { background: "none", border: "none", cursor: "pointer", color: MARCA.principal, fontWeight: 800, textDecoration: "underline", fontFamily: "inherit" } }, String(usos.length)) : "0", { textAlign: "right" }),
         td(h("button", { type: "button", title: "Nueva oportunidad con este vehículo", "data-ventas-stock-nueva": s.no, onClick: () => onNueva(s.no), style: { ...btn(T), padding: "1px 8px", fontSize: "12px" } }, "+ Oportunidad"), { textAlign: "right" })));
-      if (verOps === s.no) filas.push(h("tr", { key: s.no + "-ops" }, h("td", { colSpan: 10, style: { padding: "4px 6px 8px 46px", background: T.bgAlt } },
+      if (verOps === s.no) filas.push(h("tr", { key: s.no + "-ops" }, h("td", { colSpan: 11, style: { padding: "4px 6px 8px 46px", background: T.bgAlt } },
         usos.map((u) => h("div", { key: u.oportunidad_id, onClick: () => onAbrir(u.oportunidad_id), style: { cursor: "pointer", fontSize: "12.5px", padding: "2px 0" } },
           h("b", null, "#" + u.numero), " · " + corto(u.responsable_email) + " · " + u.fase_nombre)))));
     }
@@ -1278,7 +1293,7 @@
           h("div", { "data-ventas-stock-scroll": "1", style: { maxHeight: "272px", overflowY: "auto" } },
             h("table", { style: { width: "100%", borderCollapse: "collapse", fontSize: "12.5px", tableLayout: "fixed" } },
               h("colgroup", null, ["64px", null, "124px", "84px", null, "160px", "92px", "120px", "56px", "116px"].map((w, i) => h("col", { key: i, style: w ? { width: w } : null }))),
-              h("thead", null, h("tr", null, th("Nivel"), th("Vehículo"), th("Código"), th("Tipo"), th("Motivo"), th("Fecha clave"), th("Días", 1), th("Intereses Cetelem", 1), th("Oport.", 1), th(""))),
+              h("thead", null, h("tr", null, th("Nivel"), th("Vehículo"), th("Código"), th("Tipo"), th("Precio IVA incl.", 1), th("Motivo"), th("Fecha clave"), th("Días", 1), th("Intereses Cetelem", 1), th("Oport.", 1), th(""))),
               h("tbody", null, gr.filas)))))
           : h("div", { style: { padding: "0 10px 8px 28px", color: T.inkFaint, fontSize: "12px" } }, "Ningún vehículo a la venta con estos filtros.")) : null);
   }
@@ -1867,7 +1882,7 @@
   const NOMBRES_CAMPO = {
     alta: "Alta", fase_id: "Fase", responsable_email: "Responsable", ficha_id: "Ficha", canal_id: "Canal", campana_id: "Campaña", centro_origen_id: "Centro de origen",
     centro_responsable_id: "Centro responsable", horizonte_id: "Horizonte", peticiones_especiales: "Peticiones especiales", presupuesto_cliente: "Presupuesto del cliente",
-    financiacion: "Financiación", entrega_usado: "Entrega usado", fecha_reactivacion: "Fecha de reactivación", importe_previsto: "Importe previsto",
+    financiacion: "Financiación", entrega_usado: "Entrega usado", fecha_reactivacion: "Fecha de reactivación", importe_previsto: "Precio de venta previsto",
     fecha_compromiso: "Fecha de la señal", importe_compromiso: "Precio pactado", vehiculo_elegido_txt: "Detalle del vehículo",
     vehiculo_modelo_id: "Modelo (del vehículo)", tipo_vehiculo_id: "Tipo de vehículo", vehiculo_bc_no: "Vehículo (BC)", fecha_perdida: "Fecha de pérdida",
     importe_senal: "Importe de la señal", factura_bc_no: "Factura de venta (BC)", fecha_entrega: "Fecha de entrega",
@@ -2040,7 +2055,6 @@
             h(Field, { T, label: "Horizonte" }, h(Sel, { T, disabled: dis, value: op.horizonte_id, onChange: so("horizonte_id"), options: cat.ops("horizonte", op.horizonte_id) })),
             h(Field, { T, label: "Fecha de entrada" }, h(Txt, { T, disabled: dis, type: "datetime-local", value: op.fecha_entrada, onChange: so("fecha_entrada") })),
             h(Field, { T, label: "Presupuesto (€)" }, h(Txt, { T, disabled: dis, type: "number", value: op.presupuesto_cliente, onChange: so("presupuesto_cliente") })),
-            h(Field, { T, label: "Importe previsto (€)" }, h(Txt, { T, disabled: dis, type: "number", value: op.importe_previsto, onChange: so("importe_previsto") })),
             h(Field, { T, label: "Financiación" }, h(Sel, { T, disabled: dis, vacioTxt: false, value: op.financiacion, onChange: so("financiacion"), options: SINO })),
             h(Field, { T, label: "Entrega usado" }, h(Sel, { T, disabled: dis, vacioTxt: false, value: op.entrega_usado, onChange: so("entrega_usado"), options: SINO }))),
           h(Field, { T, label: "Observaciones (notas del comercial)" }, h(Txt, { T, disabled: dis, rows: 3, value: op.observaciones, onChange: so("observaciones") }))),
@@ -2054,6 +2068,21 @@
                 atrasada ? h("span", { style: { color: T.danger, fontWeight: 700 } }, " atrasada") : null),
           h("div", { style: { fontSize: "11.5px", color: T.inkFaint, marginTop: "-4px" } }, "Se cambia registrando una actividad."),
           h(Titulo, { T }, "Compromiso y cierre"),
+          (() => {
+            // Precio de venta previsto junto al vehículo (Jose 15/12/2026): se PROPONE el precio del mes con un botón.
+            const vs = d.vehs || [];
+            const nv = op.vehiculo_bc_no || (vs.find((r) => r.estado === "elegido") || {}).vehiculo_bc_no
+              || (vs.filter((r) => r.estado !== "descartado").length === 1 ? vs.find((r) => r.estado !== "descartado").vehiculo_bc_no : null);
+            const sv = nv && ctx.st ? ctx.st.stockIdx[nv] : null;
+            const pm = sv ? precioMes(sv) : null;
+            const pmR = pm != null ? Math.round(pm) : null;
+            return h("div", { "data-ventas-precio-previsto": "1" },
+              h(Field, { T, label: "Precio de venta previsto, IVA incl. (€)" }, h(Txt, { T, disabled: dis, type: "number", value: op.importe_previsto, onChange: so("importe_previsto") })),
+              pmR != null && !dis && Number(op.importe_previsto) !== pmR ? h("div", { style: { fontSize: "12px", color: T.inkSoft, marginTop: "3px", display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" } },
+                "Precio de " + mesActualTxt() + " de " + codVeh(sv) + ": ", h("b", { style: { color: T.ink } }, eur(pmR)),
+                h("button", { type: "button", "data-ventas-usar-precio": nv, onClick: () => so("importe_previsto")(String(pmR)), style: { ...btn(T), padding: "1px 8px", fontSize: "12px" } }, "Usar")) : null,
+              h("div", { style: { fontSize: "11.5px", color: T.inkFaint, marginTop: "2px" } }, "El valor de la oportunidad usa el precio pactado si lo hay; si no, este."));
+          })(),
           hayCompromiso || fa.compromiso || fa.tipo === "ganada" ? h(React.Fragment, null,
             h("div", null, h(Lbl, { T }, "Vehículo concreto"), h(VehiculoSelector, { ctx, disabled: dis, value: op.vehiculo_bc_no || null, opNumero: o.numero, interes: d.intV,
               onChange: (v) => vehComprometido && v && v !== o.vehiculo_bc_no ? setCambioVeh({ no: v, motivo: "", donde: "compromiso" }) : so("vehiculo_bc_no")(v) })),
