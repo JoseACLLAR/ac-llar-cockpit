@@ -20,6 +20,9 @@
 //   {"cliente":"C00123"}  → vuelve a leer ese cliente en BC y actualiza la copia;
 //   {"recientes":true}    → trae los clientes creados o modificados en BC desde ayer (los dados de alta hoy).
 // Esas llamadas no llevan x-guard: se comprueba la sesión del usuario y su rol con mi_rol() / ventas_es_gestor().
+// Flota de alquiler de HQ (Jose 15/12/2026): en la carga diaria normal, y sola con {"partes":["hq"]}. SOLO GET a
+//   /fleets/vehicles con el usuario de HQ «CRM» (rol «CRM lectura»: solo puede ver vehículos) → ventas_hq_sync_flota().
+//   Si no están los secretos de HQ, esta parte se salta sin error.
 //
 // Secretos (se guardan en Supabase → Edge Functions → Secrets; NUNCA en el código ni en el repo):
 //   VENTAS_BC_TENANT_ID, VENTAS_BC_CLIENT_ID, VENTAS_BC_CLIENT_SECRET   app de Entra de solo lectura
@@ -28,6 +31,8 @@
 //                       en las demás solo se suman inventario, pedidos y movimientos. Ej.:
 //                       AC-LLAR PRODUCCION;AC-LLAR Costa Blanca S.L.   (si no está, se usa VENTAS_BC_EMPRESA, una sola)
 //   VENTAS_SYNC_GUARD   clave que debe venir en la cabecera x-guard para poder ejecutar la función
+//   VENTAS_HQ_TENANT_TOKEN, VENTAS_HQ_USER_TOKEN   tokens de HQ (empresa y usuario «CRM» de solo lectura)
+//   VENTAS_HQ_API       raíz de la API de HQ; si no está: https://api-europe.caagcrm.com/api-europe
 // SUPABASE_URL y SUPABASE_SERVICE_ROLE_KEY los pone Supabase solo.
 // ======================================================================
 
@@ -205,6 +210,26 @@ const CORS = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
+// Flota de alquiler de HQ (solo GET). Se mandan solo los campos que usa el CRM (nada de clientes ni de reservas).
+async function sincronizarHQ(sb: any) {
+  const tenant = Deno.env.get("VENTAS_HQ_TENANT_TOKEN"), usuario = Deno.env.get("VENTAS_HQ_USER_TOKEN");
+  if (!tenant || !usuario) return { ok: false, saltado: "faltan los secretos VENTAS_HQ_TENANT_TOKEN / VENTAS_HQ_USER_TOKEN" };
+  const raiz = (Deno.env.get("VENTAS_HQ_API") ?? "https://api-europe.caagcrm.com/api-europe").replace(/\/+$/, "");
+  const r = await fetch(`${raiz}/fleets/vehicles`, { method: "GET", headers: { Authorization: "Basic " + btoa(`${tenant}:${usuario}`), Accept: "application/json" } });
+  if (!r.ok) throw new Error(`HQ ${r.status} ${r.statusText}`);
+  const j = await r.json();
+  if (!Array.isArray(j?.data)) throw new Error("HQ: respuesta sin lista de vehículos");
+  const filas = j.data.filter((v: any) => !v.deleted_at).map((v: any) => ({
+    codigo: v.vehicle_key, matricula: v.plate, bastidor: v.vin,
+    marca: v.vehicle_model?.vehicle_brand?.name ?? null, modelo: v.vehicle_model?.name ?? null,
+    fecha_entrada: v.vehicle_entry_date, fecha_salida: v.vehicle_exit_date, estatus: v.status_label ?? v.status,
+    propietario: v.f305 ?? null,
+  }));
+  const { data, error } = await sb.rpc("ventas_hq_sync_flota", { p_filas: filas });
+  if (error) throw new Error(`Base de datos: ${error.message}`);
+  return data;
+}
+
 const empresasConf = () => (Deno.env.get("VENTAS_BC_EMPRESAS") ?? env("VENTAS_BC_EMPRESA")).split(";").map((x) => x.trim()).filter(Boolean);
 const odataDe = (e: string) =>
   `https://api.businesscentral.dynamics.com/v2.0/${env("VENTAS_BC_TENANT_ID")}/${env("VENTAS_BC_ENTORNO")}/ODataV4/Company(${encodeURIComponent(lit(e))})`;
@@ -250,6 +275,15 @@ Deno.serve(async (req) => {
   const sb = createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"), { auth: { persistSession: false } });
   const cuerpo = await req.json().catch(() => ({}));
   const partes: string[] = Array.isArray(cuerpo?.partes) && cuerpo.partes.length ? cuerpo.partes : ["vehiculos"];
+  if (partes.includes("hq") && !partes.includes("vehiculos")) {
+    try {
+      return Response.json({ ok: true, hq: await sincronizarHQ(sb) });
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      await sb.rpc("ventas_sync_error", { p_clave: "hq_flota", p_error: msg });
+      return Response.json({ ok: false, error: msg }, { status: 500 });
+    }
+  }
   if (partes.includes("clientes")) {
     try {
       const tk = await token();
@@ -354,7 +388,16 @@ Deno.serve(async (req) => {
       await sb.rpc("ventas_sync_error", { p_clave: "bc_documentos", p_error: msg });
       documentos = { ok: false, error: msg };
     }
-    return Response.json({ ok: true, empresas, leidos_bc: productos.length, con_salida: conSalida.size, resultado: data, compras, ventas, documentos });
+    // 8. Flota de alquiler de HQ (conexión propia de solo lectura). Un fallo aquí no deshace nada.
+    let hq: unknown;
+    try {
+      hq = await sincronizarHQ(sb);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      await sb.rpc("ventas_sync_error", { p_clave: "hq_flota", p_error: msg });
+      hq = { ok: false, error: msg };
+    }
+    return Response.json({ ok: true, empresas, leidos_bc: productos.length, con_salida: conSalida.size, resultado: data, compras, ventas, documentos, hq });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     await sb.rpc("ventas_sync_error", { p_clave: "bc_productos", p_error: msg });

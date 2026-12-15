@@ -1202,7 +1202,7 @@
 
   // Fecha y hora de los datos de BC (Jose 14/12/2026): a la vista de todos. Si la última sincronización falló,
   // el detalle del error solo lo ven admin y gestores (jefe de ventas, gerente, Jose).
-  const SYNC_NOMBRE = { bc_productos: "vehículos", bc_compras: "facturas de compra", bc_ventas: "facturas de venta", bc_clientes: "clientes" };
+  const SYNC_NOMBRE = { bc_productos: "vehículos", bc_compras: "facturas de compra", bc_ventas: "facturas de venta", bc_clientes: "clientes", bc_documentos: "ofertas y pedidos", hq_flota: "flota de HQ" };
   function SyncBC({ ctx }) {
     const { T } = ctx;
     const ver = ctx.rol === "admin" || ctx.gestor;
