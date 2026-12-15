@@ -12,6 +12,7 @@
 -- ======================================================================
 alter table public.ventas_hq_vehiculo add column if not exists propietario text;            -- f305 de HQ
 alter table public.ventas_hq_vehiculo add column if not exists fecha_salida_prevista date;  -- vehicle_exit_date de HQ
+alter table public.ventas_hq_vehiculo add column if not exists fecha_compra date;           -- f228 de HQ («fecha de compra»; según Jose llega de BC por una integración)
 
 create or replace function public.ventas_hq_sync_flota(p_filas jsonb)
  returns jsonb
@@ -25,7 +26,7 @@ begin
     raise exception 'HQ no ha devuelto vehículos: no se cambia nada';
   end if;
   create temp table if not exists ventas_hq_tmp (codigo text, matricula text, bastidor text, marca text, modelo text,
-    fecha_entrada date, fecha_salida_prevista date, estatus text, propietario text) on commit drop;
+    fecha_entrada date, fecha_salida_prevista date, estatus text, propietario text, fecha_compra date) on commit drop;
   delete from ventas_hq_tmp where true;   -- «where true»: el sandbox tiene pg_safeupdate
   insert into ventas_hq_tmp
   select trim(e ->> 'codigo'),
@@ -36,21 +37,22 @@ begin
          nullif(left(e ->> 'fecha_entrada', 10), '')::date,
          nullif(left(e ->> 'fecha_salida', 10), '')::date,
          nullif(trim(e ->> 'estatus'), ''),
-         nullif(trim(e ->> 'propietario'), '')
+         nullif(trim(e ->> 'propietario'), ''),
+         nullif(left(e ->> 'fecha_compra', 10), '')::date
     from jsonb_array_elements(p_filas) e
    where coalesce(trim(e ->> 'codigo'), '') <> '';
   select count(*) into excl from ventas_hq_tmp where upper(coalesce(propietario, '')) like '%TRAVELEANDO%';
   insert into public.ventas_hq_vehiculo as h (codigo, matricula, bastidor, marca, modelo, fecha_entrada, estatus,
-         propietario, fecha_salida_prevista, fuera_flota_desde, sincronizado_at)
+         propietario, fecha_salida_prevista, fecha_compra, fuera_flota_desde, sincronizado_at)
   select distinct on (codigo) codigo, matricula, bastidor, marca, modelo, fecha_entrada, estatus,
-         propietario, fecha_salida_prevista, null, ahora
+         propietario, fecha_salida_prevista, fecha_compra, null, ahora
     from ventas_hq_tmp
    where upper(coalesce(propietario, '')) not like '%TRAVELEANDO%'   -- no son nuestros (Jose 13/12/2026)
    order by codigo
   on conflict (codigo) do update set
          matricula = excluded.matricula, bastidor = excluded.bastidor, marca = excluded.marca, modelo = excluded.modelo,
          fecha_entrada = excluded.fecha_entrada, estatus = excluded.estatus, propietario = excluded.propietario,
-         fecha_salida_prevista = excluded.fecha_salida_prevista, fuera_flota_desde = null, sincronizado_at = ahora;
+         fecha_salida_prevista = excluded.fecha_salida_prevista, fecha_compra = excluded.fecha_compra, fuera_flota_desde = null, sincronizado_at = ahora;
   get diagnostics n = row_count;
   -- Los que ya no vienen (o ahora son de TRAVELEANDO): no se borran, se marcan con la fecha de hoy
   update public.ventas_hq_vehiculo h set fuera_flota_desde = current_date

@@ -223,7 +223,7 @@ async function sincronizarHQ(sb: any) {
     codigo: v.vehicle_key, matricula: v.plate, bastidor: v.vin,
     marca: v.vehicle_model?.vehicle_brand?.name ?? null, modelo: v.vehicle_model?.name ?? null,
     fecha_entrada: v.vehicle_entry_date, fecha_salida: v.vehicle_exit_date, estatus: v.status_label ?? v.status,
-    propietario: v.f305 ?? null,
+    propietario: v.f305 ?? null, fecha_compra: v.f228 ?? null,
   }));
   const { data, error } = await sb.rpc("ventas_hq_sync_flota", { p_filas: filas });
   if (error) throw new Error(`Base de datos: ${error.message}`);
