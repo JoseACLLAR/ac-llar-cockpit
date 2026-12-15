@@ -3256,3 +3256,31 @@ begin
 end $$;
 revoke all on function public.ventas_hq_sync_flota(jsonb) from public, anon, authenticated;
 grant execute on function public.ventas_hq_sync_flota(jsonb) to service_role;
+
+
+-- ----------------------------------------------------------------------
+-- 25. SOLO SE ELIGE UN VEHÍCULO QUE ESTÉ A LA VENTA (15/12/2026). Detalle: sql/ventas_sandbox_41_vehiculo_a_la_venta.sql
+-- ----------------------------------------------------------------------
+create or replace function public.ventas_oportunidad_vehiculo_libre()
+ returns trigger
+ language plpgsql
+ security definer
+ set search_path to 'public'
+as $$
+declare f record;
+begin
+  if new.vehiculo_bc_no is null then return new; end if;
+  if tg_op = 'UPDATE' and new.vehiculo_bc_no is not distinct from old.vehiculo_bc_no then return new; end if;
+  select clave, tipo into f from public.ventas_fase where id = new.fase_id;
+  if f.clave = 'facturada' or f.tipo = 'ganada' then return new; end if;
+  if not exists (select 1 from public.ventas_vehiculo_venta v where v.no = new.vehiculo_bc_no) then
+    raise exception 'El vehículo % ya no está a la venta (vendido, dado de baja o fuera de flota de HQ). Recarga la página y elige otro.',
+      new.vehiculo_bc_no using errcode = 'P0001';
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists ventas_oportunidad_vehiculo_libre on public.ventas_oportunidad;
+create trigger ventas_oportunidad_vehiculo_libre
+  before insert or update of vehiculo_bc_no on public.ventas_oportunidad
+  for each row execute function public.ventas_oportunidad_vehiculo_libre();

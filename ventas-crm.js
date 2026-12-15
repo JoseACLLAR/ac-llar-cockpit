@@ -712,7 +712,7 @@
         h(Txt, { T, value: texto, onChange: setTexto, placeholder: "Filtrar…" }),
         h("select", { value: value || "", onChange: (e) => onChange(e.target.value || null), style: inp(T) },
           h("option", { value: "" }, lista == null ? "Cargando vehículos…" : vis.length ? "Elige el vehículo (" + vis.length + ")" : "Ningún vehículo coincide"),
-          value && !vis.some((p) => p.no === value) && !deInteres.some((p) => p.no === value) ? h("option", { value }, textoVeh(actual) + " (actual)") : null,
+          value && !vis.some((p) => p.no === value) && !deInteres.some((p) => p.no === value) ? h("option", { value }, textoVeh(actual) + (lista && !lista.some((p) => p.no === value) ? " (actual · YA NO ESTÁ A LA VENTA)" : " (actual)")) : null,
           deInteres.length ? h("optgroup", { label: "De su interés" }, deInteres.map((p) => { const bloq = p.comprometido_en && p.comprometido_en !== opNumero && p.no !== value;
             return h("option", { key: "i" + p.no, value: p.no, disabled: !!bloq, style: bloq ? { color: "#9AA3AD" } : null }, textoVeh(p) + (bloq ? " · COMPROMETIDO en #" + p.comprometido_en : "")); })) : null,
           Object.keys(grupos).map((g) => h("optgroup", { key: g, label: g }, grupos[g].map((p) => h("option", { key: p.no, value: p.no }, textoVeh(p) + (p.distribucion ? " · " + p.distribucion : "")))))) ) : null,
@@ -825,6 +825,9 @@
       const r = await leerProductos(faltan); setDatos((d) => ({ ...d, ...Object.fromEntries(r.map((p) => [p.no, p])) }));
     })(); }, [nos.join("|"), lista]);
     const prod = (no) => (lista || []).find((p) => p.no === no) || datos[no] || { no };
+    // Ya no está a la venta (vendido, baja o fuera de flota de HQ): no se puede elegir (Jose 15/12/2026)
+    const fueraVenta = (no) => lista != null && !(lista || []).some((p) => p.no === no);
+    const desc0 = (e) => e === "descartado";
     // Filtros: cada faceta cuenta con los demás filtros aplicados
     const pasa = (p, salvo) => FACETAS.every(([k, , f]) => k === salvo || !fil[k] || f(p) === fil[k]) &&
       (!texto.trim() || norm([p.no, p.marca, p.modelo, p.tipo, p.carroceria, p.distribucion, p.chasis, p.bastidor, p.matricula, p.codigo_ac].join(" ")).includes(norm(texto.trim())));
@@ -837,6 +840,7 @@
       orden.map((it) => {
         const no = it.vehiculo_bc_no, est = it.estado || "interes", p = prod(no), c = cruceVeh(ctx, no, opId), s = ctx.st && ctx.st.stockIdx[no];
         const bloq = !!c.compromete && est !== "elegido";
+        const fuera = fueraVenta(no) && !desc0(est);
         const desc = est === "descartado";
         const faltan = sinCatalogo(cat, p).filter((x) => !/^(undefined|null| )/.test(x));
         return h("div", { key: no, "data-ventas-veh-chip": no, "data-estado": est, style: { display: "flex", alignItems: "flex-start", gap: "8px", padding: "6px 8px", borderRadius: "9px", border: `1px solid ${est === "elegido" ? CH.verde.bd : T.border}`, background: bloq || desc ? "#EEF0F3" : est === "elegido" ? CH.verde.bg : T.surface } },
@@ -846,6 +850,7 @@
               h(Chip, { c: ESTADO_VEH[est][1] }, ESTADO_VEH[est][0]),
               h("b", { style: { color: bloq || desc ? "#6B7480" : T.ink, textDecoration: bloq ? "line-through" : "none" } }, textoVeh(p))),
             h("div", { style: { color: T.inkSoft } }, [p.carroceria, p.distribucion, p.chasis].filter(Boolean).join(" · ")),
+            fuera ? h("div", { "data-ventas-veh-fuera": no, style: { color: CH.rojo.fg, fontWeight: 700 } }, "Ya no está a la venta (vendido, dado de baja o fuera de flota)" + (est === "elegido" ? ": quita la elección o cambia de vehículo" : ": no se puede elegir")) : null,
             bloq ? h("div", { style: { color: CH.rojo.fg, fontWeight: 700 } }, "Comprometido en la oportunidad #" + c.compromete.numero + " (" + corto(c.compromete.responsable_email) + "): no se puede elegir")
               : c.abiertas.length && !desc ? h("div", { style: { color: T.warn, fontWeight: 600 } }, "También en " + c.abiertas.map((u) => "#" + u.numero + " (" + corto(u.responsable_email) + ", " + u.fase_nombre + ")").join(", ")) : null,
             faltan.length && !desc ? h("div", { style: { color: T.inkFaint, fontSize: "11.5px" } }, "No está en los catálogos del CRM (no se marca como interés): " + faltan.join(", ")) : null),
@@ -856,7 +861,7 @@
               h("button", { type: "button", "data-ventas-veh-quitar-a": "interes", onClick: () => { setQuitando(false); onQuitarEleccion("interes"); }, style: { ...btn(T), padding: "1px 8px", fontSize: "12px" } }, "En estudio"),
               h("button", { type: "button", "data-ventas-veh-quitar-a": "descartado", onClick: () => { setQuitando(false); onQuitarEleccion("descartado"); }, style: { ...btn(T), padding: "1px 8px", fontSize: "12px" } }, "Descartado"),
               h("button", { type: "button", onClick: () => setQuitando(false), style: { ...btn(T), padding: "1px 8px", fontSize: "12px", color: T.inkSoft } }, "Cancelar")) : null,
-            onElegir && est !== "elegido" && !c.compromete ? h("button", { type: "button", "data-ventas-veh-elegir": no, onClick: () => onElegir(no), style: { ...btn(T), padding: "1px 8px", fontSize: "12px" } }, "Elegir") : null,
+            onElegir && est !== "elegido" && !c.compromete && !fueraVenta(no) ? h("button", { type: "button", "data-ventas-veh-elegir": no, onClick: () => onElegir(no), style: { ...btn(T), padding: "1px 8px", fontSize: "12px" } }, "Elegir") : null,
             onEstado && est === "interes" ? h("button", { type: "button", "data-ventas-veh-descartar": no, onClick: () => onEstado(no, "descartado"), style: { ...btn(T), padding: "1px 8px", fontSize: "12px" } }, "Descartar") : null,
             onEstado && est === "descartado" ? h("button", { type: "button", onClick: () => onEstado(no, "interes"), style: { ...btn(T), padding: "1px 8px", fontSize: "12px" } }, "Recuperar") : null,
             onQuitar ? h("button", { type: "button", "aria-label": "Quitar", title: "Quitar (aún no está guardado)", onClick: () => onQuitar(no), style: { ...btn(T), padding: "1px 8px", fontSize: "12px" } }, "✕") : null) : null);
@@ -1921,6 +1926,7 @@
     const [d, setD] = useState(null); // datos cargados
     const [precioPreg, setPrecioPreg] = useState(null); // { nv, precio, txt }: precio pendiente de confirmar (Jose 15/12/2026)
     const [verVehPrecio, setVerVehPrecio] = useState(false); // ventana del vehículo con el cuadro de precios
+    const [datosVeh, setDatosVeh] = useState({});            // datos de precio de vehículos que no están en la lista de stock
     const [op, setOp] = useState({});
     const [fi, setFi] = useState({});
     const [err, setErr] = useState("");
@@ -1955,7 +1961,7 @@
         setFi(Object.fromEntries(CAMPOS_FICHA.map((k) => [k, aForm(k, ficha ? ficha[k] : (k === "tipo_cliente" ? "particular" : k === "cliente_anterior" || k === "preferencia_contacto" ? "desconocido" : null))])));
       } catch (e) { setErr("No se pudo cargar la oportunidad: " + errTxt(e)); }
     }
-    useEffect(() => { cargar(); }, [id]);
+    useEffect(() => { cargar(); if (ctx.recargarStock) ctx.recargarStock().catch(() => {}); }, [id]);   // stock al día al abrir (Jose 15/12/2026)
 
     if (!d) return h(Panel, { T, onClose }, err ? h(Aviso, { T, tipo: "error" }, err) : h("div", { style: { padding: "40px", color: T.inkSoft } }, "Cargando…"));
     const o = d.o;
@@ -2092,7 +2098,12 @@
             const vs = d.vehs || [];
             const nv = op.vehiculo_bc_no || (vs.find((r) => r.estado === "elegido") || {}).vehiculo_bc_no
               || (vs.filter((r) => r.estado !== "descartado").length === 1 ? vs.find((r) => r.estado !== "descartado").vehiculo_bc_no : null);
-            const sv = nv && ctx.st ? ctx.st.stockIdx[nv] : null;
+            const enStock = nv && ctx.st ? ctx.st.stockIdx[nv] : null;
+            if (nv && !enStock && datosVeh[nv] === undefined) {
+              setDatosVeh((x) => ({ ...x, [nv]: null }));
+              q(sb().from("ventas_vehiculo_datos").select("*").eq("no", nv).maybeSingle()).then((r) => setDatosVeh((x) => ({ ...x, [nv]: r || false }))).catch(() => {});
+            }
+            const sv = enStock || (nv && datosVeh[nv]) || null;
             const pl = sv ? precioLista(sv) : null;
             const pmR = pl ? Math.round(pl.precio) : null;
             const fila = { fontSize: "12px", color: T.inkSoft, marginTop: "3px", display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" };
