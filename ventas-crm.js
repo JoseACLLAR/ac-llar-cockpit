@@ -1111,7 +1111,7 @@
     const bloque = (titulo, ...hijos) => h("div", { style: { minWidth: 0 } }, h("div", { style: { fontSize: "11px", fontWeight: 800, color: T.inkSoft, textTransform: "uppercase", margin: "4px 0 4px" } }, titulo), ...hijos);
     const actual = (ctx.st && ctx.st.stockIdx[s.no]) || s;
     const km = x.kilometros != null ? Number(x.kilometros).toLocaleString("es-ES") + " km" : null;
-    return h(Modal, { T, titulo: [x.marca, x.modelo].filter(Boolean).join(" ") || s.no, onClose, ancho: 780 },
+    return h(Modal, { T, titulo: [x.marca, x.modelo].filter(Boolean).join(" ") || s.no, onClose, ancho: 1080 },
       h("div", { "data-ventas-veh-detalle": s.no, style: { display: "flex", flexDirection: "column", gap: "10px" } },
         h("div", { style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" } },
           h(NivelChip, { s: actual }), h("span", { style: { fontSize: "13px", color: T.inkSoft } }, actual.motivo || ""),
@@ -1309,7 +1309,7 @@
           // ~10 filas a la vista (cabecera + 10 × 24 px); si hay más, scroll dentro del grupo
           h("div", { "data-ventas-stock-scroll": "1", style: { maxHeight: "272px", overflowY: "auto" } },
             h("table", { style: { width: "100%", borderCollapse: "collapse", fontSize: "12.5px", tableLayout: "fixed" } },
-              h("colgroup", null, ["64px", null, "124px", "84px", null, "160px", "92px", "120px", "56px", "116px"].map((w, i) => h("col", { key: i, style: w ? { width: w } : null }))),
+              h("colgroup", null, ["56px", "230px", "136px", "72px", "92px", null, "170px", "92px", "104px", "52px", "116px"].map((w, i) => h("col", { key: i, style: w ? { width: w } : null }))),
               h("thead", null, h("tr", null, th("Nivel"), th("Vehículo"), th("Código"), th("Tipo"), th(h("span", { title: "Alquiler: precio del mes " + ALQ_MES_LISTA + " del cuadro de depreciación. Nuevos y ocasión: " + NOTA_PVP + "." }, "Precio IVA incl. ⓘ"), 1), th("Motivo"), th("Fecha clave"), th("Días", 1), th("Intereses Cetelem", 1), th("Oport.", 1), th(""))),
               h("tbody", null, gr.filas)))))
           : h("div", { style: { padding: "0 10px 8px 28px", color: T.inkFaint, fontSize: "12px" } }, "Ningún vehículo a la venta con estos filtros.")) : null);
