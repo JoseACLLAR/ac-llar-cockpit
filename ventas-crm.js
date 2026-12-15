@@ -551,19 +551,26 @@
   }
   const empCli = (b) => (b && b.empresa ? " · datos de " + empCorta(b.empresa) : "") + (b && b.bloqueado ? " · bloqueado en BC" : "");
   // ================= búsqueda de coincidencias (antes de crear o para vincular con BC) =================
-  async function buscarCoincidencias({ telefono, email, nif, soloBC }) {
+  // Patrón ILIKE por nombre que no distingue tildes ni ñ: cada vocal o n pasa a «_» (un carácter cualquiera).
+  // Palabras de 3+ letras; todas deben aparecer, en cualquier orden.
+  const palabrasNombre = (s) => norm(s).replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter((w) => w.length >= 3).slice(0, 4);
+  const patronNombre = (w) => "%" + likeSeguro(w).replace(/[aeioun]/g, "_") + "%";
+  async function buscarCoincidencias({ nombre, telefono, email, nif, soloBC }) {
     const t = tel9(telefono), e = String(email || "").trim().toLowerCase(), n = String(nif || "").trim().toUpperCase();
+    const ws = palabrasNombre(nombre);
     const res = { fichas: [], bc: [] };
     const jobs = [];
     if (!soloBC) {
       if (t.length >= 6) jobs.push(q(sb().from("ventas_ficha").select("*").ilike("tels", "%" + t + "%").limit(8)).then((r) => res.fichas.push(...r)));
       if (e.includes("@")) jobs.push(q(sb().from("ventas_ficha").select("*").eq("email_norm", e.replace(/\s/g, "")).limit(8)).then((r) => res.fichas.push(...r)));
+      if (ws.length) jobs.push(q(ws.reduce((qq, w) => qq.ilike("nombre", patronNombre(w)), sb().from("ventas_ficha").select("*")).limit(6)).then((r) => res.fichas.push(...r)));
     }
     // Clientes de BC: copia propia (ventas_bc_cliente) y, en el sandbox, bc_clientes. Solo lectura.
     for (const [tabla, cols, extra] of [["ventas_bc_cliente_unico", COLS_CLI, (qq) => qq.eq("baja", false)], ["bc_clientes", COLS_CLI_VIEJA, (qq) => qq]]) {
       if (t.length >= 6) jobs.push(q(extra(sb().from(tabla).select(cols)).ilike("tels", "%" + t + "%").limit(8)).then((r) => res.bc.push(...r)).catch(() => {}));
       if (e.includes("@")) jobs.push(q(extra(sb().from(tabla).select(cols)).ilike("email", likeSeguro(e)).limit(8)).then((r) => res.bc.push(...r)).catch(() => {}));
       if (n.length >= 5) jobs.push(q(extra(sb().from(tabla).select(cols)).eq("nif", n).limit(8)).then((r) => res.bc.push(...r)).catch(() => {}));
+      if (ws.length) jobs.push(q(ws.reduce((qq, w) => qq.ilike("nombre", patronNombre(w)), extra(sb().from(tabla).select(cols))).limit(6)).then((r) => res.bc.push(...r)).catch(() => {}));
     }
     await Promise.all(jobs);
     const uniq = (arr, k) => { const s = new Set(); return arr.filter((x) => { const c = k(x); return s.has(c) ? false : (s.add(c), true); }); };
@@ -592,14 +599,14 @@
     const fichaCreada = useRef(null); // si falla la oportunidad, no repetir la ficha al reintentar
     const set = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
 
-    // Busca duplicados por teléfono y correo mientras se escribe
+    // Busca duplicados por nombre, teléfono y correo mientras se escribe
     useEffect(() => {
       if (elegido) return;
       const t = setTimeout(async () => {
-        try { setCoinc(await buscarCoincidencias({ telefono: f.telefono, email: f.email })); } catch (e) { /* sin coincidencias */ }
+        try { setCoinc(await buscarCoincidencias({ nombre: f.nombre, telefono: f.telefono, email: f.email })); } catch (e) { /* sin coincidencias */ }
       }, 450);
       return () => clearTimeout(t);
-    }, [f.telefono, f.email, elegido]);
+    }, [f.nombre, f.telefono, f.email, elegido]);
 
     const abiertasDe = (fichaId) => ops.filter((o) => o.ficha_id === fichaId && ["abierta", "aplazada"].includes((cat.fase[o.fase_id] || {}).tipo));
     const hayContacto = f.nombre.trim() || f.telefono.trim() || f.email.trim();
