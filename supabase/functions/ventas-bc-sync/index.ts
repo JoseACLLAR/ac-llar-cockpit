@@ -320,10 +320,17 @@ Deno.serve(async (req) => {
     const yaNos = new Set(productos.map((p) => p.No));
     const bastAlq = [...new Set(productos.filter((p) => /ALQUILER/i.test(String(p.Gen_Prod_Posting_Group ?? "")) && String(p.No_Bastidor ?? "").trim())
       .map((p) => String(p.No_Bastidor).trim()))];
-    for (let i = 0; i < bastAlq.length; i += 15) {
-      const filtro = bastAlq.slice(i, i + 15).map((b) => `No_Bastidor eq ${lit(b)}`).join(" or ");
+    //    Las ACT antiguas no tienen el campo «Nº bastidor» relleno: el bastidor está en la descripción (Jose 18/12/2026).
+    //    Se busca en los dos sitios y, si solo estaba en la descripción, se le pone ese bastidor para poder cruzarla.
+    for (let i = 0; i < bastAlq.length; i += 8) {
+      const grupo = bastAlq.slice(i, i + 8);
+      const filtro = grupo.map((b) => `No_Bastidor eq ${lit(b)} or contains(Description,${lit(b)})`).join(" or ");
       const filas = await leerTodo(`${odata(empresas[0])}/Ficha_producto?$filter=${encodeURIComponent(filtro)}&$select=${CAMPOS.join(",")}`, tk);
-      for (const f of filas) if (!yaNos.has(f.No)) { productos.push(f); yaNos.add(f.No); }
+      for (const f of filas) {
+        if (yaNos.has(f.No)) continue;
+        if (!String(f.No_Bastidor ?? "").trim()) f.No_Bastidor = grupo.find((b) => String(f.Description ?? "").toUpperCase().includes(b.toUpperCase())) ?? null;
+        productos.push(f); yaNos.add(f.No);
+      }
     }
     const nums = productos.map((p) => p.No);
 
