@@ -318,16 +318,20 @@ Deno.serve(async (req) => {
     //    (Jose 18/12/2026): hace falta su factura de compra para el IEDMT que paga Liberty. Entra como un producto más;
     //    como ya salió al ensamblar, no queda a la venta.
     const yaNos = new Set(productos.map((p) => p.No));
+    const diagOrig = { alquiler_con_bastidor: 0, encontrados_por_bastidor: 0, nuevos: [] as string[] };
     const bastAlq = [...new Set(productos.filter((p) => /ALQUILER/i.test(String(p.Gen_Prod_Posting_Group ?? "")) && String(p.No_Bastidor ?? "").trim())
       .map((p) => String(p.No_Bastidor).trim()))];
     //    Las ACT antiguas no tienen el campo «Nº bastidor» relleno: el bastidor está en la descripción (Jose 18/12/2026).
     //    Se busca en los dos sitios y, si solo estaba en la descripción, se le pone ese bastidor para poder cruzarla.
+    diagOrig.alquiler_con_bastidor = bastAlq.length;
     for (let i = 0; i < bastAlq.length; i += 8) {
       const grupo = bastAlq.slice(i, i + 8);
       const filtro = grupo.map((b) => `No_Bastidor eq ${lit(b)} or contains(Description,${lit(b)})`).join(" or ");
       const filas = await leerTodo(`${odata(empresas[0])}/Ficha_producto?$filter=${encodeURIComponent(filtro)}&$select=${CAMPOS.join(",")}`, tk);
+      diagOrig.encontrados_por_bastidor += filas.length;
       for (const f of filas) {
         if (yaNos.has(f.No)) continue;
+        diagOrig.nuevos.push(f.No);
         if (!String(f.No_Bastidor ?? "").trim()) f.No_Bastidor = grupo.find((b) => String(f.Description ?? "").toUpperCase().includes(b.toUpperCase())) ?? null;
         productos.push(f); yaNos.add(f.No);
       }
@@ -423,7 +427,7 @@ Deno.serve(async (req) => {
       await sb.rpc("ventas_sync_error", { p_clave: "hq_flota", p_error: msg });
       hq = { ok: false, error: msg };
     }
-    return Response.json({ ok: true, empresas, leidos_bc: productos.length, con_salida: conSalida.size, resultado: data, compras, ventas, documentos, hq });
+    return Response.json({ ok: true, empresas, leidos_bc: productos.length, originales_act: { ...diagOrig, nuevos: diagOrig.nuevos.slice(0, 20) }, con_salida: conSalida.size, resultado: data, compras, ventas, documentos, hq });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     await sb.rpc("ventas_sync_error", { p_clave: "bc_productos", p_error: msg });
