@@ -314,6 +314,17 @@ Deno.serve(async (req) => {
     // 1. Autocaravanas de la ficha de producto de la empresa principal (sus datos son los que se guardan)
     const productos = await leerTodo(
       `${odata(empresas[0])}/Ficha_producto?$filter=${encodeURIComponent("Caravana eq true")}&$select=${CAMPOS.join(",")}`, tk);
+    // 1 bis. Producto ORIGINAL (la ACT) de cada alquiler, buscado por bastidor aunque no tenga marcado «Caravana»
+    //    (Jose 18/12/2026): hace falta su factura de compra para el IEDMT que paga Liberty. Entra como un producto más;
+    //    como ya salió al ensamblar, no queda a la venta.
+    const yaNos = new Set(productos.map((p) => p.No));
+    const bastAlq = [...new Set(productos.filter((p) => /ALQUILER/i.test(String(p.Gen_Prod_Posting_Group ?? "")) && String(p.No_Bastidor ?? "").trim())
+      .map((p) => String(p.No_Bastidor).trim()))];
+    for (let i = 0; i < bastAlq.length; i += 15) {
+      const filtro = bastAlq.slice(i, i + 15).map((b) => `No_Bastidor eq ${lit(b)}`).join(" or ");
+      const filas = await leerTodo(`${odata(empresas[0])}/Ficha_producto?$filter=${encodeURIComponent(filtro)}&$select=${CAMPOS.join(",")}`, tk);
+      for (const f of filas) if (!yaNos.has(f.No)) { productos.push(f); yaNos.add(f.No); }
+    }
     const nums = productos.map((p) => p.No);
 
     // 2. Las mismas autocaravanas en cada empresa: inventario, pedidos y coste. Se consultan en grupos de 15.
