@@ -323,11 +323,13 @@ Deno.serve(async (req) => {
       .map((p) => String(p.No_Bastidor).trim()))];
     //    Las ACT antiguas no tienen el campo «Nº bastidor» relleno: el bastidor está en la descripción (Jose 18/12/2026).
     //    Se busca en los dos sitios y, si solo estaba en la descripción, se le pone ese bastidor para poder cruzarla.
+    //    BC no admite OR entre campos distintos en un filtro OData: se hacen dos búsquedas por grupo
+    //    (Nº bastidor y descripción). Si la de descripción falla en grupo, se repite bastidor a bastidor;
+    //    un fallo aquí nunca para la sincronización (queda en el diagnóstico).
     diagOrig.alquiler_con_bastidor = bastAlq.length;
-    for (let i = 0; i < bastAlq.length; i += 8) {
-      const grupo = bastAlq.slice(i, i + 8);
-      const filtro = grupo.map((b) => `No_Bastidor eq ${lit(b)} or contains(Description,${lit(b)})`).join(" or ");
-      const filas = await leerTodo(`${odata(empresas[0])}/Ficha_producto?$filter=${encodeURIComponent(filtro)}&$select=${CAMPOS.join(",")}`, tk);
+    const diagErr: string[] = [];
+    const urlProd = (f: string) => `${odata(empresas[0])}/Ficha_producto?$filter=${encodeURIComponent(f)}&$select=${CAMPOS.join(",")}`;
+    const meter = (filas: any[], grupo: string[]) => {
       diagOrig.encontrados_por_bastidor += filas.length;
       for (const f of filas) {
         if (yaNos.has(f.No)) continue;
@@ -335,7 +337,22 @@ Deno.serve(async (req) => {
         if (!String(f.No_Bastidor ?? "").trim()) f.No_Bastidor = grupo.find((b) => String(f.Description ?? "").toUpperCase().includes(b.toUpperCase())) ?? null;
         productos.push(f); yaNos.add(f.No);
       }
+    };
+    for (let i = 0; i < bastAlq.length; i += 8) {
+      const grupo = bastAlq.slice(i, i + 8);
+      try {
+        meter(await leerTodo(urlProd(grupo.map((b) => `No_Bastidor eq ${lit(b)}`).join(" or ")), tk), grupo);
+      } catch (e) { diagErr.push(`bastidor: ${String((e as Error).message).slice(0, 160)}`); }
+      try {
+        meter(await leerTodo(urlProd(grupo.map((b) => `contains(Description,${lit(b)})`).join(" or ")), tk), grupo);
+      } catch (_e) {
+        for (const b of grupo) {
+          try { meter(await leerTodo(urlProd(`contains(Description,${lit(b)})`), tk), [b]); }
+          catch (e2) { if (diagErr.length < 5) diagErr.push(`descripción ${b}: ${String((e2 as Error).message).slice(0, 160)}`); }
+        }
+      }
     }
+    (diagOrig as any).errores = diagErr;
     const nums = productos.map((p) => p.No);
 
     // 2. Las mismas autocaravanas en cada empresa: inventario, pedidos y coste. Se consultan en grupos de 15.
