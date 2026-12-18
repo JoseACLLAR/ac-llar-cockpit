@@ -328,27 +328,32 @@ Deno.serve(async (req) => {
     //    un fallo aquí nunca para la sincronización (queda en el diagnóstico).
     diagOrig.alquiler_con_bastidor = bastAlq.length;
     const diagErr: string[] = [];
-    const urlProd = (f: string) => `${odata(empresas[0])}/Ficha_producto?$filter=${encodeURIComponent(f)}&$select=${CAMPOS.join(",")}`;
-    const meter = (filas: any[], grupo: string[]) => {
+    //    Se busca en todas las empresas (Jose 19/12/2026: la ACT de CB-009 solo tiene el bastidor en Costa Blanca).
+    //    Si la ACT solo se encuentra en otra empresa, se marca _soloEn para no contar su inventario dos veces.
+    const urlProd = (e: string, f: string) => `${odata(e)}/Ficha_producto?$filter=${encodeURIComponent(f)}&$select=${CAMPOS.join(",")}`;
+    const meter = (filas: any[], grupo: string[], e: string) => {
       diagOrig.encontrados_por_bastidor += filas.length;
       for (const f of filas) {
         if (yaNos.has(f.No)) continue;
-        diagOrig.nuevos.push(f.No);
+        if (e !== empresas[0]) f._soloEn = e;
+        diagOrig.nuevos.push(e === empresas[0] ? f.No : `${f.No} (${e})`);
         if (!String(f.No_Bastidor ?? "").trim()) f.No_Bastidor = grupo.find((b) => String(f.Description ?? "").toUpperCase().includes(b.toUpperCase())) ?? null;
         productos.push(f); yaNos.add(f.No);
       }
     };
-    for (let i = 0; i < bastAlq.length; i += 8) {
-      const grupo = bastAlq.slice(i, i + 8);
-      try {
-        meter(await leerTodo(urlProd(grupo.map((b) => `No_Bastidor eq ${lit(b)}`).join(" or ")), tk), grupo);
-      } catch (e) { diagErr.push(`bastidor: ${String((e as Error).message).slice(0, 160)}`); }
-      try {
-        meter(await leerTodo(urlProd(grupo.map((b) => `contains(Description,${lit(b)})`).join(" or ")), tk), grupo);
-      } catch (_e) {
-        for (const b of grupo) {
-          try { meter(await leerTodo(urlProd(`contains(Description,${lit(b)})`), tk), [b]); }
-          catch (e2) { if (diagErr.length < 5) diagErr.push(`descripción ${b}: ${String((e2 as Error).message).slice(0, 160)}`); }
+    for (const e of empresas) {
+      for (let i = 0; i < bastAlq.length; i += 8) {
+        const grupo = bastAlq.slice(i, i + 8);
+        try {
+          meter(await leerTodo(urlProd(e, grupo.map((b) => `No_Bastidor eq ${lit(b)}`).join(" or ")), tk), grupo, e);
+        } catch (err) { if (diagErr.length < 5) diagErr.push(`${e} bastidor: ${String((err as Error).message).slice(0, 160)}`); }
+        try {
+          meter(await leerTodo(urlProd(e, grupo.map((b) => `contains(Description,${lit(b)})`).join(" or ")), tk), grupo, e);
+        } catch (_e) {
+          for (const b of grupo) {
+            try { meter(await leerTodo(urlProd(e, `contains(Description,${lit(b)})`), tk), [b], e); }
+            catch (e2) { if (diagErr.length < 5) diagErr.push(`${e} descripción ${b}: ${String((e2 as Error).message).slice(0, 160)}`); }
+          }
         }
       }
     }
@@ -357,7 +362,7 @@ Deno.serve(async (req) => {
 
     // 2. Las mismas autocaravanas en cada empresa: inventario, pedidos y coste. Se consultan en grupos de 15.
     //    porEmpresa[empresa][nº] = fila de esa empresa
-    const porEmpresa: Record<string, Record<string, any>> = { [empresas[0]]: Object.fromEntries(productos.map((p) => [p.No, p])) };
+    const porEmpresa: Record<string, Record<string, any>> = { [empresas[0]]: Object.fromEntries(productos.filter((p) => !p._soloEn).map((p) => [p.No, p])) };
     for (const e of empresas.slice(1)) {
       porEmpresa[e] = {};
       for (let i = 0; i < nums.length; i += 15) {
@@ -390,10 +395,11 @@ Deno.serve(async (req) => {
       const n = p.No;
       const conStock = empresas.find((e) => num(porEmpresa[e][n]?.Inventory) >= 1);
       const conPedido = empresas.find((e) => num(porEmpresa[e][n]?.Qty_on_Sales_Order) > 0 || num(porEmpresa[e][n]?.Qty_on_Purch_Order) > 0);
-      const empresa = conStock ?? conPedido ?? empresaMov[n] ?? empresas[0];
+      const empresa = conStock ?? conPedido ?? empresaMov[n] ?? p._soloEn ?? empresas[0];
       const fe = porEmpresa[empresa][n] ?? p;
+      const { _soloEn, ...datos } = p;
       return {
-        ...p,
+        ...datos,
         Inventory: suma(n, "Inventory"),
         Qty_on_Sales_Order: suma(n, "Qty_on_Sales_Order"),
         Qty_on_Purch_Order: suma(n, "Qty_on_Purch_Order"),
