@@ -189,20 +189,28 @@ async function sincronizarCompras(sb: any, tk: string, empresas: string[], carav
     if (!cia) throw new Error(`No encuentro la empresa ${e} en BC`);
     const facturas = await leerTodo(`${api}/companies(${cia.id})/purchaseInvoices?$filter=${encodeURIComponent(filtro)}` +
       `&$select=number,postingDate,dueDate,vendorInvoiceNumber,vendorNumber,vendorName` +
-      `&$expand=purchaseInvoiceLines($select=lineType,lineObjectNumber,amountExcludingTax,amountIncludingTax)`, tk);
+      `&$expand=purchaseInvoiceLines($select=lineType,lineObjectNumber,quantity,unitCost,netAmount,netAmountIncludingTax,amountExcludingTax,amountIncludingTax)`, tk);
     for (const f of facturas) {
       for (const l of f.purchaseInvoiceLines ?? []) {
         if (l.lineType !== "Item" || !caravanas.has(l.lineObjectNumber)) continue;
         filas.push({ Empresa: e, number: f.number, postingDate: f.postingDate, dueDate: f.dueDate,
           vendorInvoiceNumber: f.vendorInvoiceNumber, vendorNumber: f.vendorNumber, vendorName: f.vendorName,
           Interempresa: esInterno(f.vendorName), lineObjectNumber: l.lineObjectNumber,
-          amountExcludingTax: l.amountExcludingTax, amountIncludingTax: l.amountIncludingTax });
+          // En facturas registradas BC puede dejar amountExcludingTax a 0 (18/12/2026: todas llegaban a 0,00):
+          // se usa el primer importe que no sea 0: netAmount, amountExcludingTax o unitCost × quantity.
+          amountExcludingTax: primerImporte(l.netAmount, l.amountExcludingTax, Number(l.unitCost ?? 0) * Number(l.quantity ?? 0)),
+          amountIncludingTax: primerImporte(l.netAmountIncludingTax, l.amountIncludingTax) });
       }
     }
   }
   const { data, error } = await sb.rpc("ventas_bc_sync_compras", { p_filas: filas });
   if (error) throw new Error(`Base de datos (compras): ${error.message}`);
   return { ok: true, filtro, ...data };
+}
+
+function primerImporte(...v: unknown[]): number | null {
+  for (const x of v) { const n = Number(x); if (x != null && isFinite(n) && n !== 0) return n; }
+  return null;
 }
 
 const CORS = {
