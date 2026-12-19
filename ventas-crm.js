@@ -770,6 +770,8 @@
       verRevisar ? leerSuave(sb().from("ventas_vehiculo_revisar").select("*").limit(500)) : null,  // script 31
       leerSuave(sb().from("ventas_vehiculo_vencimiento").select("no,semaforo,dias_pago,pago_vigente,prorroga_estado").limit(2000)),  // script 45
     ]);
+    const prio = await leerSuave(sb().rpc("ventas_nuevo_prioridad"));                                // script 46 (simulación)
+    for (const r of prio || []) { const x = stock.find((y) => y.no === r.no); if (x) x.prio = r; }
     const vencPor = Object.fromEntries((venc || []).map((r) => [r.no, r]));
     for (const x of stock) if (vencPor[x.no]) x.venc = vencPor[x.no];
     // Precio de lista de los de alquiler (particular, mes actual), calculado en la base de datos (script 43)
@@ -1264,7 +1266,15 @@
             linea("Porcentaje" + (x.porcentaje_origen === "especial" ? " (liquidación especial)" : x.porcentaje_origen === "tope" ? " (limitado por vender bajo el PVP; tramo " + pct(x.porcentaje_tramo) + ")" : ""), pct(x.porcentaje)),
             linea("Comisión estimada", eur2(x.comision_total), true),
             linea("Rendimiento después de comisión", eur2(x.rendimiento)),
-            (x.avisos || []).length ? h("div", { style: { color: CH.ambar.fg, marginTop: "4px" } }, x.avisos.join(" · ")) : null)
+            (x.avisos || []).length ? h("div", { style: { color: CH.ambar.fg, marginTop: "4px" } }, x.avisos.join(" · ")) : null,
+            x.simulacion_stock && x.simulacion_stock.aplica ? h("div", { "data-ventas-sim-stock": "1", style: { marginTop: "8px", borderTop: `1px dashed ${T.border}`, paddingTop: "6px" } },
+              h("div", { style: { fontWeight: 700, color: T.ink, marginBottom: "2px" } }, "Simulación nuevo en stock (todavía no se paga)"),
+              linea("B · Compensación por prioridad", eur2(x.simulacion_stock.b)),
+              linea("C · Parte del ahorro", eur2(x.simulacion_stock.c)),
+              linea("D · Evitar el pago definitivo" + (x.simulacion_stock.dias_pago != null ? " (" + x.simulacion_stock.dias_pago + " días)" : ""), eur2(x.simulacion_stock.d)),
+              linea("Comisión total simulada", eur2(x.simulacion_stock.total), true),
+              x.simulacion_stock.alternativa ? linea("Frente a " + x.simulacion_stock.alternativa + ": mejora para AC-LLAR", eur2(x.simulacion_stock.mejora)) : null,
+              (x.simulacion_stock.avisos || []).length ? h("div", { style: { color: T.inkFaint, marginTop: "2px" } }, x.simulacion_stock.avisos.join(" · ")) : null) : null)
           : h("div", { style: { maxWidth: "460px" } },
             x.vehiculo_candidato ? h("div", { style: { color: CH.ambar.fg, marginBottom: "4px" } }, "Simulada con " + (nv || "el vehículo de interés") + ": aún no está elegido en la oportunidad.") : null,
             linea("Tipo de comprador", x.tipo_comprador === "particular" ? "Particular" : x.tipo_comprador === "exento" ? "Comprador exento" : "Exento sin confirmar"),
@@ -1548,7 +1558,7 @@
         td(esManual(s.no) ? h("span", { title: "Alta manual" }, codVeh(s), " ", h(Chip, { c: "gris" }, "M"))
           : /costa\s*blanca/i.test(s.empresa || "") ? h("span", { title: "Empresa de BC: " + s.empresa }, codVeh(s), " ", h(Chip, { c: "gris" }, "CB")) : codVeh(s), { color: T.inkSoft }),
         td(s.alq ? h("span", null, s.tipo || "—", " ", chipMesAlquiler(s.alq.n, { mes_objetivo: s.alq.mes_objetivo, mes_maximo: s.alq.mes_maximo }))
-          : s.venc ? h("span", null, s.tipo || "—", " ", chipSemaforo(s.venc)) : (s.tipo || "—")),
+          : s.venc ? h("span", null, s.tipo || "—", " ", chipSemaforo(s.venc), s.prio && s.prio.activo ? h("span", { "data-ventas-vender-primero": s.no, title: "Simulación: comisión " + eur2(s.prio.total) + " al PVP (ordinaria " + eur2(s.prio.a) + ")" }, " ", h(Chip, { c: "verde" }, "★ Vender primero")) : null) : (s.tipo || "—")),
         (() => { const pl = precioLista(s); return h("td", { title: pl ? pl.txt : "", style: { padding: "3px 6px", borderBottom: `1px solid ${T.border}`, whiteSpace: "nowrap", textAlign: "right", fontVariantNumeric: "tabular-nums" } }, pl ? eur(pl.precio) : "—"); })(),
         td(s.motivo, { color: T.inkSoft, maxWidth: "240px", overflow: "hidden", textOverflow: "ellipsis" }),
         td(s.nivel === 1 ? "en stock " + fFecha(s.fecha_clave) : cuentaAtras ? "pagar antes del " + fFecha(s.fecha_limite_pago) : fFecha(s.fecha_clave)),
@@ -1778,7 +1788,7 @@
   // Pestaña «Dirección» (Jose 19/12/2026): parámetros de precios de alquiler y comisiones, tramos de incentivo por mes,
   // coeficientes de cumplimiento, comisiones congeladas al facturar (totales por comercial y mes, Excel) e historial de
   // cambios. La ven admin y gestores; solo Dirección (admin, gerente, responsable del CRM) cambia valores (RLS en la BD).
-  const PARAM_PCT = ["iedmt_tipo", "iedmt_reduccion", "iva", "depreciacion_mes", "exento_pct", "particular_pct_inicial", "particular_pct_final", "comision_base", "comision_mejora",
+  const PARAM_PCT = ["ahorro_participacion", "interes_bancario_anual", "coste_capital_anual", "tesoreria_120", "tesoreria_90", "tesoreria_60", "tesoreria_30", "tesoreria_limite", "iedmt_tipo", "iedmt_reduccion", "iva", "depreciacion_mes", "exento_pct", "particular_pct_inicial", "particular_pct_final", "comision_base", "comision_mejora",
     "comision_nuevo", "comision_gestion", "ocasion_tope_bajo_objetivo"];
   const PARAM_ORDEN = [
     ["Precio de alquiler", ["iedmt_tipo", "iedmt_reduccion", "iva", "depreciacion_mes", "exencion_meses", "mes_objetivo", "mes_maximo"]],
@@ -1786,6 +1796,7 @@
     ["Comisión de alquiler", ["comision_base", "comision_mejora"]],
     ["Comisión de nuevos, ocasión y gestión", ["comision_nuevo", "ocasion_tope_bajo_objetivo", "comision_gestion"]],
     ["Comparador: comisión actual de alquiler", ["comparador_alquiler_fijo", "comparador_alquiler_mes"]],
+    ["Nuevos en stock (simulación): ahorro y tesorería", ["ahorro_participacion", "interes_bancario_anual", "coste_capital_anual", "horizonte_meses", "tesoreria_120", "tesoreria_90", "tesoreria_60", "tesoreria_30", "tesoreria_limite"]],
     ["Vencimientos de nuevos y semáforo", ["pago_definitivo_meses", "prorroga_meses", "semaforo_critico", "semaforo_urgente", "semaforo_preferente", "semaforo_preventivo"]],
   ];
   const PARAM_TXT = {
@@ -1795,7 +1806,10 @@
     particular_mes_inicio: "Particular: mes en que empieza el descuento", particular_mes_fin: "Particular: mes en que llega al final", exento_pct: "Comprador exento: % de S (mínimo)",
     comision_base: "A · Comisión base sobre el neto real", comision_mejora: "C · Comisión sobre la mejora del neto objetivo",
     comision_nuevo: "Nuevos: % del margen actualizado", ocasion_tope_bajo_objetivo: "Ocasión: % máximo vendiendo bajo el PVP",
-    comision_gestion: "Gestión de venta: % del margen de intermediación", pago_definitivo_meses: "Pago definitivo: meses desde la factura de compra", prorroga_meses: "Meses que añade una prórroga concedida",
+    comision_gestion: "Gestión de venta: % del margen de intermediación", ahorro_participacion: "C · Parte del ahorro para el comercial", interes_bancario_anual: "Interés anual de la financiación", coste_capital_anual: "Coste anual del capital propio",
+    horizonte_meses: "Meses hasta vender la siguiente unidad", tesoreria_120: "D · % del capital con 91-120 días", tesoreria_90: "D · % con 61-90 días", tesoreria_60: "D · % con 31-60 días",
+    tesoreria_30: "D · % con 0-30 días", tesoreria_limite: "D · máximo sobre el ahorro que queda",
+    pago_definitivo_meses: "Pago definitivo: meses desde la factura de compra", prorroga_meses: "Meses que añade una prórroga concedida",
     semaforo_critico: "Crítico: hasta N días del pago", semaforo_urgente: "Urgente: hasta N días", semaforo_preferente: "Preferente: hasta N días", semaforo_preventivo: "Preventivo: hasta N días",
     comparador_alquiler_fijo: "Fijo por venta", comparador_alquiler_mes: "Por cada mes de adelanto según el cuadro",
   };
@@ -1859,7 +1873,7 @@
     const { T, fijaObj, personas } = ctx;
     const [par, setPar] = useState(null); const [tramos, setTramos] = useState([]); const [coefs, setCoefs] = useState([]);
     const [comis, setComis] = useState([]); const [hist, setHist] = useState([]);
-    const [tramosOc, setTramosOc] = useState([]); const [especiales, setEspeciales] = useState([]); const [vencs, setVencs] = useState([]);
+    const [tramosOc, setTramosOc] = useState([]); const [especiales, setEspeciales] = useState([]); const [vencs, setVencs] = useState([]); const [prio, setPrio] = useState([]);
     const [nuevoO, setNuevoO] = useState(null); const [nuevoE, setNuevoE] = useState(null);
     const [cmp, setCmp] = useState(null); const [cmpDesde, setCmpDesde] = useState("2024-01-01"); const [cmpHasta, setCmpHasta] = useState(() => hoyISO());
     const [bor, setBor] = useState({});      // cambios sin guardar: "p:clave" | "t:id:campo" | "c:id:campo" → texto
@@ -1880,6 +1894,7 @@
           leerSuave(sb().from("ventas_vehiculo_vencimiento").select("*").neq("semaforo", "pagado").order("dias_pago", { ascending: true })),
         ]);
         setVencs(vv || []);
+        setPrio((await leerSuave(sb().rpc("ventas_nuevo_prioridad"))) || []);
         setPar(p || []); setTramos(t || []); setCoefs(c || []); setComis(k || []); setHist(hh || []); setBor({});
         setTramosOc(to || []); setEspeciales(es || []);
       } catch (e) { setErr(errTxt(e) + " (¿están ejecutado el script 43?)"); }
@@ -2008,6 +2023,16 @@
               td(nomPersona(personas, e)), td(x.n, "right"), td(eur2(x.alquiler), "right"), td(eur2(x.nuevo), "right"), td(eur2(x.ocasion), "right"), td(eur2(x.gestion), "right"), td(eur2(x.x), "right"), td(h("b", null, eur2(x.t)), "right"))),
               h("tr", null, td(h("b", null, "Total")), td(h("b", null, tot.n), "right"), td(eur2(tot.alquiler), "right"), td(eur2(tot.nuevo), "right"), td(eur2(tot.ocasion), "right"), td(eur2(tot.gestion), "right"), td(eur2(tot.x), "right"),
                 td(h("b", { style: { color: MARCA.principal } }, eur2(tot.t)), "right")))))),
+      bloque("Nuevos en stock · prioridad de venta (simulación al PVP, hoy)",
+        h("div", { style: { fontSize: "12px", color: T.inkSoft, marginBottom: "6px" } }, "Unidades equivalentes = misma marca, modelo y distribución. Comisión ordinaria A (8 % del margen) + B compensación + C ahorro + D tesorería. B, C y D aún no se pagan."),
+        !prio.length ? h("div", { style: { fontSize: "12.5px", color: T.inkFaint } }, "No hay grupos de nuevos equivalentes en stock.")
+          : h("div", { style: { overflowX: "auto" } }, h("table", { "data-ventas-dir-prio": "1", style: { borderCollapse: "collapse", width: "100%" } },
+            h("thead", null, h("tr", null, th("Grupo"), th("Unidad"), th("Semáforo"), th("A", "right"), th("B", "right"), th("C", "right"), th("D", "right"), th("Total", "right"), th("Mejora AC-LLAR", "right"), th(""))),
+            h("tbody", null, ...prio.map((r) => h("tr", { key: r.no },
+              td(r.grupo, "left", { whiteSpace: "normal", maxWidth: "220px" }), td(r.no), td(chipSemaforo({ semaforo: r.semaforo, dias_pago: r.dias_pago })),
+              td(eur2(r.a), "right"), td(eur2(r.b), "right"), td(eur2(r.c), "right"), td(eur2(r.d), "right"), td(h("b", null, eur2(r.total)), "right"),
+              td(r.mejora == null ? "—" : eur2(r.mejora), "right", { color: Number(r.mejora) > 0 ? CH.verde.fg : T.inkSoft }),
+              td(r.activo ? h(Chip, { c: "verde" }, "Vender primero") : "", "left"))))))),
       bloque("Tesorería · vencimientos de nuevos sin pagar",
         (() => {
           const orden = ["vencido", "critico", "urgente", "preferente", "preventivo", "financiado", "sin_vencer", "pedido"];
