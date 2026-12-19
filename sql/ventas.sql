@@ -4930,8 +4930,10 @@ begin
     if coalesce((e ->> 'abierta')::boolean, true) then
       tipo := 'abierta';
     else
-      -- Póliza = cuenta contable del pago que empieza por 520 («Deuda Pólizas Crédito Dispuesto»)
-      select count(*) filter (where coalesce(x ->> 'cuenta', '') like '520%'), count(*) filter (where coalesce(x ->> 'cuenta', '') not like '520%')
+      -- Póliza = banco de las pólizas Cetelem (B140 Benimar, B150 Trigano; Jose 20/12/2026) o cuenta contable 520…
+      -- («Deuda Pólizas Crédito Dispuesto»), por si se abre otra póliza
+      select count(*) filter (where coalesce(x ->> 'cuenta', '') like '520%' or coalesce(x ->> 'banco', '') in ('B140', 'B150')),
+             count(*) filter (where not (coalesce(x ->> 'cuenta', '') like '520%' or coalesce(x ->> 'banco', '') in ('B140', 'B150')))
         into pol, ban from jsonb_array_elements(coalesce(e -> 'pagos', '[]'::jsonb)) x;
       tipo := case when pol > 0 and ban > 0 then 'mixta' when pol > 0 then 'poliza' when ban > 0 then 'banco' else 'banco' end;
     end if;
