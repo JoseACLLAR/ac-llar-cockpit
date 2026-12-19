@@ -1535,10 +1535,10 @@
           h("table", { style: { width: "100%", borderCollapse: "collapse", fontSize: "12.5px", tableLayout: "fixed" } },
             h("colgroup", null, ["120px", null, "110px", "90px", "110px", null].map((w, i) => h("col", { key: i, style: w ? { width: w } : null }))),
             h("thead", null, h("tr", null, ["Código BC", "Vehículo", "Empresa", "Ped. compra", "Modificado BC", "Motivo"].map((t) => h("th", { key: t, style: { textAlign: "left", fontSize: "11px", color: T.inkSoft, fontWeight: 700, padding: "4px 6px", borderBottom: `1px solid ${T.border}`, position: "sticky", top: 0, zIndex: 1, background: T.surface } }, t)))),
-            h("tbody", null, lista.map((r) => h("tr", { key: r.no, "data-ventas-revisar": r.no },
+            h("tbody", null, lista.map((r) => h("tr", { key: r.no + "|" + r.motivo, "data-ventas-revisar": r.no },
               td(r.no, { fontFamily: ctx.F.mono }), td([r.marca, r.modelo].filter(Boolean).join(" ") || r.descripcion || "—"), td(empCorta(r.empresa) || "—"),
               td(r.cant_pedido_compra != null ? String(Number(r.cant_pedido_compra)) : "—"), td(r.modificado_bc ? fFecha(r.modificado_bc) : "—"), td(r.motivo, { color: T.inkSoft }))))))
-        : h("div", { style: { fontSize: "12px", color: T.inkFaint, padding: "4px 0 2px 18px" } }, "Nada que revisar: todos los productos nuevos de BC tienen temporada o están fuera de la venta.")) : null);
+        : h("div", { style: { fontSize: "12px", color: T.inkFaint, padding: "4px 0 2px 18px" } }, "Nada que revisar: los nuevos de BC tienen temporada y no hay bastidores repetidos.")) : null);
   }
 
   function StockVender({ ctx, onAbrir, onNueva }) {

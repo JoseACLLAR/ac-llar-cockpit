@@ -5027,3 +5027,27 @@ select b.no,
         or (coalesce(p.matricula, v.matricula) is not null
             and public.ventas_norm(h.matricula) = public.ventas_norm(coalesce(p.matricula, v.matricula)))
      limit 1) hq on true;
+
+-- «Revisar en BC»: también bastidores repetidos (20/12/2026)
+create or replace view public.ventas_vehiculo_revisar with (security_invoker = true) as
+select p.no, p.descripcion, p.marca, p.modelo, p.tipo, p.grupo_contable, p.inventario, p.cant_pedido_compra,
+       p.precio_venta, p.modificado_bc, p.primera_vez,
+       'Sin temporada en BC: rellénala en BC o bloquea el producto' as motivo, p.empresa
+  from public.ventas_bc_producto p
+ where not p.bloqueado and lower(coalesce(p.tipo, '')) = 'nuevo'
+   and not p.con_salida and coalesce(p.cant_pedido_venta, 0) <= 0
+   and coalesce(p.inventario, 0) < 1 and nullif(trim(p.temporada), '') is null
+union all
+-- Bastidor repetido entre unidades vivas (sin salida ni bloqueo): error al dar de alta copiando otro vehículo
+-- (Jose 20/12/2026). Hasta corregirlo en BC, Cetelem y la factura pueden cruzarse con la unidad equivocada.
+select p.no, p.descripcion, p.marca, p.modelo, p.tipo, p.grupo_contable, p.inventario, p.cant_pedido_compra,
+       p.precio_venta, p.modificado_bc, p.primera_vez,
+       'Bastidor repetido con ' || r.otros || ': corrígelo en BC' as motivo, p.empresa
+  from public.ventas_bc_producto p
+  join lateral (
+    select string_agg(o.no, ', ' order by o.no) as otros from public.ventas_bc_producto o
+     where o.no <> p.no and not o.bloqueado and not o.con_salida
+       and public.ventas_norm(o.bastidor) = public.ventas_norm(p.bastidor)) r on r.otros is not null
+ where not p.bloqueado and not p.con_salida and nullif(trim(p.bastidor), '') is not null;
+revoke all on public.ventas_vehiculo_revisar from anon;
+grant select on public.ventas_vehiculo_revisar to authenticated;
