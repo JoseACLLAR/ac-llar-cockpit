@@ -1727,7 +1727,8 @@
     ["Precio de alquiler", ["iedmt_tipo", "iedmt_reduccion", "iva", "depreciacion_mes", "exencion_meses", "mes_objetivo", "mes_maximo"]],
     ["Reparto del ahorro fiscal (S)", ["particular_pct_inicial", "particular_pct_final", "particular_mes_inicio", "particular_mes_fin", "exento_pct"]],
     ["Comisión de alquiler", ["comision_base", "comision_mejora"]],
-    ["Comisión de nuevos, ocasión y gestión", ["comision_nuevo", "ocasion_tope_bajo_objetivo", "comision_gestion", "comparador_ocasion_actual"]],
+    ["Comisión de nuevos, ocasión y gestión", ["comision_nuevo", "ocasion_tope_bajo_objetivo", "comision_gestion"]],
+    ["Comparador: comisión actual de alquiler", ["comparador_alquiler_fijo", "comparador_alquiler_mes"]],
   ];
   const PARAM_TXT = {
     iedmt_tipo: "Tipo del IEDMT (Comunidad Valenciana)", iedmt_reduccion: "Reducción del IEDMT (vehículo de alquiler)", iva: "IVA",
@@ -1736,7 +1737,7 @@
     particular_mes_inicio: "Particular: mes en que empieza el descuento", particular_mes_fin: "Particular: mes en que llega al final", exento_pct: "Comprador exento: % de S (mínimo)",
     comision_base: "A · Comisión base sobre el neto real", comision_mejora: "C · Comisión sobre la mejora del neto objetivo",
     comision_nuevo: "Nuevos: % del margen actualizado", ocasion_tope_bajo_objetivo: "Ocasión: % máximo vendiendo bajo el PVP",
-    comision_gestion: "Gestión de venta: % del margen de intermediación", comparador_ocasion_actual: "Comparador: comisión actual de una ocasión",
+    comision_gestion: "Gestión de venta: % del margen de intermediación", comparador_alquiler_fijo: "Fijo por venta", comparador_alquiler_mes: "Por cada mes de adelanto según el cuadro",
   };
   // Comparador histórico (Jose 19/12/2026, script 44): facturas de venta de BC con el sistema actual y el propuesto.
   function ComparadorComisiones({ ctx, cmp, setCmp, desde, setDesde, hasta, setHasta, bloque, th, td, setErr }) {
@@ -1759,15 +1760,15 @@
     }
     function exportar() {
       if (!window.XLSX) return setErr("Falta la librería XLSX (la carga el cockpit).");
-      const a = [["Factura", "Fecha", "Vehículo", "Marca", "Modelo", "Tipo", "Precio sin IVA", "Coste BC", "Intereses Cetelem", "Margen", "Días (ocasión)", "Mes (alquiler)", "%", "Comisión actual", "Comisión propuesta", "Diferencia", "Rendimiento propuesto", "Sin cálculo porque"]];
-      for (const f of filas) a.push([f.factura, f.fecha, f.vehiculo, f.marca, f.modelo, MODALIDAD_COM[f.modalidad] || f.modalidad, f.precio, f.coste, f.intereses, f.margen, f.dias, f.mes, f.porcentaje,
+      const a = [["Factura", "Fecha", "Vehículo", "Marca", "Modelo", "Tipo", "Precio sin IVA", "Coste BC", "Intereses Cetelem", "Margen", "Días (ocasión)", "Mes (alquiler)", "Meses de adelanto", "%", "Comisión actual", "Comisión propuesta", "Diferencia", "Rendimiento propuesto", "Sin cálculo porque"]];
+      for (const f of filas) a.push([f.factura, f.fecha, f.vehiculo, f.marca, f.modelo, MODALIDAD_COM[f.modalidad] || f.modalidad, f.precio, f.coste, f.intereses, f.margen, f.dias, f.mes, f.adelanto, f.porcentaje,
         f.comision_actual, f.comision_propuesta, f.comision_actual != null && f.comision_propuesta != null ? Math.round((f.comision_propuesta - f.comision_actual) * 100) / 100 : "", f.rendimiento, f.motivo || ""]);
       const ws = window.XLSX.utils.aoa_to_sheet(a); const wb = window.XLSX.utils.book_new();
       window.XLSX.utils.book_append_sheet(wb, ws, "Comparador"); window.XLSX.writeFile(wb, "comparador_comisiones_" + desde + "_" + hasta + ".xlsx");
     }
     return bloque("Comparador histórico: sistema actual frente al propuesto",
       h("div", { style: { fontSize: "12px", color: T.inkSoft, marginBottom: "6px", lineHeight: 1.5 } },
-        "Facturas de venta de BC con autocaravana. Actual: nuevos 8 % del margen sin intereses; ocasión, el importe fijo de los parámetros; alquiler y gestión, sin dato. ",
+        "Facturas de venta de BC con autocaravana. Actual: nuevos y ocasión, 8 % del margen sin intereses; alquiler, fijo + importe por mes de adelanto (el precio de venta corresponde a un mes anterior del cuadro de hoy, como particular); gestión, sin dato. ",
         "Aproximaciones: importe de la factura entera (puede llevar extras), coste unitario de BC de hoy, todos los intereses de Cetelem del bastidor y alquiler como particular. No incluye cambios de comportamiento."),
       h("div", { style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap", marginBottom: "8px", fontSize: "12.5px", color: T.inkSoft } },
         "Desde", h("input", { type: "date", "data-ventas-cmp-desde": "1", value: desde, onChange: (e) => setDesde(e.target.value), style: { ...inp(T), width: "auto", padding: "2px 6px" } }),
@@ -1788,7 +1789,7 @@
             h("thead", null, h("tr", null, th("Fecha"), th("Factura"), th("Vehículo"), th("Tipo"), th("Precio sin IVA", "right"), th("Margen", "right"), th("Días/mes", "right"), th("%", "right"), th("Actual", "right"), th("Propuesta", "right"), th(""))),
             h("tbody", null, ...filas.map((f, i) => h("tr", { key: i },
               td(fFecha(f.fecha)), td(f.factura), td(f.vehiculo + (f.modelo ? " · " + f.modelo : "")), td(MODALIDAD_COM[f.modalidad] || f.modalidad),
-              td(eur(f.precio), "right"), td(f.margen == null ? "—" : eur(f.margen), "right"), td(f.dias != null ? f.dias + " d" : f.mes != null ? "mes " + f.mes : "—", "right"),
+              td(eur(f.precio), "right"), td(f.margen == null ? "—" : eur(f.margen), "right"), td(f.dias != null ? f.dias + " d" : f.mes != null ? "mes " + f.mes + (Number(f.adelanto) ? " · " + f.adelanto + " de adelanto" : "") : "—", "right"),
               td(f.porcentaje == null ? "—" : (Math.round(Number(f.porcentaje) * 1000) / 10).toLocaleString("es-ES") + " %", "right"),
               td(f.comision_actual == null ? "—" : eur2(f.comision_actual), "right"), td(f.comision_propuesta == null ? "—" : h("b", null, eur2(f.comision_propuesta)), "right"),
               td(f.motivo || "", "left", { color: T.inkFaint }))))))));
@@ -1951,7 +1952,7 @@
             h("div", { style: { fontWeight: 700, fontSize: "12.5px", marginBottom: "4px" } }, tit),
             h("table", { style: { borderCollapse: "collapse", width: "100%" } }, h("tbody", null, ...ks.filter((k) => pIdx[k]).map((k) => h("tr", { key: k },
               td(h("span", { title: pIdx[k].descripcion || k }, PARAM_TXT[k] || pIdx[k].descripcion || k), "left", { whiteSpace: "normal" }),
-              td(h("span", null, celdaEd("p:" + k, verPar(k, pIdx[k].valor)), esPct(k) ? " %" : k.includes("mes") ? " meses" : k === "comparador_ocasion_actual" ? " €" : ""), "right")))))))),
+              td(h("span", null, celdaEd("p:" + k, verPar(k, pIdx[k].valor)), esPct(k) ? " %" : k.includes("mes") ? " meses" : k.startsWith("comparador_") ? " €" : ""), "right")))))))),
         h("div", { style: { fontSize: "11.5px", color: T.inkFaint, marginTop: "6px" } }, "IEDMT efectivo de alquiler = " + pctTxt(Number((pIdx.iedmt_tipo || {}).valor) * (1 - Number((pIdx.iedmt_reduccion || {}).valor))) + " (tipo × (1 − reducción)).")),
       bloque("Alquiler · B incentivo por mes de factura",
         h("div", { style: { fontSize: "12px", color: T.inkSoft, marginBottom: "6px" } }, "Mes que cuenta: el de la factura, para los dos tipos de comprador. Se multiplica por el coeficiente de cumplimiento."),

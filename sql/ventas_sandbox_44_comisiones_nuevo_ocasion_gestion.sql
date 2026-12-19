@@ -25,7 +25,8 @@ insert into public.ventas_parametro (clave, valor, descripcion) values
   ('comision_nuevo',             0.08, 'Nuevos: % del margen actualizado'),
   ('comision_gestion',           0.06, 'Gestión de venta: % del margen de intermediación'),
   ('ocasion_tope_bajo_objetivo', 0.08, 'Ocasión: % máximo si se vende por debajo del PVP'),
-  ('comparador_ocasion_actual',  100,  'Comparador: comisión actual de una ocasión (€ por venta)')
+  ('comparador_alquiler_fijo',   100,  'Comparador: comisión actual de alquiler, fijo por venta (€)'),
+  ('comparador_alquiler_mes',    50,   'Comparador: comisión actual de alquiler, € por mes de adelanto')
 on conflict (clave) do nothing;
 
 -- ---------------------------------------------------------------- 2. Tramos de ocasión por días desde la compra
@@ -228,15 +229,17 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------- 6. Comparador histórico (solo admin y gestores)
--- Facturas de venta de BC con autocaravana entre dos fechas: comisión con el sistema ACTUAL (nuevo: 8 % del margen sin
--- intereses; ocasión: importe fijo del parámetro; alquiler y gestión: sin dato) y con el PROPUESTO.
+-- Facturas de venta de BC con autocaravana entre dos fechas: comisión con el sistema ACTUAL y con el PROPUESTO.
+-- Actual (Jose 19/12/2026): nuevo y ocasión, 8 % del margen sin intereses; alquiler, 100 € fijos + 50 € por mes de
+-- adelanto: el precio de venta corresponde a un mes anterior del cuadro (particular) y cada mes de diferencia con el
+-- mes de la factura cuenta (vender en diciembre al precio de octubre = 2 meses = 100 + 100 €); gestión, sin dato.
 -- Aproximaciones: el importe es el de la factura entera (puede llevar extras), el coste es el coste unitario de BC de hoy
 -- y los intereses son todos los de Cetelem del bastidor; alquiler se calcula como particular.
 create or replace function public.ventas_comision_comparar(p_desde date, p_hasta date)
  returns jsonb language plpgsql stable security definer set search_path to 'public'
 as $$
 declare par jsonb := public.ventas_param(); f record; modal text; r jsonb; act numeric; filas jsonb := '[]'::jsonb;
-        v jsonb; real_ jsonb; objp numeric; objc jsonb; abc jsonb; dias int; esp jsonb;
+        v jsonb; real_ jsonb; objp numeric; objc jsonb; abc jsonb; dias int; esp jsonb; n_v int; m_eq int; k int; pk numeric;
 begin
   if auth.uid() is not null and not (coalesce((select public.mi_rol()) = 'admin', false) or coalesce(public.ventas_es_gestor(), false)) then
     raise exception 'Solo el administrador y los gestores pueden usar el comparador';
@@ -262,6 +265,16 @@ begin
         r := jsonb_build_object('aplica', true, 'modalidad', 'alquiler', 'margen', null, 'mes', (real_ ->> 'n')::int,
                'comision_total', round((abc ->> 'a')::numeric + (abc ->> 'b')::numeric + (abc ->> 'c')::numeric, 2),
                'rendimiento', round((real_ ->> 'neto')::numeric - ((abc ->> 'a')::numeric + (abc ->> 'b')::numeric + (abc ->> 'c')::numeric), 2));
+        -- Sistema actual: mes del cuadro al que corresponde el precio (el último cuyo precio es >= el de venta)
+        n_v := (real_ ->> 'n')::int; m_eq := -1; k := 0;
+        while k <= n_v loop
+          pk := (public.ventas_alq_calculo(v, par, ((v ->> 'entrada')::date + make_interval(months => k))::date, 'particular') ->> 'precio_sin_iva')::numeric;
+          exit when pk is null or pk < f.precio;
+          m_eq := k; k := k + 1;
+        end loop;
+        k := greatest(0, n_v - greatest(m_eq, 0));   -- meses de adelanto (precio por encima del mes 0: todos)
+        act := coalesce((par ->> 'comparador_alquiler_fijo')::numeric, 100) + coalesce((par ->> 'comparador_alquiler_mes')::numeric, 50) * k;
+        r := r || jsonb_build_object('adelanto', k);
       else
         r := jsonb_build_object('aplica', false, 'modalidad', 'alquiler', 'motivo', real_ ->> 'error');
       end if;
@@ -276,10 +289,8 @@ begin
       end if;
       r := public.ventas_comision_venta_formula(par, modal, f.precio, f.coste_unitario, f.intereses_cetelem, dias,
                                                 case when modal = 'ocasion' then f.pvp end, esp, null, null);
-      if modal in ('nuevo_pedido', 'nuevo_stock') and f.coste_unitario is not null then
-        act := round(greatest(0, f.precio - f.coste_unitario) * coalesce((par ->> 'comision_nuevo')::numeric, 0.08), 2);
-      elsif modal = 'ocasion' then
-        act := coalesce((par ->> 'comparador_ocasion_actual')::numeric, 100);
+      if modal in ('nuevo_pedido', 'nuevo_stock', 'ocasion') and f.coste_unitario is not null then
+        act := round(greatest(0, f.precio - f.coste_unitario) * 0.08, 2);   -- sistema actual: 8 % del margen siempre
       end if;
     end if;
     filas := filas || jsonb_build_array(jsonb_build_object('factura', f.factura, 'fecha', f.fecha, 'vehiculo', f.veh,
@@ -287,7 +298,7 @@ begin
       'intereses', f.intereses_cetelem, 'comision_actual', act,
       'comision_propuesta', case when coalesce((r ->> 'aplica')::boolean, false) then (r ->> 'comision_total')::numeric end,
       'margen', r -> 'margen', 'rendimiento', r -> 'rendimiento', 'porcentaje', r -> 'porcentaje', 'dias', r -> 'dias',
-      'mes', r -> 'mes', 'motivo', case when not coalesce((r ->> 'aplica')::boolean, false) then r ->> 'motivo' end));
+      'mes', r -> 'mes', 'adelanto', r -> 'adelanto', 'motivo', case when not coalesce((r ->> 'aplica')::boolean, false) then r ->> 'motivo' end));
   end loop;
   return jsonb_build_object('desde', p_desde, 'hasta', p_hasta, 'parametros', par, 'filas', filas);
 end $$;
