@@ -32,7 +32,10 @@
   const iniDia = (d) => { const x = new Date(d || Date.now()); x.setHours(0, 0, 0, 0); return x; };
   const fFecha = (v) => { if (!v) return "—"; const d = new Date(String(v).length === 10 ? v + "T12:00:00" : v); return isNaN(d) ? "—" : d.toLocaleDateString("es-ES", { day: "2-digit", month: "short", year: "2-digit" }); };
   const fFechaHora = (v) => { if (!v) return "—"; const d = new Date(v); return isNaN(d) ? "—" : d.toLocaleDateString("es-ES", { day: "2-digit", month: "short" }) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
-  const eur = (n) => (n == null || n === "" ? "—" : Number(n).toLocaleString("es-ES", { style: "currency", currency: "EUR", maximumFractionDigits: 0 }));
+  // Números en formato español SIEMPRE con punto de miles (toLocaleString no lo pone en cifras de 4 dígitos: 1400 → 1.400)
+  const numES = (n, dec) => { const x = Number(n); if (!isFinite(x)) return "—"; const neg = x < 0; const [e, d] = Math.abs(x).toFixed(dec || 0).split(".");
+    return (neg ? "−" : "") + e.replace(/\B(?=(\d{3})+(?!\d))/g, ".") + (d ? "," + d : ""); };
+  const eur = (n) => (n == null || n === "" ? "—" : numES(n, 0) + " €");
   const digitos = (s) => String(s || "").replace(/\D/g, "");
   const tel9 = (s) => { const d = digitos(s); return d.length >= 9 ? d.slice(-9) : d; };
   const corto = (email) => (email ? String(email).split("@")[0] : "—");
@@ -755,7 +758,7 @@
   const NIV = { 1: { bg: "#C62828", bd: "#B71C1C", fg: "#FFFFFF" }, 2: { bg: "#E98300", bd: "#C96F00", fg: "#1E1E1E" }, 3: { bg: "#F2D24B", bd: "#E0BE2F", fg: "#1E1E1E" }, 0: { bg: "#E6E9ED", bd: "#D3D8DE", fg: "#556274" } };
   const NivelChip = ({ s, txt }) => { const k = NIV[(s && s.nivel) || 0]; return h("span", { style: { display: "inline-block", minWidth: "34px", textAlign: "center", padding: "1px 6px", borderRadius: "5px", fontSize: "11.5px", fontWeight: 800, background: k.bg, color: k.fg, border: `1px solid ${k.bd}`, whiteSpace: "nowrap" } }, txt || (s && s.nivel ? s.nivel + "." + s.grupo : "—")); };
   const codVeh = (p) => (p && (p.codigo_ac || p.hq_codigo || p.matricula || p.no)) || "—";
-  const eur2 = (n) => (n == null || n === "" ? "—" : Number(n).toLocaleString("es-ES", { style: "currency", currency: "EUR", minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+  const eur2 = (n) => (n == null || n === "" ? "—" : numES(n, 2) + " €");
   const diasEntre = (a, b) => Math.round((new Date(b + "T12:00:00") - new Date(a + "T12:00:00")) / 86400000);
   // Empresa de BC donde está la unidad (script 31): nombre corto para la lista
   const empCorta = (e) => (!e ? "" : /costa\s*blanca/i.test(e) ? "Costa Blanca" : /producci/i.test(e) ? "Producción" : e);
@@ -1399,7 +1402,7 @@
       h("span", { style: { color: T.inkSoft } }, l), h("span", { style: { fontFamily: mono ? F.mono : "inherit", color: v == null || v === "" ? T.inkFaint : T.ink } }, v == null || v === "" ? "—" : v));
     const bloque = (titulo, ...hijos) => h("div", { style: { minWidth: 0 } }, h("div", { style: { fontSize: "11px", fontWeight: 800, color: T.inkSoft, textTransform: "uppercase", margin: "4px 0 4px" } }, titulo), ...hijos);
     const actual = (ctx.st && ctx.st.stockIdx[s.no]) || s;
-    const km = x.kilometros != null ? Number(x.kilometros).toLocaleString("es-ES") + " km" : null;
+    const km = x.kilometros != null ? numES(x.kilometros, 0) + " km" : null;
     return h(Modal, { T, titulo: [x.marca, x.modelo].filter(Boolean).join(" ") || s.no, onClose, ancho: 1080 },
       h("div", { "data-ventas-veh-detalle": s.no, style: { display: "flex", flexDirection: "column", gap: "10px" } },
         h("div", { style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" } },
