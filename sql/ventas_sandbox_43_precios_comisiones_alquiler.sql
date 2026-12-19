@@ -609,14 +609,33 @@ grant execute on function public.ventas_param(), public.ventas_cuadro_alquiler(t
 --    qué mes le conviene cerrar al comercial (prompt de comisiones, apartados 10 y 13).
 -- Qué toca: funciones nuevas ventas_ y nueva versión de ventas_cuadro_alquiler (parte 2, nuestra). Repetible.
 
-create or replace function public.ventas_comision_calc(p_op uuid, p_precio numeric, p_vehiculo text)
+-- Fórmula A + B + C de alquiler (una sola vez: la usan la comisión de la oportunidad y el comparador histórico)
+create or replace function public.ventas_comision_alq_abc(p_par jsonb, p_tipo text, p_mes int, p_neto_r numeric, p_neto_o numeric)
+ returns jsonb language plpgsql stable security definer set search_path to 'public'
+as $$
+declare tramo numeric; cumpl numeric; coef numeric;
+begin
+  select importe into tramo from public.ventas_comision_tramo
+   where tipo_comprador = p_tipo and mes_desde <= p_mes and (mes_hasta is null or mes_hasta >= p_mes)
+   order by mes_desde desc limit 1;
+  tramo := coalesce(tramo, 0);
+  cumpl := case when p_neto_o > 0 then p_neto_r / p_neto_o end;
+  select coeficiente into coef from public.ventas_comision_coef
+   where cumpl is not null and cumplimiento_desde <= cumpl order by cumplimiento_desde desc limit 1;
+  coef := coalesce(coef, 0);
+  return jsonb_build_object('tramo', tramo, 'cumplimiento', cumpl, 'coeficiente', coef,
+    'a', p_neto_r * (p_par ->> 'comision_base')::numeric, 'b', tramo * coef,
+    'c', case when p_neto_o > 0 then greatest(0, p_neto_r - p_neto_o) * (p_par ->> 'comision_mejora')::numeric else 0 end);
+end $$;
+
+create or replace function public.ventas_comision_alq_calc(p_op uuid, p_precio numeric, p_vehiculo text)
  returns jsonb language plpgsql stable security definer set search_path to 'public'
 as $$
 declare
   o public.ventas_oportunidad; v jsonb; par jsonb := public.ventas_param(); veh text;
   tipo text; tipo_tabla text; trans date; comp date; iva_t numeric; precio_real numeric; obj numeric; obj_origen text;
   real_ jsonb; objc jsonb; neto_r numeric; neto_o numeric; mes_b int; tramo numeric; cumpl numeric; coef numeric;
-  a numeric; b numeric; c numeric; extra numeric; total numeric;
+  a numeric; b numeric; c numeric; extra numeric; total numeric; abc jsonb;
 begin
   select * into o from public.ventas_oportunidad where id = p_op;
   if not found then return jsonb_build_object('aplica', false, 'motivo', 'Oportunidad no encontrada'); end if;
@@ -641,17 +660,9 @@ begin
   if not coalesce((real_ ->> 'ok')::boolean, false) then return jsonb_build_object('aplica', false, 'motivo', real_ ->> 'error'); end if;
   neto_r := (real_ ->> 'neto')::numeric; neto_o := (objc ->> 'neto')::numeric;
   mes_b := (real_ ->> 'n')::int;   -- mes de la factura para los dos tipos (Jose 19/12/2026)
-  select importe into tramo from public.ventas_comision_tramo
-   where tipo_comprador = tipo_tabla and mes_desde <= mes_b and (mes_hasta is null or mes_hasta >= mes_b)
-   order by mes_desde desc limit 1;
-  tramo := coalesce(tramo, 0);
-  cumpl := case when neto_o > 0 then neto_r / neto_o end;
-  select coeficiente into coef from public.ventas_comision_coef
-   where cumpl is not null and cumplimiento_desde <= cumpl order by cumplimiento_desde desc limit 1;
-  coef := coalesce(coef, 0);
-  a := neto_r * (par ->> 'comision_base')::numeric;
-  b := tramo * coef;
-  c := case when neto_o > 0 then greatest(0, neto_r - neto_o) * (par ->> 'comision_mejora')::numeric else 0 end;
+  abc := public.ventas_comision_alq_abc(par, tipo_tabla, mes_b, neto_r, neto_o);
+  tramo := (abc ->> 'tramo')::numeric; cumpl := (abc ->> 'cumplimiento')::numeric; coef := (abc ->> 'coeficiente')::numeric;
+  a := (abc ->> 'a')::numeric; b := (abc ->> 'b')::numeric; c := (abc ->> 'c')::numeric;
   extra := coalesce(o.incentivo_extra, 0);
   total := a + b + c + extra;
   return jsonb_build_object(
@@ -671,6 +682,11 @@ begin
     'tramos', (select jsonb_agg(to_jsonb(t) - 'id' - 'updated_at' - 'updated_by' order by t.tipo_comprador, t.mes_desde) from public.ventas_comision_tramo t),
     'coeficientes', (select jsonb_agg(jsonb_build_object('desde', k.cumplimiento_desde, 'coef', k.coeficiente) order by k.cumplimiento_desde) from public.ventas_comision_coef k));
 end $$;
+
+-- Punto de entrada único de la comisión (el script 44 lo amplía a nuevos, ocasión y gestión de venta)
+create or replace function public.ventas_comision_calc(p_op uuid, p_precio numeric, p_vehiculo text)
+ returns jsonb language sql stable security definer set search_path to 'public'
+as $$ select public.ventas_comision_alq_calc(p_op, p_precio, p_vehiculo) $$;
 
 -- La versión de la parte 2 pasa a usar esta (mismo resultado cuando hay vehículo elegido)
 create or replace function public.ventas_comision_interna(p_op uuid, p_precio numeric default null)
@@ -732,6 +748,8 @@ begin
     'meses', meses);
 end $$;
 
-revoke execute on function public.ventas_comision_calc(uuid, numeric, text), public.ventas_comision_simular(uuid, numeric, text),
+revoke execute on function public.ventas_comision_calc(uuid, numeric, text), public.ventas_comision_alq_calc(uuid, numeric, text),
+  public.ventas_comision_alq_abc(jsonb, text, int, numeric, numeric),
+  public.ventas_comision_simular(uuid, numeric, text),
   public.ventas_comision_mes(jsonb, jsonb), public.ventas_comision_interna(uuid, numeric), public.ventas_cuadro_alquiler(text) from public, anon;
 grant execute on function public.ventas_comision_simular(uuid, numeric, text), public.ventas_cuadro_alquiler(text) to authenticated;
