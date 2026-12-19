@@ -258,9 +258,16 @@ async function sincronizarLiquidaciones(sb: any, tk: string, empresas: string[])
           .map((a) => ({ documento: a.Document_No, fecha: a.Posting_Date, importe: Math.abs(Number(a.Amount)) }));
         const pagos = apps.filter((a) => entradas.has(Number(a.Vendor_Ledger_Entry_No)) && a.Document_Type !== "Credit Memo").map((a) => {
           const vend = ms[0].Vendor_No;
-          const cands = (asientos[a.Document_No] ?? []).filter((g) => g.Bal_Account_Type === "Vendor" && g.Bal_Account_No === vend && g.Source_Type === "Bank Account");
-          const exacta = cands.find((g) => g.Posting_Date === a.Posting_Date && Math.abs(Math.abs(Number(g.Amount)) - Math.abs(Number(a.Amount))) < 0.01)
-            ?? cands.find((g) => g.Posting_Date === a.Posting_Date) ?? cands[0];
+          // Línea del banco en el asiento del pago. Con contrapartida el proveedor (pago normal) o, en asientos generales
+          // sin contrapartida (p. ej. G02590 desde la póliza B140), la línea de banco con la misma fecha e importe.
+          const lineas = asientos[a.Document_No] ?? [];
+          const mismoImporte = (g: any) => Math.abs(Math.abs(Number(g.Amount)) - Math.abs(Number(a.Amount))) < 0.01;
+          const banco = lineas.filter((g) => g.Source_Type === "Bank Account");
+          const conProv = banco.filter((g) => g.Bal_Account_Type === "Vendor" && g.Bal_Account_No === vend);
+          const exacta = conProv.find((g) => g.Posting_Date === a.Posting_Date && mismoImporte(g))
+            ?? conProv.find((g) => g.Posting_Date === a.Posting_Date)
+            ?? banco.find((g) => g.Posting_Date === a.Posting_Date && mismoImporte(g) && Number(g.Amount) < 0)
+            ?? conProv[0];
           return { documento: a.Document_No, fecha: a.Posting_Date, importe: Math.abs(Number(a.Amount)), banco: exacta?.Source_No ?? null, cuenta: exacta?.G_L_Account_No ?? null };
         });
         filas.push({ empresa: e, factura_no: num, abierta: false, pendiente: 0, pagos, abonos });
