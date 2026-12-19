@@ -1056,7 +1056,15 @@
     const d0 = new Date((hoy || hoyISO()) + "T12:00:00");
     const e = entrada ? new Date(String(entrada).slice(0, 10) + "T12:00:00") : null;
     const em = x.fecha_matriculacion ? new Date(String(x.fecha_matriculacion).slice(0, 10) + "T12:00:00") : null; // 2 años del IEDMT
-    const meses = [-5, -4, -3, -2, -1, 0, 1, 2, 3].map((off) => {
+    // Meses del cuadro (Jose 19/12/2026): desde la puesta en marcha (mes 0) hasta el mes 25 o hasta el actual + 3,
+    // lo que llegue más lejos, con scroll. Sin fecha de entrada, −5..+3. opt.offs fuerza meses concretos (precio de lista).
+    const nHoy = e ? Math.max(0, (d0.getFullYear() - e.getFullYear()) * 12 + (d0.getMonth() - e.getMonth())) : null;
+    let offs = o.offs;
+    if (!offs) {
+      if (nHoy == null) offs = [-5, -4, -3, -2, -1, 0, 1, 2, 3];
+      else { offs = []; for (let k = -nHoy; k <= Math.max(ALQ_MESES_CUADRO - nHoy, 3); k++) offs.push(k); }
+    }
+    const meses = offs.map((off) => {
       const m = new Date(d0.getFullYear(), d0.getMonth() + off, 1, 12);
       const n = e ? Math.max(0, (m.getFullYear() - e.getFullYear()) * 12 + (m.getMonth() - e.getMonth())) : null;
       const nm = em ? Math.max(0, (m.getFullYear() - em.getFullYear()) * 12 + (m.getMonth() - em.getMonth())) : n;
@@ -1076,10 +1084,11 @@
   // Precio de lista, IVA incluido, de cualquier vehículo (columna de Stock y botón de la oportunidad).
   // Alquiler: el del mes -3 del cuadro. Nuevos y ocasión: PVP de BC + IVA, sin IEDMT (lo paga el cliente), transporte ni extras.
   const ALQ_MES_LISTA = -3;
+  const ALQ_MESES_CUADRO = 25;   // el cuadro de depreciación llega como mínimo al mes 25 desde la puesta en marcha
   const NOTA_PVP = "PVP sin IEDMT, transporte ni extras";
   function precioLista(x, opt) {
     if (!x || x.precio_venta == null || !Number(x.precio_venta)) return null;
-    if (esAlquiler(x)) { const pa = preciosAlquiler(x, null, opt); const m = pa && pa.meses.find((k) => k.off === ALQ_MES_LISTA); return m && m.precio != null ? { precio: m.precio, txt: "precio de " + m.etiqueta + " (mes " + ALQ_MES_LISTA + ")" + (m.descuento ? ", sin IEDMT para el comprador" : ""), iedmt: m.iedmtLiberty, mes: m.mesISO } : null; }
+    if (esAlquiler(x)) { const pa = preciosAlquiler(x, null, { ...(opt || {}), offs: [ALQ_MES_LISTA] }); const m = pa && pa.meses.find((k) => k.off === ALQ_MES_LISTA); return m && m.precio != null ? { precio: m.precio, txt: "precio de " + m.etiqueta + " (mes " + ALQ_MES_LISTA + ")" + (m.descuento ? ", sin IEDMT para el comprador" : ""), iedmt: m.iedmtLiberty, mes: m.mesISO } : null; }
     return { precio: Number(x.precio_venta) * (1 + IVA), txt: "PVP + IVA (" + NOTA_PVP + ")" };
   }
 
@@ -1173,8 +1182,10 @@
           const lista = (m) => m.off === ALQ_MES_LISTA, actual = (m) => m.off === 0;
           const celda = (m, v, extra) => h("td", { style: { padding: "4px 6px", textAlign: "right", whiteSpace: "nowrap", fontWeight: lista(m) ? 800 : 400, background: lista(m) ? "#FCE6CC" : "transparent",
             borderBottom: `1px solid ${T.border}`, ...(actual(m) ? { borderLeft: `1px dashed ${T.borderHi}`, borderRight: `1px dashed ${T.borderHi}` } : {}), ...(extra || {}) } }, v);
-          const cab = (t) => h("td", { style: { color: T.inkSoft, padding: "4px 6px" } }, t);
-          const etq = (m) => (m.off > 0 ? "+" : "") + (m.off || "") + (m.off ? " · " : "") + m.etiqueta;
+          const cab = (t) => h("td", { style: { color: T.inkSoft, padding: "4px 6px", position: "sticky", left: 0, background: T.panel || "#fff", zIndex: 1, whiteSpace: "nowrap", borderRight: `1px solid ${T.border}` } }, t);
+          const etq = (m) => h("span", null, m.etiqueta, h("div", { style: { fontSize: "11px", color: m.n === ALQ_IEDMT_MESES ? MARCA.principal : T.inkFaint } }, "mes " + m.n + (m.off ? " (" + (m.off > 0 ? "+" : "") + m.off + ")" : "")));
+          // Al abrir, el scroll se coloca en el mes actual.
+          const alActual = (el) => { if (el && !el.dataset.ventasScroll) { el.dataset.ventasScroll = "1"; const sp = el.querySelector("[data-ventas-mes-actual]"), td = sp && sp.closest("td"); if (td) el.scrollLeft = Math.max(0, td.offsetLeft - el.clientWidth / 2); } };
           return h("div", { "data-ventas-veh-depreciacion": s.no, style: { border: `1px solid ${T.border}`, borderRadius: "10px", padding: "8px 10px" } },
             h("div", { style: { fontSize: "11px", fontWeight: 800, color: T.inkSoft, textTransform: "uppercase", marginBottom: "4px" } }, "Precio de venta de alquiler (sin IVA, con depreciación; IVA y total al final) · resaltado: precio de lista (mes " + ALQ_MES_LISTA + ")"),
             h("div", { style: { fontSize: "12px", color: T.inkSoft, marginBottom: "4px" } },
@@ -1188,9 +1199,9 @@
             h("label", { style: { display: "flex", gap: "6px", alignItems: "center", fontSize: "12.5px", fontWeight: 700, marginBottom: "6px" } },
               h("input", { type: "checkbox", "data-ventas-no-paga-iedmt": s.no, checked: noPaga, disabled: onNoPaga ? false : false, onChange: (e) => (onNoPaga ? onNoPaga(e.target.checked) : setNoPagaLocal(e.target.checked)) }),
               "El comprador no paga IEDMT (se descuenta del precio y baja el IVA)", onNoPaga ? null : h("span", { style: { fontWeight: 400, color: T.inkFaint } }, " · simulación; en la oportunidad se guarda")),
-            pa.entrada ? h("div", { style: { overflowX: "auto" } }, h("table", { style: { borderCollapse: "collapse", fontSize: "12.5px", width: "100%" } },
+            pa.entrada ? h("div", { ref: alActual, "data-ventas-cuadro-scroll": s.no, style: { overflowX: "auto" } }, h("table", { style: { borderCollapse: "collapse", fontSize: "12.5px" } },
               h("tbody", null,
-                h("tr", null, cab("Mes"), ...pa.meses.map((m) => celda(m, h("span", null, etq(m), lista(m) ? h("div", { style: { color: MARCA.principal } }, "lista") : actual(m) ? h("div", null, "actual") : h("div", null, "\u00a0")), { color: T.inkSoft }))),
+                h("tr", null, cab("Mes"), ...pa.meses.map((m) => celda(m, h("span", actual(m) ? { "data-ventas-mes-actual": "1" } : null, etq(m), lista(m) ? h("div", { style: { color: MARCA.principal } }, "lista") : actual(m) ? h("div", null, "actual") : h("div", null, "\u00a0")), { color: T.inkSoft }))),
                 h("tr", null, cab("IEDMT (paga Liberty)"), ...pa.meses.map((m) => celda(m, m.conIedmt ? eur(m.iedmtLiberty) : "0 € (2 años)", { color: T.inkSoft }))),
                 h("tr", null, cab("Depreciación"), ...pa.meses.map((m) => celda(m, "−" + m.n + " %", { color: T.inkSoft }))),
                 h("tr", null, cab("Precio sin IVA"), ...pa.meses.map((m) => celda(m, eur(m.sinIva)))),
@@ -1250,7 +1261,21 @@
     const { T } = ctx;
     const ver = ctx.rol === "admin" || ctx.gestor;
     const filas = ((ctx.st && ctx.st.sync) || []).filter((r) => SYNC_NOMBRE[r.clave]);
-    if (!filas.length) return null;
+    // Botón «Actualizar vehículos» (Jose 19/12/2026): la misma carga que la diaria, a mano; solo admin y gestores.
+    const [act, setAct] = useState(null);   // null | "…" | { ok, txt }
+    async function actualizar() {
+      setAct("…");
+      try {
+        const r = await q(sb().functions.invoke("ventas-bc-sync", { body: { vehiculos: true } }));
+        if (!r || !r.ok) throw new Error((r && r.error) || "BC no ha respondido");
+        if (ctx.recargarStock) await ctx.recargarStock();
+        setAct({ ok: true, txt: "Actualizado: " + (r.leidos_bc || 0) + " vehículos leídos de BC" });
+      } catch (e) { setAct({ ok: false, txt: "No se pudo actualizar: " + errTxt(e) }); }
+    }
+    const boton = ver ? h("button", { type: "button", "data-ventas-actualizar-vehiculos": "1", disabled: act === "…", onClick: actualizar, title: "Lee ahora de BC y HQ los vehículos, facturas, ofertas y flota (tarda 2-3 minutos)",
+      style: { ...btn(T), padding: "1px 8px", fontSize: "11.5px" } }, act === "…" ? "Actualizando… (2-3 min)" : "Actualizar vehículos desde BC y HQ") : null;
+    const aviso = act && act !== "…" ? h(Chip, { c: act.ok ? "verde" : "rojo" }, act.txt) : null;
+    if (!filas.length) return ver ? h("span", { style: { display: "inline-flex", gap: "6px", alignItems: "center", marginLeft: "8px" } }, boton, aviso) : null;
     const fallo = (r) => r.ultimo_error && (!r.ultimo_ok || new Date(r.ultimo_intento) > new Date(r.ultimo_ok));
     const prod = filas.find((r) => r.clave === "bc_productos") || filas[0];
     const malas = filas.filter(fallo);
@@ -1260,7 +1285,7 @@
       malas.length ? (ver
         ? h(Chip, { c: "rojo" }, malas.map((r) => "Falló " + SYNC_NOMBRE[r.clave] + " " + fFechaHora(r.ultimo_intento) + ": " + String(r.ultimo_error).slice(0, 160)).join(" · "))
         : h(Chip, { c: "ambar" }, "Última actualización con incidencias")) : null,
-      ver && bloq ? h(Chip, { c: "ambar" }, bloq + " dejaron de llegar de BC") : null);
+      ver && bloq ? h(Chip, { c: "ambar" }, bloq + " dejaron de llegar de BC") : null, boton, aviso);
   }
 
   // Productos nuevos de BC que no entran a la venta porque no tienen temporada: los revisan admin y gestores

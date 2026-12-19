@@ -19,6 +19,7 @@
 // Desde el CRM (botones, Jose 15/12/2026): un usuario con sesión (admin, comercial o gestor) puede pedir
 //   {"cliente":"C00123"}  → vuelve a leer ese cliente en BC y actualiza la copia;
 //   {"recientes":true}    → trae los clientes creados o modificados en BC desde ayer (los dados de alta hoy).
+//   {"vehiculos":true}   → carga normal de vehículos (+ compras, ventas, ofertas, HQ); solo admin y gestores.
 // Esas llamadas no llevan x-guard: se comprueba la sesión del usuario y su rol con mi_rol() / ventas_es_gestor().
 // Flota de alquiler de HQ (Jose 15/12/2026): en la carga diaria normal, y sola con {"partes":["hq"]}. SOLO GET a
 //   /fleets/vehicles con el usuario de HQ «CRM» (rol «CRM lectura»: solo puede ver vehículos) → ventas_hq_sync_flota().
@@ -251,6 +252,14 @@ async function peticionUsuario(req: Request): Promise<Response> {
   const { data: gestor } = await usuario.rpc("ventas_es_gestor");
   if (e1 || !(["admin", "comercial"].includes(rol) || gestor === true)) return resp({ ok: false, error: "No autorizado" }, 403);
   const cuerpo = await req.json().catch(() => ({}));
+  // Botón «Actualizar vehículos desde BC y HQ» (Jose 19/12/2026): la misma carga que la diaria (vehículos, facturas
+  // de compra nuevas, ventas, ofertas y HQ), solo para admin y gestores. Nunca recarga desde una fecha a petición.
+  if (cuerpo?.vehiculos === true) {
+    if (!(rol === "admin" || gestor === true)) return resp({ ok: false, error: "Solo un administrador o un gestor del CRM puede actualizar los vehículos" }, 403);
+    const sbs = createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"), { auth: { persistSession: false } });
+    const r = await cargaCompleta(sbs, {});
+    return new Response(await r.text(), { status: r.status, headers: { ...CORS, "Content-Type": "application/json" } });
+  }
   let filtro: string;
   if (typeof cuerpo?.cliente === "string" && /^[A-Za-z0-9._\-\/]{1,30}$/.test(cuerpo.cliente)) filtro = `No eq ${lit(cuerpo.cliente)}`;
   else if (cuerpo?.recientes === true) filtro = `Last_Date_Modified ge ${new Date(Date.now() - 864e5).toISOString().slice(0, 10)}`;
@@ -282,6 +291,11 @@ Deno.serve(async (req) => {
   }
   const sb = createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"), { auth: { persistSession: false } });
   const cuerpo = await req.json().catch(() => ({}));
+  return await cargaCompleta(sb, cuerpo);
+});
+
+// Carga normal (la diaria con x-guard, o el botón «Actualizar vehículos» de admin/gestores).
+async function cargaCompleta(sb: any, cuerpo: any): Promise<Response> {
   const partes: string[] = Array.isArray(cuerpo?.partes) && cuerpo.partes.length ? cuerpo.partes : ["vehiculos"];
   if (partes.includes("hq") && !partes.includes("vehiculos")) {
     try {
@@ -456,4 +470,4 @@ Deno.serve(async (req) => {
     await sb.rpc("ventas_sync_error", { p_clave: "bc_productos", p_error: msg });
     return Response.json({ ok: false, error: msg }, { status: 500 });
   }
-});
+}
