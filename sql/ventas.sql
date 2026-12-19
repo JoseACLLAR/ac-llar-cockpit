@@ -4912,7 +4912,7 @@ revoke execute on function public.ventas_comision_venta_formula(jsonb, text, num
 -- nueva versión de la vista ventas_vehiculo_datos (mismas columnas + 3 al final). Nada del cockpit. Repetible.
 
 -- ---------------------------------------------------------------- 1. Columnas de la liquidación
-alter table public.ventas_bc_factura_compra add column if not exists liquidacion_tipo text;      -- abierta | banco | poliza | mixta
+alter table public.ventas_bc_factura_compra add column if not exists liquidacion_tipo text;      -- abierta | banco | poliza | mixta | sin_pago
 alter table public.ventas_bc_factura_compra add column if not exists fecha_liquidacion date;
 alter table public.ventas_bc_factura_compra add column if not exists liquidacion_banco text;     -- banco(s) del pago, p. ej. B060
 alter table public.ventas_bc_factura_compra add column if not exists liquidacion_detalle jsonb;  -- pagos: documento, fecha, importe, banco, cuenta
@@ -4923,7 +4923,7 @@ alter table public.ventas_bc_factura_compra add column if not exists liquidacion
 create or replace function public.ventas_bc_sync_liquidaciones(p_filas jsonb)
  returns jsonb language plpgsql security definer set search_path to 'public'
 as $$
-declare e jsonb; tipo text; n_banco int := 0; n_poliza int := 0; n_abierta int := 0; n_mixta int := 0; n int;
+declare e jsonb; tipo text; n_banco int := 0; n_poliza int := 0; n_abierta int := 0; n_mixta int := 0; n_sin int := 0; n int;
         pol int; ban int;
 begin
   for e in select * from jsonb_array_elements(coalesce(p_filas, '[]'::jsonb)) loop
@@ -4935,7 +4935,8 @@ begin
       select count(*) filter (where coalesce(x ->> 'cuenta', '') like '520%' or coalesce(x ->> 'banco', '') in ('B140', 'B150')),
              count(*) filter (where not (coalesce(x ->> 'cuenta', '') like '520%' or coalesce(x ->> 'banco', '') in ('B140', 'B150')))
         into pol, ban from jsonb_array_elements(coalesce(e -> 'pagos', '[]'::jsonb)) x;
-      tipo := case when pol > 0 and ban > 0 then 'mixta' when pol > 0 then 'poliza' when ban > 0 then 'banco' else 'banco' end;
+      -- Cerrada sin ningún pago identificado (p. ej. con un abono): no se da por pagada
+      tipo := case when pol > 0 and ban > 0 then 'mixta' when pol > 0 then 'poliza' when ban > 0 then 'banco' else 'sin_pago' end;
     end if;
     update public.ventas_bc_factura_compra f
        set liquidacion_tipo = tipo,
@@ -4950,10 +4951,10 @@ begin
     get diagnostics n = row_count;
     if n > 0 then
       if tipo = 'abierta' then n_abierta := n_abierta + 1; elsif tipo = 'banco' then n_banco := n_banco + 1;
-      elsif tipo = 'poliza' then n_poliza := n_poliza + 1; else n_mixta := n_mixta + 1; end if;
+      elsif tipo = 'poliza' then n_poliza := n_poliza + 1; elsif tipo = 'mixta' then n_mixta := n_mixta + 1; else n_sin := n_sin + 1; end if;
     end if;
   end loop;
-  return jsonb_build_object('abiertas', n_abierta, 'banco', n_banco, 'poliza', n_poliza, 'mixta', n_mixta);
+  return jsonb_build_object('abiertas', n_abierta, 'banco', n_banco, 'poliza', n_poliza, 'mixta', n_mixta, 'sin_pago', n_sin);
 end $$;
 revoke all on function public.ventas_bc_sync_liquidaciones(jsonb) from public, anon, authenticated;
 grant execute on function public.ventas_bc_sync_liquidaciones(jsonb) to service_role;

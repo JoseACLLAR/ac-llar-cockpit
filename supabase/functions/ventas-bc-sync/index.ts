@@ -216,7 +216,7 @@ async function sincronizarCompras(sb: any, tk: string, empresas: string[], carav
 async function sincronizarLiquidaciones(sb: any, tk: string, empresas: string[]) {
   const raiz = `https://api.businesscentral.dynamics.com/v2.0/${env("VENTAS_BC_TENANT_ID")}/${env("VENTAS_BC_ENTORNO")}/ODataV4`;
   const { data: pend, error: e0 } = await sb.from("ventas_bc_factura_compra").select("empresa, factura_no")
-    .eq("interempresa", false).not("factura_no", "is", null).or("liquidacion_tipo.is.null,liquidacion_tipo.eq.abierta");
+    .eq("interempresa", false).not("factura_no", "is", null).or("liquidacion_tipo.is.null,liquidacion_tipo.eq.abierta,liquidacion_tipo.eq.sin_pago");
   if (e0) throw new Error(`Base de datos (facturas a revisar): ${e0.message}`);
   const filas: any[] = [];
   const trozos = <T,>(xs: T[], n: number) => { const r: T[][] = []; for (let i = 0; i < xs.length; i += n) r.push(xs.slice(i, i + n)); return r; };
@@ -226,14 +226,16 @@ async function sincronizarLiquidaciones(sb: any, tk: string, empresas: string[])
     for (const grupo of trozos(nums, 15)) {
       const movs = await leerTodo(`${odata}/VendorLedgerEntries?$filter=${encodeURIComponent(grupo.map((n) => `Document_No eq ${lit(n)}`).join(" or "))}` +
         `&$select=Entry_No,Document_No,Document_Type,Vendor_No,Open,Remaining_Amount,Amount`, tk);
-      const facts = movs.filter((m) => m.Document_Type === "Invoice");
-      const cerradas = facts.filter((m) => m.Open === false);
-      // Liquidaciones (Application) de las cerradas
+      // En España la factura puede pasar a «efecto» (Bill, cartera): la factura queda cerrada y el efecto, con el mismo
+      // nº de documento, abierto hasta que se paga. Por eso se miran factura + efectos: pagada solo si todos están cerrados.
+      const movsDoc = movs.filter((m) => m.Document_Type === "Invoice" || m.Document_Type === "Bill");
+      const cerradas = movsDoc.filter((m) => m.Open === false);
+      // Liquidaciones de esos movimientos: solo las que hace un PAGO (no el paso de factura a efecto)
       const apps: any[] = [];
       for (const g2 of trozos(cerradas, 15)) {
         const det = await leerTodo(`${odata}/Movimientos_detallados_de_proveedor_Excel?$filter=${encodeURIComponent(g2.map((m) => `Vendor_Ledger_Entry_No eq ${Number(m.Entry_No)}`).join(" or "))}` +
           `&$select=Entry_Type,Document_Type,Document_No,Posting_Date,Amount,Vendor_Ledger_Entry_No,Unapplied`, tk);
-        apps.push(...det.filter((d) => d.Entry_Type === "Application" && !d.Unapplied && !grupo.includes(d.Document_No)));
+        apps.push(...det.filter((d) => d.Entry_Type === "Application" && !d.Unapplied && (d.Document_Type === "Payment" || d.Document_Type === "Refund")));
       }
       // Asientos contables de los pagos: la línea del pago a ese proveedor trae el banco (Source_No) y la cuenta
       const asientos: Record<string, any[]> = {};
@@ -242,15 +244,23 @@ async function sincronizarLiquidaciones(sb: any, tk: string, empresas: string[])
           `&$select=Document_No,Posting_Date,Amount,G_L_Account_No,Bal_Account_Type,Bal_Account_No,Source_Type,Source_No`, tk);
         for (const a of gl) (asientos[a.Document_No] ??= []).push(a);
       }
-      for (const f of facts) {
-        if (f.Open !== false) { filas.push({ empresa: e, factura_no: f.Document_No, abierta: true, pendiente: Math.abs(Number(f.Remaining_Amount ?? 0)) }); continue; }
-        const pagos = apps.filter((a) => Number(a.Vendor_Ledger_Entry_No) === Number(f.Entry_No)).map((a) => {
-          const cands = (asientos[a.Document_No] ?? []).filter((g) => g.Bal_Account_Type === "Vendor" && g.Bal_Account_No === f.Vendor_No && g.Source_Type === "Bank Account");
+      for (const num of [...new Set(movsDoc.map((m) => m.Document_No as string))]) {
+        const ms = movsDoc.filter((m) => m.Document_No === num);
+        const abiertos = ms.filter((m) => m.Open !== false);
+        if (abiertos.length) {
+          filas.push({ empresa: e, factura_no: num, abierta: true, efecto: ms.some((m) => m.Document_Type === "Bill"),
+            pendiente: abiertos.reduce((t, m) => t + Math.abs(Number(m.Remaining_Amount ?? 0)), 0) });
+          continue;
+        }
+        const entradas = new Set(ms.map((m) => Number(m.Entry_No)));
+        const pagos = apps.filter((a) => entradas.has(Number(a.Vendor_Ledger_Entry_No))).map((a) => {
+          const vend = ms[0].Vendor_No;
+          const cands = (asientos[a.Document_No] ?? []).filter((g) => g.Bal_Account_Type === "Vendor" && g.Bal_Account_No === vend && g.Source_Type === "Bank Account");
           const exacta = cands.find((g) => g.Posting_Date === a.Posting_Date && Math.abs(Math.abs(Number(g.Amount)) - Math.abs(Number(a.Amount))) < 0.01)
             ?? cands.find((g) => g.Posting_Date === a.Posting_Date) ?? cands[0];
           return { documento: a.Document_No, fecha: a.Posting_Date, importe: Math.abs(Number(a.Amount)), banco: exacta?.Source_No ?? null, cuenta: exacta?.G_L_Account_No ?? null };
         });
-        filas.push({ empresa: e, factura_no: f.Document_No, abierta: false, pendiente: 0, pagos });
+        filas.push({ empresa: e, factura_no: num, abierta: false, pendiente: 0, pagos });
       }
     }
   }
