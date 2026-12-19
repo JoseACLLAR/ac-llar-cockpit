@@ -762,13 +762,16 @@
   // Lecturas que pueden fallar si aún no está ejecutado su script: no bloquean la pantalla
   const leerSuave = async (pr) => { try { return await q(pr); } catch (e) { return null; } };
   async function cargarStock(verRevisar) {
-    const [stock, uso, emp, sync, revisar] = await Promise.all([
+    const [stock, uso, emp, sync, revisar, venc] = await Promise.all([
       q(sb().from("ventas_stock_prioridad").select("*").limit(2000)),
       q(sb().from("ventas_vehiculo_uso").select("*").limit(10000)),
       leerSuave(sb().from("ventas_bc_producto").select("no,empresa,fecha_matriculacion").limit(5000)),                  // script 31
       leerSuave(sb().from("ventas_sync_estado").select("*")),                                       // script 31
       verRevisar ? leerSuave(sb().from("ventas_vehiculo_revisar").select("*").limit(500)) : null,  // script 31
+      leerSuave(sb().from("ventas_vehiculo_vencimiento").select("no,semaforo,dias_pago,pago_vigente,prorroga_estado").limit(2000)),  // script 45
     ]);
+    const vencPor = Object.fromEntries((venc || []).map((r) => [r.no, r]));
+    for (const x of stock) if (vencPor[x.no]) x.venc = vencPor[x.no];
     // Precio de lista de los de alquiler (particular, mes actual), calculado en la base de datos (script 43)
     const alqNos = stock.filter(esAlquiler).map((x) => x.no);
     const plAlq = alqNos.length ? await leerSuave(sb().rpc("ventas_precio_lista_alquiler", { p_nos: alqNos })) : null;
@@ -1284,6 +1287,58 @@
   // Ventana del vehículo al pulsarlo en «Stock a vender» (Jose 13/12/2026). Consulta: identificación, ficha de BC,
   // factura de compra y Cetelem. Editables (admin y gestores): fecha de entrada en stock, pagado a mano y nota.
   // Sustituye a la lista «Fecha de entrada y pagado» de la pestaña Stock.
+  // Semáforo financiero de los nuevos (Jose 19/12/2026, script 45): días hasta el pago definitivo a Cetelem/proveedor
+  const SEMAFORO = {
+    vencido: ["rojo", "Pago vencido"], critico: ["rojo", "Crítico"], urgente: ["rojo", "Urgente"], preferente: ["ambar", "Preferente"],
+    preventivo: ["ambar", "Preventivo"], financiado: ["gris", "Financiado"], sin_vencer: ["verde", "Sin vencer"], pedido: ["gris", "Pedido"], pagado: ["verde", "Pagado"],
+  };
+  function chipSemaforo(v) {
+    if (!v || !SEMAFORO[v.semaforo]) return null;
+    const [c, t] = SEMAFORO[v.semaforo];
+    const conDias = ["vencido", "critico", "urgente", "preferente", "preventivo"].includes(v.semaforo);
+    return h("span", { "data-ventas-semaforo": v.semaforo, title: v.pago_vigente ? "Pago definitivo: " + fFecha(v.pago_vigente) + (v.prorroga_estado === "concedida" ? " (con prórroga)" : "") : "" },
+      h(Chip, { c }, t + (conDias && v.dias_pago != null ? " · " + (v.dias_pago < 0 ? "hace " + -v.dias_pago : v.dias_pago) + " d" : "")));
+  }
+  // Vencimientos y prórroga de un nuevo, en la ventana del vehículo. La prórroga la apuntan admin y gestores.
+  function VencimientoVeh({ ctx, no }) {
+    const { T } = ctx;
+    const puede = ctx.rol === "admin" || ctx.gestor;
+    const [v, setV] = useState(undefined); const [ed, setEd] = useState(null); const [err, setErr] = useState("");
+    async function cargar() { setV((await leerSuave(sb().from("ventas_vehiculo_vencimiento").select("*").eq("no", no).maybeSingle())) || null); }
+    useEffect(() => { cargar(); }, [no]);
+    async function guardar(borrar) {
+      setErr("");
+      try {
+        if (borrar) await q(sb().from("ventas_vehiculo_prorroga").delete().eq("vehiculo_bc_no", no).select("vehiculo_bc_no"));
+        else {
+          if (ed.estado === "concedida" && !ed.fecha_concesion) throw new Error("Indica la fecha de concesión.");
+          await q(sb().from("ventas_vehiculo_prorroga").upsert({ vehiculo_bc_no: no, estado: ed.estado, fecha_solicitud: ed.fecha_solicitud || null, fecha_concesion: ed.fecha_concesion || null, nota: ed.nota || null }).select("vehiculo_bc_no"));
+        }
+        setEd(null); await cargar(); if (ctx.recargarStock) ctx.recargarStock();
+      } catch (e) { setErr(errTxt(e)); }
+    }
+    if (!v) return null;
+    const fila = (l, x) => h("div", { style: { display: "grid", gridTemplateColumns: "150px 1fr", gap: "8px", padding: "3px 0", borderBottom: `1px solid ${T.border}`, fontSize: "12.5px" } }, h("span", { style: { color: T.inkSoft } }, l), h("span", null, x == null || x === "" ? "—" : x));
+    const PR = { solicitada: "Solicitada (no cambia el vencimiento)", concedida: "Concedida", denegada: "Denegada" };
+    return h("div", { "data-ventas-vencimiento": no, style: { minWidth: 0 } },
+      h("div", { style: { fontSize: "11px", fontWeight: 800, color: T.inkSoft, textTransform: "uppercase", margin: "4px 0 4px", display: "flex", gap: "8px", alignItems: "center" } }, "Vencimientos", chipSemaforo(v)),
+      fila("Primer vencimiento", v.primer_vencimiento ? fFecha(v.primer_vencimiento) + (v.dias_primer_vencimiento != null && v.dias_primer_vencimiento >= 0 ? " · quedan " + v.dias_primer_vencimiento + " d" : "") : null),
+      fila("Pago definitivo", v.pago_definitivo ? fFecha(v.pago_definitivo) + " (factura + 12 meses)" : null),
+      fila("Prórroga", v.prorroga_estado ? PR[v.prorroga_estado] + (v.prorroga_estado === "concedida" ? " el " + fFecha(v.prorroga_concesion) + " → pago el " + fFecha(v.pago_prorrogado) : "") + (v.prorroga_nota ? " · " + v.prorroga_nota : "") : "Sin prórroga"),
+      fila("Capital pendiente", v.capital_pendiente != null ? eur(v.capital_pendiente) + (v.capital_origen === "cetelem" ? " (Cetelem)" : " (factura con IVA)") : null),
+      err ? h("div", { style: { color: CH.rojo.fg, fontSize: "12px" } }, err) : null,
+      puede && !v.pagado && v.factura_compra_fecha && !ed ? h("button", { type: "button", "data-ventas-prorroga": no, onClick: () => setEd({ estado: v.prorroga_estado || "solicitada", fecha_solicitud: v.prorroga_solicitud || hoyISO(), fecha_concesion: v.prorroga_concesion || "", nota: v.prorroga_nota || "" }), style: { ...btn(T), padding: "1px 10px", fontSize: "12px", marginTop: "4px" } }, v.prorroga_estado ? "Cambiar prórroga" : "Apuntar prórroga") : null,
+      ed ? h("div", { style: { display: "flex", gap: "6px", flexWrap: "wrap", alignItems: "center", fontSize: "12px", marginTop: "6px", background: T.bgAlt, borderRadius: "8px", padding: "6px 8px" } },
+        h("select", { "data-ventas-prorroga-estado": "1", value: ed.estado, onChange: (e) => setEd({ ...ed, estado: e.target.value }), style: { ...inp(T), width: "auto", padding: "2px 6px" } },
+          h("option", { value: "solicitada" }, "Solicitada"), h("option", { value: "concedida" }, "Concedida"), h("option", { value: "denegada" }, "Denegada")),
+        "Solicitud", h("input", { type: "date", value: ed.fecha_solicitud, onChange: (e) => setEd({ ...ed, fecha_solicitud: e.target.value }), style: { ...inp(T), width: "auto", padding: "2px 6px" } }),
+        ed.estado === "concedida" ? h(React.Fragment, null, "Concesión", h("input", { type: "date", "data-ventas-prorroga-concesion": "1", value: ed.fecha_concesion, onChange: (e) => setEd({ ...ed, fecha_concesion: e.target.value }), style: { ...inp(T), width: "auto", padding: "2px 6px" } })) : null,
+        h("input", { value: ed.nota, onChange: (e) => setEd({ ...ed, nota: e.target.value }), placeholder: "Nota", style: { ...inp(T), width: "160px", padding: "2px 6px" } }),
+        h("button", { type: "button", "data-ventas-prorroga-ok": "1", onClick: () => guardar(false), style: { ...btn(T, "p"), padding: "1px 10px", fontSize: "12px" } }, "Guardar"),
+        v.prorroga_estado ? h("button", { type: "button", onClick: () => guardar(true), style: { ...btn(T), padding: "1px 10px", fontSize: "12px" } }, "Quitar") : null,
+        h("button", { type: "button", onClick: () => setEd(null), style: { ...btn(T), padding: "1px 10px", fontSize: "12px" } }, "Cancelar")) : null);
+  }
+
   function VehiculoDetalle({ ctx, s, onClose, onNueva, onUsarPrecio, tipoComprador, onTipoComprador }) {
     const { T, F } = ctx;
     const puede = ctx.rol === "admin" || ctx.gestor;
@@ -1379,7 +1434,8 @@
             fila("Cetelem", x.en_cetelem ? "Financiado el " + fFecha(x.fecha_financiacion) : "No está en los extractos"),
             x.en_cetelem ? fila("Intereses acumulados", eur2(x.intereses_cetelem) + (x.primer_interes ? " · del " + fFecha(x.primer_interes) + " al " + fFecha(x.ultimo_interes) : "")) : null,
             x.en_cetelem ? fila("Abono total", x.fecha_abono_total ? fFecha(x.fecha_abono_total) : "Todavía no") : null,
-            x.fecha_limite_pago ? fila("Último día para pagar", fFecha(x.fecha_limite_pago) + " (factura de compra + 1 año)") : null)),
+            x.fecha_limite_pago ? fila("Último día para pagar", fFecha(x.fecha_limite_pago) + " (factura de compra + 1 año)") : null),
+          /nuevo/i.test(String(x.tipo || "")) ? h(VencimientoVeh, { ctx, no: s.no }) : null),
         h("div", { style: { ...caja(T), background: T.bgAlt, display: "flex", flexDirection: "column", gap: "8px" } },
           h("div", { style: { fontSize: "11px", fontWeight: 800, color: T.inkSoft, textTransform: "uppercase" } }, "Entrada en stock y pagado"),
           h("div", { style: { fontSize: "12px", color: T.inkSoft } }, "Entrada en stock: por defecto la de la factura de compra de BC (o la financiación de Cetelem, o el día que llegó a la copia); se puede corregir. Pagado: los de ocasión, siempre; los nuevos, solos con el «Abono Total» de Cetelem; si no, a mano. No se usa el «pagado» de BC."),
@@ -1491,7 +1547,8 @@
         td(h("button", { type: "button", "data-ventas-stock-ver": s.no, title: "Ver los datos del vehículo", onClick: () => setVerVeh(s), style: { background: "none", border: "none", padding: 0, cursor: "pointer", fontFamily: "inherit", fontSize: "inherit", fontWeight: 700, color: T.ink, textDecoration: "underline", textDecorationColor: T.borderHi, textUnderlineOffset: "3px", maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, [s.marca, s.modelo].filter(Boolean).join(" ") || s.no), { maxWidth: "260px", overflow: "hidden", textOverflow: "ellipsis" }),
         td(esManual(s.no) ? h("span", { title: "Alta manual" }, codVeh(s), " ", h(Chip, { c: "gris" }, "M"))
           : /costa\s*blanca/i.test(s.empresa || "") ? h("span", { title: "Empresa de BC: " + s.empresa }, codVeh(s), " ", h(Chip, { c: "gris" }, "CB")) : codVeh(s), { color: T.inkSoft }),
-        td(s.alq ? h("span", null, s.tipo || "—", " ", chipMesAlquiler(s.alq.n, { mes_objetivo: s.alq.mes_objetivo, mes_maximo: s.alq.mes_maximo })) : (s.tipo || "—")),
+        td(s.alq ? h("span", null, s.tipo || "—", " ", chipMesAlquiler(s.alq.n, { mes_objetivo: s.alq.mes_objetivo, mes_maximo: s.alq.mes_maximo }))
+          : s.venc ? h("span", null, s.tipo || "—", " ", chipSemaforo(s.venc)) : (s.tipo || "—")),
         (() => { const pl = precioLista(s); return h("td", { title: pl ? pl.txt : "", style: { padding: "3px 6px", borderBottom: `1px solid ${T.border}`, whiteSpace: "nowrap", textAlign: "right", fontVariantNumeric: "tabular-nums" } }, pl ? eur(pl.precio) : "—"); })(),
         td(s.motivo, { color: T.inkSoft, maxWidth: "240px", overflow: "hidden", textOverflow: "ellipsis" }),
         td(s.nivel === 1 ? "en stock " + fFecha(s.fecha_clave) : cuentaAtras ? "pagar antes del " + fFecha(s.fecha_limite_pago) : fFecha(s.fecha_clave)),
@@ -1729,6 +1786,7 @@
     ["Comisión de alquiler", ["comision_base", "comision_mejora"]],
     ["Comisión de nuevos, ocasión y gestión", ["comision_nuevo", "ocasion_tope_bajo_objetivo", "comision_gestion"]],
     ["Comparador: comisión actual de alquiler", ["comparador_alquiler_fijo", "comparador_alquiler_mes"]],
+    ["Vencimientos de nuevos y semáforo", ["pago_definitivo_meses", "prorroga_meses", "semaforo_critico", "semaforo_urgente", "semaforo_preferente", "semaforo_preventivo"]],
   ];
   const PARAM_TXT = {
     iedmt_tipo: "Tipo del IEDMT (Comunidad Valenciana)", iedmt_reduccion: "Reducción del IEDMT (vehículo de alquiler)", iva: "IVA",
@@ -1737,7 +1795,9 @@
     particular_mes_inicio: "Particular: mes en que empieza el descuento", particular_mes_fin: "Particular: mes en que llega al final", exento_pct: "Comprador exento: % de S (mínimo)",
     comision_base: "A · Comisión base sobre el neto real", comision_mejora: "C · Comisión sobre la mejora del neto objetivo",
     comision_nuevo: "Nuevos: % del margen actualizado", ocasion_tope_bajo_objetivo: "Ocasión: % máximo vendiendo bajo el PVP",
-    comision_gestion: "Gestión de venta: % del margen de intermediación", comparador_alquiler_fijo: "Fijo por venta", comparador_alquiler_mes: "Por cada mes de adelanto según el cuadro",
+    comision_gestion: "Gestión de venta: % del margen de intermediación", pago_definitivo_meses: "Pago definitivo: meses desde la factura de compra", prorroga_meses: "Meses que añade una prórroga concedida",
+    semaforo_critico: "Crítico: hasta N días del pago", semaforo_urgente: "Urgente: hasta N días", semaforo_preferente: "Preferente: hasta N días", semaforo_preventivo: "Preventivo: hasta N días",
+    comparador_alquiler_fijo: "Fijo por venta", comparador_alquiler_mes: "Por cada mes de adelanto según el cuadro",
   };
   // Comparador histórico (Jose 19/12/2026, script 44): facturas de venta de BC con el sistema actual y el propuesto.
   function ComparadorComisiones({ ctx, cmp, setCmp, desde, setDesde, hasta, setHasta, bloque, th, td, setErr }) {
@@ -1799,7 +1859,7 @@
     const { T, fijaObj, personas } = ctx;
     const [par, setPar] = useState(null); const [tramos, setTramos] = useState([]); const [coefs, setCoefs] = useState([]);
     const [comis, setComis] = useState([]); const [hist, setHist] = useState([]);
-    const [tramosOc, setTramosOc] = useState([]); const [especiales, setEspeciales] = useState([]);
+    const [tramosOc, setTramosOc] = useState([]); const [especiales, setEspeciales] = useState([]); const [vencs, setVencs] = useState([]);
     const [nuevoO, setNuevoO] = useState(null); const [nuevoE, setNuevoE] = useState(null);
     const [cmp, setCmp] = useState(null); const [cmpDesde, setCmpDesde] = useState("2024-01-01"); const [cmpHasta, setCmpHasta] = useState(() => hoyISO());
     const [bor, setBor] = useState({});      // cambios sin guardar: "p:clave" | "t:id:campo" | "c:id:campo" → texto
@@ -1809,7 +1869,7 @@
     async function cargar() {
       setErr("");
       try {
-        const [p, t, c, k, hh, to, es] = await Promise.all([
+        const [p, t, c, k, hh, to, es, vv] = await Promise.all([
           q(sb().from("ventas_parametro").select("*").order("clave")),
           q(sb().from("ventas_comision_tramo").select("*").order("tipo_comprador").order("mes_desde")),
           q(sb().from("ventas_comision_coef").select("*").order("cumplimiento_desde", { ascending: false })),
@@ -1817,7 +1877,9 @@
           q(sb().from("ventas_parametro_historial").select("*").order("fecha", { ascending: false }).limit(60)),
           leerSuave(sb().from("ventas_comision_ocasion_tramo").select("*").order("dias_desde")),
           leerSuave(sb().from("ventas_comision_especial").select("*").order("desde", { ascending: false })),
+          leerSuave(sb().from("ventas_vehiculo_vencimiento").select("*").neq("semaforo", "pagado").order("dias_pago", { ascending: true })),
         ]);
+        setVencs(vv || []);
         setPar(p || []); setTramos(t || []); setCoefs(c || []); setComis(k || []); setHist(hh || []); setBor({});
         setTramosOc(to || []); setEspeciales(es || []);
       } catch (e) { setErr(errTxt(e) + " (¿están ejecutado el script 43?)"); }
@@ -1946,13 +2008,28 @@
               td(nomPersona(personas, e)), td(x.n, "right"), td(eur2(x.alquiler), "right"), td(eur2(x.nuevo), "right"), td(eur2(x.ocasion), "right"), td(eur2(x.gestion), "right"), td(eur2(x.x), "right"), td(h("b", null, eur2(x.t)), "right"))),
               h("tr", null, td(h("b", null, "Total")), td(h("b", null, tot.n), "right"), td(eur2(tot.alquiler), "right"), td(eur2(tot.nuevo), "right"), td(eur2(tot.ocasion), "right"), td(eur2(tot.gestion), "right"), td(eur2(tot.x), "right"),
                 td(h("b", { style: { color: MARCA.principal } }, eur2(tot.t)), "right")))))),
+      bloque("Tesorería · vencimientos de nuevos sin pagar",
+        (() => {
+          const orden = ["vencido", "critico", "urgente", "preferente", "preventivo", "financiado", "sin_vencer", "pedido"];
+          const g = {}; for (const v of vencs) { const x = g[v.semaforo] || (g[v.semaforo] = { n: 0, cap: 0 }); x.n++; x.cap += Number(v.capital_pendiente || 0); }
+          return h("div", { style: { display: "flex", gap: "6px", flexWrap: "wrap", marginBottom: "8px" } },
+            ...orden.filter((k) => g[k]).map((k) => h("span", { key: k, style: { fontSize: "12.5px" } }, chipSemaforo({ semaforo: k }), " " + g[k].n + (g[k].cap ? " · " + eur(g[k].cap) : ""))));
+        })(),
+        !vencs.length ? h("div", { style: { fontSize: "12.5px", color: T.inkFaint } }, "Ningún nuevo pendiente de pago.")
+          : h("div", { style: { maxHeight: "300px", overflow: "auto" } }, h("table", { "data-ventas-dir-venc": "1", style: { borderCollapse: "collapse", width: "100%" } },
+            h("thead", null, h("tr", null, th("Vehículo"), th("Semáforo"), th("Factura compra"), th("Primer vto."), th("Pago definitivo"), th("Prórroga"), th("Capital pendiente", "right"), th("Intereses", "right"))),
+            h("tbody", null, ...vencs.map((v) => h("tr", { key: v.no },
+              td(v.no + (v.modelo ? " · " + [v.marca, v.modelo].filter(Boolean).join(" ") : "")), td(chipSemaforo(v)), td(v.factura_compra_fecha ? fFecha(v.factura_compra_fecha) : "—"),
+              td(v.primer_vencimiento ? fFecha(v.primer_vencimiento) : "—"), td(v.pago_vigente ? fFecha(v.pago_vigente) : "—"),
+              td(v.prorroga_estado || "—", "left", { color: T.inkSoft }), td(v.capital_pendiente != null ? eur(v.capital_pendiente) : "—", "right"), td(Number(v.intereses_cetelem) ? eur2(v.intereses_cetelem) : "—", "right")))))),
+        h("div", { style: { fontSize: "11.5px", color: T.inkFaint, marginTop: "4px" } }, "La prórroga se apunta en la ventana del vehículo (Stock). Primer vencimiento = vencimiento de la factura de compra en BC; pago definitivo = factura + 12 meses (+4 con prórroga concedida).")),
       bloque("Parámetros",
         h("div", { style: { display: "flex", gap: "16px", flexWrap: "wrap" } },
           ...[...PARAM_ORDEN, ...(sinOrden.length ? [["Otros", sinOrden.map((p) => p.clave)]] : [])].map(([tit, ks]) => h("div", { key: tit, style: { flex: "1 1 320px" } },
             h("div", { style: { fontWeight: 700, fontSize: "12.5px", marginBottom: "4px" } }, tit),
             h("table", { style: { borderCollapse: "collapse", width: "100%" } }, h("tbody", null, ...ks.filter((k) => pIdx[k]).map((k) => h("tr", { key: k },
               td(h("span", { title: pIdx[k].descripcion || k }, PARAM_TXT[k] || pIdx[k].descripcion || k), "left", { whiteSpace: "normal" }),
-              td(h("span", null, celdaEd("p:" + k, verPar(k, pIdx[k].valor)), esPct(k) ? " %" : k.includes("mes") ? " meses" : k.startsWith("comparador_") ? " €" : ""), "right")))))))),
+              td(h("span", null, celdaEd("p:" + k, verPar(k, pIdx[k].valor)), esPct(k) ? " %" : k.startsWith("comparador_") ? " €" : k.startsWith("semaforo_") ? " días" : k.includes("mes") ? " meses" : ""), "right")))))))),
         h("div", { style: { fontSize: "11.5px", color: T.inkFaint, marginTop: "6px" } }, "IEDMT efectivo de alquiler = " + pctTxt(Number((pIdx.iedmt_tipo || {}).valor) * (1 - Number((pIdx.iedmt_reduccion || {}).valor))) + " (tipo × (1 − reducción)).")),
       bloque("Alquiler · B incentivo por mes de factura",
         h("div", { style: { fontSize: "12px", color: T.inkSoft, marginBottom: "6px" } }, "Mes que cuenta: el de la factura, para los dos tipos de comprador. Se multiplica por el coeficiente de cumplimiento."),
