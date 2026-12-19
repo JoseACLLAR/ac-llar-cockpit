@@ -235,11 +235,12 @@ async function sincronizarLiquidaciones(sb: any, tk: string, empresas: string[])
       for (const g2 of trozos(cerradas, 15)) {
         const det = await leerTodo(`${odata}/Movimientos_detallados_de_proveedor_Excel?$filter=${encodeURIComponent(g2.map((m) => `Vendor_Ledger_Entry_No eq ${Number(m.Entry_No)}`).join(" or "))}` +
           `&$select=Entry_Type,Document_Type,Document_No,Posting_Date,Amount,Vendor_Ledger_Entry_No,Unapplied`, tk);
-        apps.push(...det.filter((d) => d.Entry_Type === "Application" && !d.Unapplied && (d.Document_Type === "Payment" || d.Document_Type === "Refund")));
+        // Cuenta el pago (Payment, Refund o asiento general sin tipo) y el abono (Credit Memo); no el paso a efecto (Bill)
+        apps.push(...det.filter((d) => d.Entry_Type === "Application" && !d.Unapplied && d.Document_Type !== "Invoice" && d.Document_Type !== "Bill"));
       }
       // Asientos contables de los pagos: la línea del pago a ese proveedor trae el banco (Source_No) y la cuenta
       const asientos: Record<string, any[]> = {};
-      for (const g3 of trozos([...new Set(apps.map((a) => a.Document_No as string))], 10)) {
+      for (const g3 of trozos([...new Set(apps.filter((a) => a.Document_Type !== "Credit Memo").map((a) => a.Document_No as string))], 10)) {
         const gl = await leerTodo(`${odata}/Movs_contabilidad?$filter=${encodeURIComponent(g3.map((n) => `Document_No eq ${lit(n)}`).join(" or "))}` +
           `&$select=Document_No,Posting_Date,Amount,G_L_Account_No,Bal_Account_Type,Bal_Account_No,Source_Type,Source_No`, tk);
         for (const a of gl) (asientos[a.Document_No] ??= []).push(a);
@@ -253,14 +254,16 @@ async function sincronizarLiquidaciones(sb: any, tk: string, empresas: string[])
           continue;
         }
         const entradas = new Set(ms.map((m) => Number(m.Entry_No)));
-        const pagos = apps.filter((a) => entradas.has(Number(a.Vendor_Ledger_Entry_No))).map((a) => {
+        const abonos = apps.filter((a) => entradas.has(Number(a.Vendor_Ledger_Entry_No)) && a.Document_Type === "Credit Memo")
+          .map((a) => ({ documento: a.Document_No, fecha: a.Posting_Date, importe: Math.abs(Number(a.Amount)) }));
+        const pagos = apps.filter((a) => entradas.has(Number(a.Vendor_Ledger_Entry_No)) && a.Document_Type !== "Credit Memo").map((a) => {
           const vend = ms[0].Vendor_No;
           const cands = (asientos[a.Document_No] ?? []).filter((g) => g.Bal_Account_Type === "Vendor" && g.Bal_Account_No === vend && g.Source_Type === "Bank Account");
           const exacta = cands.find((g) => g.Posting_Date === a.Posting_Date && Math.abs(Math.abs(Number(g.Amount)) - Math.abs(Number(a.Amount))) < 0.01)
             ?? cands.find((g) => g.Posting_Date === a.Posting_Date) ?? cands[0];
           return { documento: a.Document_No, fecha: a.Posting_Date, importe: Math.abs(Number(a.Amount)), banco: exacta?.Source_No ?? null, cuenta: exacta?.G_L_Account_No ?? null };
         });
-        filas.push({ empresa: e, factura_no: num, abierta: false, pendiente: 0, pagos });
+        filas.push({ empresa: e, factura_no: num, abierta: false, pendiente: 0, pagos, abonos });
       }
     }
   }

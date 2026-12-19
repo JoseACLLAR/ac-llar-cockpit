@@ -1470,7 +1470,8 @@
               : String(actual.tipo || "").toLowerCase() === "nuevo" ? h("div", { "data-ventas-pagado-bc": (liq && liq.factura_compra_liquidacion) || "sin_dato", style: { fontSize: "13px", padding: "8px 0", maxWidth: "340px" } },
                   !liq || !liq.factura_compra_liquidacion ? (actual.factura_compra_no ? "No pagado (BC aún no ha dicho si la factura está liquidada)" : "No pagado (sin factura de compra)")
                   : liq.factura_compra_liquidacion === "abierta" ? "No pagado: factura de compra pendiente en BC" + (Number(liq.factura_compra_pendiente) ? " · quedan " + eur2(liq.factura_compra_pendiente) : "")
-                  : liq.factura_compra_liquidacion === "sin_pago" ? "No pagado: la factura está cerrada en BC pero sin ningún pago (p. ej. con un abono). Revísalo en BC."
+                  : liq.factura_compra_liquidacion === "abonada" ? "No pagado: la factura de compra está anulada con un abono en BC (falta la factura buena)."
+                  : liq.factura_compra_liquidacion === "sin_pago" ? "No pagado: la factura está cerrada en BC pero no se encuentra el pago. Revísalo en BC."
                   : "Financiado: la póliza liquidó la factura el " + fFecha(liq.factura_compra_fecha_liquidacion) + (liq.factura_compra_banco_liquidacion ? " (" + liq.factura_compra_banco_liquidacion + ")" : "") + ". Queda pagado con el abono total en Cetelem.")
                 : h("label", { style: { display: "flex", gap: "6px", alignItems: "center", fontSize: "13px", padding: "8px 0" } },
                   h("input", { type: "checkbox", "data-ventas-pagado": s.no, disabled: !puede, checked: !!actual.pagado, onChange: (e) => guardar({ pagado_manual: e.target.checked }, e.target.checked ? "Marcado como pagado." : "Desmarcado.") }),
