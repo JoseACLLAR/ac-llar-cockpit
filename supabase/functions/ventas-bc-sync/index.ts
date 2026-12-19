@@ -310,19 +310,35 @@ async function explorarProveedor(docs: unknown[]): Promise<Response> {
       if (!r.ok) return { error: `BC ${r.status}: ${t.slice(0, 300)}` };
       return JSON.parse(t);
     };
-    const servicio = await get(`${raiz}/`);
-    const paginas = (servicio.value ?? []).map((x: any) => x.name).filter((n: string) => /vend|prov|ledg|mov|detail|liq|pago|payment/i.test(n));
-    const filtro = nums.map((n) => `Document_No eq ${lit(n)}`).join(" or ");
     const salida: Record<string, unknown> = {};
+    const vals = async (url: string) => { const j = await get(url); return j.error ?? j.value; };
     for (const e of empresasConf()) {
       const odata = `${raiz}/Company(${encodeURIComponent(lit(e))})`;
       const r: Record<string, unknown> = {};
-      for (const pag of paginas.filter((n: string) => /ledg|mov/i.test(n)).slice(0, 8)) {
-        const j = await get(`${odata}/${pag}?$filter=${encodeURIComponent(filtro)}&$top=20`);
-        r[pag] = j.error ?? j.value;
+      // 1. Movimiento de proveedor de cada factura (abierto, pendiente, cerrado por…)
+      const fil = nums.map((n) => `Document_No eq ${lit(n)}`).join(" or ");
+      const fact = await vals(`${odata}/VendorLedgerEntries?$filter=${encodeURIComponent(fil)}`);
+      r.factura = fact;
+      if (!Array.isArray(fact) || !fact.length) { salida[e] = r; continue; }
+      // 2. Movimientos detallados de esos movimientos: las liquidaciones y con qué documento
+      const det: any[] = [];
+      for (const f of fact) {
+        const x = await vals(`${odata}/Movimientos_detallados_de_proveedor_Excel?$filter=${encodeURIComponent(`Vendor_Ledger_Entry_No eq ${Number(f.Entry_No)}`)}`);
+        if (Array.isArray(x)) det.push(...x); else det.push({ error: x });
+      }
+      r.detallados = det;
+      // 3. Documentos que liquidaron la factura (pagos): su movimiento de proveedor y sus asientos contables
+      const docsPago = [...new Set(det.filter((d) => d.Entry_Type === "Application" && d.Document_No && !nums.includes(d.Document_No)).map((d) => d.Document_No))].slice(0, 6) as string[];
+      const cerrados = fact.map((f: any) => f.Closed_by_Entry_No).filter((n: any) => Number(n) > 0);
+      if (cerrados.length) r.cerrado_por = await vals(`${odata}/VendorLedgerEntries?$filter=${encodeURIComponent(cerrados.map((n: any) => `Entry_No eq ${Number(n)}`).join(" or "))}`);
+      if (docsPago.length) {
+        const fp = docsPago.map((n) => `Document_No eq ${lit(n)}`).join(" or ");
+        r.pagos_proveedor = await vals(`${odata}/VendorLedgerEntries?$filter=${encodeURIComponent(fp)}`);
+        r.pagos_contabilidad = await vals(`${odata}/Movs_contabilidad?$filter=${encodeURIComponent(fp)}&$select=Entry_No,Posting_Date,Document_Type,Document_No,G_L_Account_No,G_L_Account_Name,Description,Amount,Bal_Account_Type,Bal_Account_No,Source_Code,Source_Type,Source_No,External_Document_No`);
       }
       salida[e] = r;
     }
+    const paginas: string[] = [];
     return Response.json({ ok: true, paginas, movimientos: salida });
   } catch (e) {
     return Response.json({ ok: false, error: e instanceof Error ? e.message : String(e) }, { status: 500 });
