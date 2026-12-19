@@ -3307,7 +3307,7 @@ grant execute on function
   to authenticated;
 
 -- ----------------------------------------------------------------------
--- 27. IEDMT QUE PAGA LIBERTY EN ALQUILER (18/12/2026). Detalle: sql/ventas_sandbox_43_iedmt_alquiler.sql
+-- 27. IEDMT QUE PAGA LIBERTY EN ALQUILER (18/12/2026). = script sandbox 43, parte 1
 -- ----------------------------------------------------------------------
 -- Precios de alquiler: IEDMT que paga Liberty y casilla «el comprador no paga IEDMT» (Jose 18/12/2026).
 -- · ventas_vehiculo_compra_origen: factura de compra ORIGINAL de cada vehículo (la del fabricante de la ACT de la que
@@ -3333,7 +3333,7 @@ revoke all on public.ventas_vehiculo_compra_origen from anon;
 grant select on public.ventas_vehiculo_compra_origen to authenticated;
 
 -- ----------------------------------------------------------------------
--- 28. PRECIOS Y COMISIONES DE ALQUILER (Jose 19/12/2026) = script sandbox 44
+-- 28. PRECIOS Y COMISIONES DE ALQUILER (Jose 19/12/2026) = script sandbox 43, parte 2
 -- ----------------------------------------------------------------------
 -- ---------------------------------------------------------------- 1. Parámetros
 create table if not exists public.ventas_parametro (
@@ -3667,14 +3667,13 @@ begin
   if precio_real is null then return jsonb_build_object('aplica', false, 'motivo', 'Sin precio de venta'); end if;
   -- Precio objetivo: el fijado (mes del compromiso) o, si aún no hay, el del mes del compromiso / hoy
   if o.precio_objetivo is not null then obj := o.precio_objetivo; obj_origen := 'fijado';
-  else obj := (public.ventas_alq_calculo(v, par, comp, tipo) ->> 'precio_sin_iva')::numeric; obj_origen := 'calculado';
+  else obj := (public.ventas_alq_calculo(v, par, trans, tipo) ->> 'precio_sin_iva')::numeric; obj_origen := 'calculado';
   end if;
   real_ := public.ventas_alq_calculo(v, par, trans, tipo, precio_real, trans);
   objc  := public.ventas_alq_calculo(v, par, trans, tipo, obj, trans);
   if not coalesce((real_ ->> 'ok')::boolean, false) then return jsonb_build_object('aplica', false, 'motivo', real_ ->> 'error'); end if;
   neto_r := (real_ ->> 'neto')::numeric; neto_o := (objc ->> 'neto')::numeric;
-  mes_b := case when tipo_tabla = 'particular' then (real_ ->> 'n')::int
-                else public.ventas_meses_naturales((v ->> 'entrada')::date, comp) end;
+  mes_b := (real_ ->> 'n')::int;   -- mes de la factura para los dos tipos (Jose 19/12/2026)
   select importe into tramo from public.ventas_comision_tramo
    where tipo_comprador = tipo_tabla and mes_desde <= mes_b and (mes_hasta is null or mes_hasta >= mes_b)
    order by mes_desde desc limit 1;
@@ -3741,8 +3740,9 @@ create policy "ventas_comision todas" on public.ventas_comision for select to au
   using ((select public.mi_rol()) = 'admin' or (select public.ventas_es_gestor()));
 
 -- ---------------------------------------------------------------- 6. Reglas en la oportunidad
--- · Al pasar a Compromiso (o Facturada/Ganada sin compromiso previo) con un vehículo de alquiler y sin precio
---   objetivo: se fija con el precio del mes del compromiso para su tipo de comprador.
+-- · En Compromiso, Facturada o Ganada con un vehículo de alquiler: precio objetivo = precio del cuadro del mes de la
+--   factura (real; si no, prevista; si no, compromiso; si no, hoy) para su tipo de comprador. Se recalcula en cada
+--   cambio mientras no lo haya fijado a mano un gestor (precio_objetivo_motivo).
 -- · Precio objetivo ya fijado: solo gestor o admin lo cambia, con motivo.
 -- · Exención confirmada: solo gestor o admin.  · Incentivo extraordinario: solo Dirección (ventas_fija_objetivos), con motivo.
 create or replace function public.ventas_oportunidad_precio_reglas()
@@ -3778,13 +3778,14 @@ begin
   if new.incentivo_extra is not null and new.incentivo_extra <> 0 and coalesce(trim(new.incentivo_extra_motivo), '') = '' then
     raise exception 'Indica el motivo del incentivo extraordinario';
   end if;
-  -- Fijar el precio objetivo al entrar en Compromiso / Facturada / Ganada
+  -- Precio objetivo = precio del mes de la factura (Compromiso / Facturada / Ganada), salvo fijado a mano por un gestor
   select * into f from public.ventas_fase where id = new.fase_id;
-  if new.precio_objetivo is null and new.vehiculo_bc_no is not null
+  if coalesce(trim(new.precio_objetivo_motivo), '') = '' and new.vehiculo_bc_no is not null
      and (f.clave in ('compromiso','facturada') or f.tipo = 'ganada') then
     v := public.ventas_alq_vehiculo(new.vehiculo_bc_no);
     if v is not null and coalesce((v ->> 'alquiler')::boolean, false) then
-      r := public.ventas_alq_calculo(v, public.ventas_param(), coalesce(new.fecha_compromiso, current_date),
+      r := public.ventas_alq_calculo(v, public.ventas_param(),
+                                     coalesce(new.fecha_real_factura, new.fecha_prevista_factura, new.fecha_compromiso, current_date),
                                      public.ventas_op_tipo_calculo(new.tipo_comprador, new.exencion_confirmada));
       if coalesce((r ->> 'ok')::boolean, false) then
         new.precio_objetivo := (r ->> 'precio_sin_iva')::numeric;
@@ -3868,13 +3869,13 @@ grant execute on function public.ventas_param(), public.ventas_cuadro_alquiler(t
 
 
 -- ----------------------------------------------------------------------
--- 29. COMISIÓN CON EL VEHÍCULO DE INTERÉS Y COMISIÓN POR MES EN EL CUADRO (Jose 19/12/2026) = script sandbox 45
+-- 29. COMISIÓN CON EL VEHÍCULO DE INTERÉS Y COMISIÓN POR MES EN EL CUADRO (Jose 19/12/2026) = script sandbox 43, parte 3
 -- ----------------------------------------------------------------------
 -- 1. Comisión con el vehículo candidato: si la oportunidad aún no tiene vehículo elegido (solo de interés), la
 --    comisión se simula con el que se está mirando (ventas_comision_simular con p_vehiculo).
 -- 2. Cuadro de precios con la comisión estimada de cada mes (al precio del cuadro: A + B, sin mejora), para ver en
 --    qué mes le conviene cerrar al comercial (prompt de comisiones, apartados 10 y 13).
--- Qué toca: funciones nuevas ventas_ y nueva versión de ventas_cuadro_alquiler (script 44, nuestra). Repetible.
+-- Qué toca: funciones nuevas ventas_ y nueva versión de ventas_cuadro_alquiler (parte 2, nuestra). Repetible.
 
 create or replace function public.ventas_comision_calc(p_op uuid, p_precio numeric, p_vehiculo text)
  returns jsonb language plpgsql stable security definer set search_path to 'public'
@@ -3900,15 +3901,14 @@ begin
   comp := coalesce(o.fecha_compromiso, current_date);
   precio_real := coalesce(p_precio, round(coalesce(o.importe_final, o.importe_compromiso, o.importe_previsto) / (1 + iva_t), 2));
   if o.precio_objetivo is not null then obj := o.precio_objetivo; obj_origen := 'fijado';
-  else obj := (public.ventas_alq_calculo(v, par, comp, tipo) ->> 'precio_sin_iva')::numeric; obj_origen := 'calculado';
+  else obj := (public.ventas_alq_calculo(v, par, trans, tipo) ->> 'precio_sin_iva')::numeric; obj_origen := 'calculado';
   end if;
   precio_real := coalesce(precio_real, obj);   -- sin precio todavía: se simula al precio objetivo
   real_ := public.ventas_alq_calculo(v, par, trans, tipo, precio_real, trans);
   objc  := public.ventas_alq_calculo(v, par, trans, tipo, obj, trans);
   if not coalesce((real_ ->> 'ok')::boolean, false) then return jsonb_build_object('aplica', false, 'motivo', real_ ->> 'error'); end if;
   neto_r := (real_ ->> 'neto')::numeric; neto_o := (objc ->> 'neto')::numeric;
-  mes_b := case when tipo_tabla = 'particular' then (real_ ->> 'n')::int
-                else public.ventas_meses_naturales((v ->> 'entrada')::date, comp) end;
+  mes_b := (real_ ->> 'n')::int;   -- mes de la factura para los dos tipos (Jose 19/12/2026)
   select importe into tramo from public.ventas_comision_tramo
    where tipo_comprador = tipo_tabla and mes_desde <= mes_b and (mes_hasta is null or mes_hasta >= mes_b)
    order by mes_desde desc limit 1;
@@ -3940,7 +3940,7 @@ begin
     'coeficientes', (select jsonb_agg(jsonb_build_object('desde', k.cumplimiento_desde, 'coef', k.coeficiente) order by k.cumplimiento_desde) from public.ventas_comision_coef k));
 end $$;
 
--- La versión del script 44 pasa a usar esta (mismo resultado cuando hay vehículo elegido)
+-- La versión de la parte 2 pasa a usar esta (mismo resultado cuando hay vehículo elegido)
 create or replace function public.ventas_comision_interna(p_op uuid, p_precio numeric default null)
  returns jsonb language sql stable security definer set search_path to 'public'
 as $$ select public.ventas_comision_calc(p_op, p_precio, null) $$;

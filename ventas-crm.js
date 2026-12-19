@@ -769,7 +769,7 @@
       leerSuave(sb().from("ventas_sync_estado").select("*")),                                       // script 31
       verRevisar ? leerSuave(sb().from("ventas_vehiculo_revisar").select("*").limit(500)) : null,  // script 31
     ]);
-    // Precio de lista de los de alquiler (particular, mes actual), calculado en la base de datos (script 44)
+    // Precio de lista de los de alquiler (particular, mes actual), calculado en la base de datos (script 43)
     const alqNos = stock.filter(esAlquiler).map((x) => x.no);
     const plAlq = alqNos.length ? await leerSuave(sb().rpc("ventas_precio_lista_alquiler", { p_nos: alqNos })) : null;
     const plPor = Object.fromEntries((plAlq || []).map((r) => [r.no, r]));
@@ -1040,7 +1040,7 @@
           : h("button", { type: "button", "data-ventas-pasar": r.no, onClick: () => setConf(r.no), style: btn(T) }, "Pasar a BC"))));
   }
 
-  // Precio de venta de los de ALQUILER y comisiones (Jose 19/12/2026, script 44): TODO el cálculo está en la base de
+  // Precio de venta de los de ALQUILER y comisiones (Jose 19/12/2026, script 43): TODO el cálculo está en la base de
   // datos (ventas_cuadro_alquiler, ventas_precio_lista_alquiler, ventas_comision_simular). Aquí solo se pide y se pinta.
   //   referencia = PVP BC sin IVA × 1,112 × (1 − 1 % × mes natural desde la entrada en HQ), una sola curva
   //   S = IEDMT de referencia = 11,2 % × mín(compra original, referencia); particular: 40 % de S al cumplir 2 años,
@@ -1085,7 +1085,7 @@
     useEffect(() => { const el = scRef.current; if (!el) return; const sp = el.querySelector("[data-ventas-mes-actual]"), td = sp && sp.closest("td"); if (td) el.scrollLeft = Math.max(0, td.offsetLeft - el.clientWidth / 2); }, [d, vistaLocal, detalle]);
     const vista = vistaLocal;
     const cambiarVista = (v) => { setVistaLocal(v); if (onTipo && v !== "comparativa") onTipo(v); };
-    if (err) return h(Aviso, { T, tipo: "error" }, "No se pudo calcular el cuadro: " + err + " (¿está ejecutado el script 44?)");
+    if (err) return h(Aviso, { T, tipo: "error" }, "No se pudo calcular el cuadro: " + err + " (¿está ejecutado el script 43?)");
     if (!d) return h("div", { style: { fontSize: "12.5px", color: T.inkSoft } }, "Calculando precios…");
     if (!d.ok) return h("div", { style: { fontSize: "12.5px", color: CH.rojo.fg } }, d.error || "No se puede calcular el precio.");
     const par = d.param || {}, v = d.vehiculo || {}, meses = d.meses || [];
@@ -1124,7 +1124,7 @@
         fila(P("IVA " + pct(par.iva)), (m) => eur(m[t].iva), { estilo: () => ({ color: T.inkSoft }) }),
         fila(P("Total, IVA incl."), (m) => h("b", null, eur(m[t].total))),
         fila(P("Neto Liberty"), (m) => eur(m[t].neto), { estilo: () => ({ color: T.inkSoft }) }),
-        // Comisión estimada del comercial si vende ese mes al precio del cuadro (A + B, sin mejora ni extra; script 45)
+        // Comisión estimada del comercial si vende ese mes al precio del cuadro (A + B, sin mejora ni extra; script 43)
         ...(meses.length && meses[0][t].comision !== undefined ? [fila(P("Comisión comercial estimada"), (m) => m[t].comision == null ? "—" : h("span", { style: { color: MARCA.principal, fontWeight: 700 } }, eur(m[t].comision)))] : []),
       ];
       if (detalle) res.push(fila(P("Neto − compra original"), (m) => m[t].dif_compra == null ? "—" : eur(m[t].dif_compra), { sub: true, estilo: () => ({ color: T.inkFaint }) }));
@@ -1188,8 +1188,8 @@
       h("div", { style: fila },
         h("span", { style: { fontWeight: 700, color: T.ink } }, "Precio objetivo:"),
         o.precio_objetivo != null
-          ? h("span", null, h("b", { style: { color: T.ink } }, eur(Number(o.precio_objetivo) * (1 + ivaT))), " IVA incl. (" + eur(o.precio_objetivo) + " sin IVA) · " + (o.precio_objetivo_mes ? "mes del compromiso " + mesCorto(o.precio_objetivo_mes) : "") + (o.precio_objetivo_motivo ? " · cambiado: " + o.precio_objetivo_motivo : ""))
-          : h("span", null, "se fija al pasar a Compromiso con el precio de ese mes (" + TIPO_COMPRADOR[tipoC].toLowerCase() + ")"),
+          ? h("span", null, h("b", { style: { color: T.ink } }, eur(Number(o.precio_objetivo) * (1 + ivaT))), " IVA incl. (" + eur(o.precio_objetivo) + " sin IVA) · " + (o.precio_objetivo_mes ? "precio de " + mesCorto(o.precio_objetivo_mes) + " (mes de la factura)" : "") + (o.precio_objetivo_motivo ? " · cambiado: " + o.precio_objetivo_motivo : ""))
+          : h("span", null, "se fija al pasar a Compromiso con el precio del mes de la factura prevista (" + TIPO_COMPRADOR[tipoC].toLowerCase() + "); al facturar se ajusta al mes real"),
         o.precio_objetivo != null && esGestor && !ed ? h("button", { type: "button", "data-ventas-objetivo-cambiar": "1", onClick: () => setEd({ valor: String(Math.round(Number(o.precio_objetivo) * (1 + ivaT))), motivo: "" }), style: { ...btn(T), padding: "1px 8px", fontSize: "12px" } }, "Cambiar") : null),
       ed ? h("div", { style: { ...fila, background: T.bgAlt, borderRadius: "8px", padding: "4px 8px" } },
         "Nuevo objetivo IVA incl. (€)", h("input", { type: "number", "data-ventas-objetivo-valor": "1", value: ed.valor, onChange: (e) => setEd({ ...ed, valor: e.target.value }), style: inpS }),
@@ -1251,7 +1251,7 @@
           : h("div", { style: { maxWidth: "460px" } },
             x.vehiculo_candidato ? h("div", { style: { color: CH.ambar.fg, marginBottom: "4px" } }, "Simulada con " + (nv || "el vehículo de interés") + ": aún no está elegido en la oportunidad.") : null,
             linea("Tipo de comprador", x.tipo_comprador === "particular" ? "Particular" : x.tipo_comprador === "exento" ? "Comprador exento" : "Exento sin confirmar"),
-            linea("Mes de venta (incentivo)", x.mes_venta + (x.mes_incentivo !== x.mes_venta ? " (incentivo: mes " + x.mes_incentivo + " del compromiso)" : "")),
+            linea("Mes de la factura (incentivo)", x.mes_venta),
             linea("Precio objetivo sin IVA" + (x.precio_objetivo_origen === "calculado" ? " (aún sin fijar)" : ""), eur2(x.precio_objetivo)),
             linea("Precio real sin IVA" + (sim ? " (simulado)" : ""), eur2(x.precio_real)),
             linea("IEDMT efectivo (" + fFecha(x.transmision) + ")", eur2(x.iedmt_efectivo)),
@@ -1739,7 +1739,7 @@
           q(sb().from("ventas_parametro_historial").select("*").order("fecha", { ascending: false }).limit(60)),
         ]);
         setPar(p || []); setTramos(t || []); setCoefs(c || []); setComis(k || []); setHist(hh || []); setBor({});
-      } catch (e) { setErr(errTxt(e) + " (¿están ejecutados los scripts 44 y 45?)"); }
+      } catch (e) { setErr(errTxt(e) + " (¿están ejecutado el script 43?)"); }
     }
     useEffect(() => { cargar(); }, []);
     const num = (s) => { const n = Number(String(s).replace(",", ".")); return s === "" || s == null || isNaN(n) ? null : n; };
@@ -1866,7 +1866,7 @@
               td(h("span", null, celdaEd("p:" + k, verPar(k, pIdx[k].valor)), esPct(k) ? " %" : k.includes("mes") ? " meses" : ""), "right")))))))),
         h("div", { style: { fontSize: "11.5px", color: T.inkFaint, marginTop: "6px" } }, "IEDMT efectivo de alquiler = " + pctTxt(Number((pIdx.iedmt_tipo || {}).valor) * (1 - Number((pIdx.iedmt_reduccion || {}).valor))) + " (tipo × (1 − reducción)).")),
       bloque("B · Incentivo por mes de venta",
-        h("div", { style: { fontSize: "12px", color: T.inkSoft, marginBottom: "6px" } }, "Mes que cuenta: particular, el de la transmisión; comprador exento, el del compromiso. Se multiplica por el coeficiente de cumplimiento."),
+        h("div", { style: { fontSize: "12px", color: T.inkSoft, marginBottom: "6px" } }, "Mes que cuenta: el de la factura, para los dos tipos de comprador. Se multiplica por el coeficiente de cumplimiento."),
         h("div", { style: { display: "flex", gap: "16px", flexWrap: "wrap" } }, tablaTramos("particular"), tablaTramos("exento"))),
       bloque("Coeficiente de cumplimiento (neto real / neto objetivo)",
         h("table", { style: { borderCollapse: "collapse" } },
@@ -2266,7 +2266,7 @@
     "vehiculo_bc_no", "fecha_compromiso", "importe_compromiso", "importe_senal", "factura_bc_no", "fecha_entrega", "fecha_perdida", "motivo_perdida_id",
     // IEDMT de alquiler (Jose 18/12/2026, script 43): casilla «no paga» y el IEDMT que pagaría Liberty con el precio elegido
     "iedmt_no_paga", "iedmt_liberty", "iedmt_mes",
-    // Precios y comisiones de alquiler (Jose 19/12/2026, script 44). La exención la confirma un gestor (lo comprueba la BD).
+    // Precios y comisiones de alquiler (Jose 19/12/2026, script 43). La exención la confirma un gestor (lo comprueba la BD).
     "tipo_comprador", "exencion_confirmada", "alquiler_puente"];
   const CAMPOS_FICHA = ["tipo_cliente", "nombre", "persona_contacto", "telefono", "telefono2", "email", "nif", "localidad", "provincia", "cp", "cliente_anterior", "preferencia_contacto"]; // ventas_ficha.observaciones: sin uso en pantalla (decisión de Jose 09/12)
   const NUM = ["presupuesto_cliente", "importe_previsto", "importe_compromiso", "importe_final", "importe_senal", "iedmt_liberty"];
@@ -2317,7 +2317,7 @@
     const [precioPreg, setPrecioPreg] = useState(null); // { nv, precio, txt }: precio pendiente de confirmar (Jose 15/12/2026)
     const [verVehPrecio, setVerVehPrecio] = useState(false); // ventana del vehículo con el cuadro de precios
     const [datosVeh, setDatosVeh] = useState({});            // datos de precio de vehículos que no están en la lista de stock
-    const [cuadroOp, setCuadroOp] = useState({});            // cuadro de precios de alquiler de cada vehículo (script 44)
+    const [cuadroOp, setCuadroOp] = useState({});            // cuadro de precios de alquiler de cada vehículo (script 43)
     const [precioDet, setPrecioDet] = useState(null);        // detalle del mes elegido con «Usar» / «Traer precio» (se guarda en precio_detalle)
     const [op, setOp] = useState({});
     const [fi, setFi] = useState({});
