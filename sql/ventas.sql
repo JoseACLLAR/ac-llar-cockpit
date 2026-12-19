@@ -4894,3 +4894,131 @@ end $$;
 -- ---------------------------------------------------------------- 5. Permisos de ejecución (nunca anon)
 revoke execute on function public.ventas_comision_venta_formula(jsonb, text, numeric, numeric, numeric, int, numeric, jsonb, numeric, numeric),
   public.ventas_comision_venta_calc(uuid, numeric, text), public.ventas_comision_calc(uuid, numeric, text) from public, anon;
+
+
+-- ======================================================================
+-- 35. «PAGADO» AUTOMÁTICO DE LOS NUEVOS DESDE BC (20/12/2026)
+--     Script sandbox: sql/ventas_sandbox_49_pagado_bc.sql
+-- ======================================================================
+-- «Pagado» automático de los NUEVOS desde BC (Jose 19-20/12/2026). Sustituye al «pagado manual» en los nuevos.
+--   La carga diaria lee de BC (solo GET) los movimientos de proveedor de cada factura de compra de autocaravana:
+--   si está abierta, cuánto queda; si está liquidada, con qué pagos y desde qué banco / cuenta contable.
+--   · Liquidada por BANCO (p. ej. B060, cuenta 572…)          → pagado, con la fecha del pago.
+--   · Liquidada por PÓLIZA (cuenta 520… «Deuda Pólizas», B140) → financiado: la deuda pasa a Cetelem y solo queda
+--     pagado con el abono total del extracto de Cetelem (aunque el extracto aún no esté cargado).
+--   · Mezcla de los dos → «mixta»: cuenta como póliza (no pagado) hasta el abono total.
+--   El «pagado manual» deja de contar para los nuevos (sigue para gestión de venta y altas manuales).
+-- Qué toca: columnas nuevas en ventas_bc_factura_compra (tabla de este CRM), función nueva de carga (solo service_role),
+-- nueva versión de la vista ventas_vehiculo_datos (mismas columnas + 3 al final). Nada del cockpit. Repetible.
+
+-- ---------------------------------------------------------------- 1. Columnas de la liquidación
+alter table public.ventas_bc_factura_compra add column if not exists liquidacion_tipo text;      -- abierta | banco | poliza | mixta
+alter table public.ventas_bc_factura_compra add column if not exists fecha_liquidacion date;
+alter table public.ventas_bc_factura_compra add column if not exists liquidacion_banco text;     -- banco(s) del pago, p. ej. B060
+alter table public.ventas_bc_factura_compra add column if not exists liquidacion_detalle jsonb;  -- pagos: documento, fecha, importe, banco, cuenta
+alter table public.ventas_bc_factura_compra add column if not exists liquidacion_leida_at timestamptz;
+
+-- ---------------------------------------------------------------- 2. Carga desde la Edge Function (solo service_role)
+-- p_filas: [{empresa, factura_no, abierta, pendiente, pagos: [{documento, fecha, importe, banco, cuenta}]}]
+create or replace function public.ventas_bc_sync_liquidaciones(p_filas jsonb)
+ returns jsonb language plpgsql security definer set search_path to 'public'
+as $$
+declare e jsonb; tipo text; n_banco int := 0; n_poliza int := 0; n_abierta int := 0; n_mixta int := 0; n int;
+        pol int; ban int;
+begin
+  for e in select * from jsonb_array_elements(coalesce(p_filas, '[]'::jsonb)) loop
+    if coalesce((e ->> 'abierta')::boolean, true) then
+      tipo := 'abierta';
+    else
+      -- Póliza = cuenta contable del pago que empieza por 520 («Deuda Pólizas Crédito Dispuesto»)
+      select count(*) filter (where coalesce(x ->> 'cuenta', '') like '520%'), count(*) filter (where coalesce(x ->> 'cuenta', '') not like '520%')
+        into pol, ban from jsonb_array_elements(coalesce(e -> 'pagos', '[]'::jsonb)) x;
+      tipo := case when pol > 0 and ban > 0 then 'mixta' when pol > 0 then 'poliza' when ban > 0 then 'banco' else 'banco' end;
+    end if;
+    update public.ventas_bc_factura_compra f
+       set liquidacion_tipo = tipo,
+           pendiente = case when tipo = 'abierta' then nullif(e ->> 'pendiente', '')::numeric else 0 end,
+           fecha_liquidacion = case when tipo = 'abierta' then null
+                                    else (select max((x ->> 'fecha')::date) from jsonb_array_elements(coalesce(e -> 'pagos', '[]'::jsonb)) x) end,
+           liquidacion_banco = case when tipo = 'abierta' then null
+                                    else (select string_agg(distinct x ->> 'banco', ', ') from jsonb_array_elements(coalesce(e -> 'pagos', '[]'::jsonb)) x) end,
+           liquidacion_detalle = case when tipo = 'abierta' then null else e -> 'pagos' end,
+           liquidacion_leida_at = now()
+     where f.empresa = e ->> 'empresa' and f.factura_no = e ->> 'factura_no';
+    get diagnostics n = row_count;
+    if n > 0 then
+      if tipo = 'abierta' then n_abierta := n_abierta + 1; elsif tipo = 'banco' then n_banco := n_banco + 1;
+      elsif tipo = 'poliza' then n_poliza := n_poliza + 1; else n_mixta := n_mixta + 1; end if;
+    end if;
+  end loop;
+  return jsonb_build_object('abiertas', n_abierta, 'banco', n_banco, 'poliza', n_poliza, 'mixta', n_mixta);
+end $$;
+revoke all on function public.ventas_bc_sync_liquidaciones(jsonb) from public, anon, authenticated;
+grant execute on function public.ventas_bc_sync_liquidaciones(jsonb) to service_role;
+
+-- ---------------------------------------------------------------- 3. Vista de datos del vehículo: «pagado» de los nuevos
+create or replace view public.ventas_vehiculo_datos with (security_invoker = true) as
+with cet as (
+  select bastidor_norm,
+         round(sum(intereses), 2)                                       as intereses,
+         min(inicio) filter (where intereses > 0)                       as primer_interes,
+         max(fin) filter (where intereses > 0)                          as ultimo_interes,
+         min(inicio) filter (where motivo ilike 'abono total%')         as fecha_abono_total,
+         min(fecha_financiacion)                                        as fecha_financiacion
+    from public.ventas_cetelem_movimiento
+   where bastidor_norm is not null
+   group by bastidor_norm)
+select b.no,
+       coalesce(p.marca, v.marca) as marca, coalesce(p.modelo, v.modelo) as modelo, coalesce(p.tipo, v.tipo) as tipo,
+       coalesce(p.carroceria, v.carroceria) as carroceria, coalesce(p.distribucion, v.distribucion) as distribucion,
+       coalesce(p.motor, v.motor) as motor, coalesce(p.chasis, v.chasis) as chasis, coalesce(p.bastidor, v.bastidor) as bastidor,
+       coalesce(p.matricula, v.matricula) as matricula, coalesce(p.codigo_ac, v.codigo_ac) as codigo_ac,
+       p.no is not null as en_bc, p.inventario, p.precio_venta, p.primera_vez,
+       v.fecha_stock as fecha_stock_manual,
+       -- Alquiler: la entrada es la puesta en alquiler de HQ (Jose 11/12 y 13/12/2026)
+       coalesce(v.fecha_stock,
+                case when lower(coalesce(p.tipo, v.tipo, '')) = 'alquiler' then hq.fecha_entrada end,
+                fc.fecha, cet.fecha_financiacion, p.primera_vez) as fecha_stock,
+       -- Ocasión: siempre pagado, porque entra a cambio de una venta nuestra (Jose 13/12/2026)
+       -- Nuevos (Jose 19/12/2026): pagado = abono total en Cetelem, o factura de compra liquidada en BC por BANCO
+       -- (si la liquida una póliza, la deuda pasa a Cetelem: financiado). Sin «pagado manual» para los nuevos.
+       lower(coalesce(p.tipo, v.tipo, '')) in ('ocasión','ocasion')
+         or (coalesce(v.pagado_manual, false) and lower(coalesce(p.tipo, v.tipo, '')) <> 'nuevo')
+         or cet.fecha_abono_total is not null
+         or (fc.liquidacion_tipo = 'banco' and cet.bastidor_norm is null) as pagado,
+       case when lower(coalesce(p.tipo, v.tipo, '')) in ('ocasión','ocasion') then 'ocasion'
+            when cet.fecha_abono_total is not null then 'cetelem'
+            when fc.liquidacion_tipo = 'banco' and cet.bastidor_norm is null then 'bc_banco'
+            when coalesce(v.pagado_manual, false) and lower(coalesce(p.tipo, v.tipo, '')) <> 'nuevo' then 'manual' end as pagado_origen,
+       coalesce(cet.fecha_abono_total,
+                case when fc.liquidacion_tipo = 'banco' and cet.bastidor_norm is null then fc.fecha_liquidacion end,
+                case when lower(coalesce(p.tipo, v.tipo, '')) <> 'nuevo' then v.pagado_at::date end) as fecha_pagado,
+       v.nota,
+       coalesce(fc.factura_no, fc.no) as factura_compra_no, fc.fecha as factura_compra_fecha, fc.vencimiento as factura_compra_vencimiento,
+       fc.pendiente as factura_compra_pendiente,
+       cet.bastidor_norm is not null as en_cetelem, cet.fecha_financiacion, cet.primer_interes, cet.ultimo_interes,
+       cet.fecha_abono_total, coalesce(cet.intereses, 0) as intereses_cetelem,
+       hq.codigo as hq_codigo, hq.estatus as hq_estatus, hq.fecha_entrada as hq_fecha_entrada,
+       (hq.fecha_entrada + interval '23 months')::date as alquiler_optimo,
+       (hq.fecha_entrada + interval '24 months')::date as alquiler_limite,
+       -- Liquidación de la factura de compra en BC (script 49)
+       fc.liquidacion_tipo as factura_compra_liquidacion, fc.fecha_liquidacion as factura_compra_fecha_liquidacion,
+       fc.liquidacion_banco as factura_compra_banco_liquidacion
+  from (select no from public.ventas_producto union select vehiculo_bc_no from public.ventas_vehiculo) b
+  left join public.ventas_producto p on p.no = b.no
+  left join public.ventas_vehiculo v on v.vehiculo_bc_no = b.no
+  left join lateral (
+    select f.* from public.ventas_bc_factura_compra f
+     where f.vehiculo_bc_no = b.no
+        or (coalesce(p.bastidor, v.bastidor) is not null
+            and public.ventas_norm(f.bastidor) = public.ventas_norm(coalesce(p.bastidor, v.bastidor)))
+     order by f.interempresa, f.fecha desc nulls last limit 1) fc on true   -- primero la del fabricante, no la interna entre empresas
+  left join cet on cet.bastidor_norm = public.ventas_norm(coalesce(p.bastidor, v.bastidor))
+  left join lateral (
+    select h.* from public.ventas_hq_vehiculo h
+     where (coalesce(p.codigo_ac, v.codigo_ac) is not null and h.codigo = coalesce(p.codigo_ac, v.codigo_ac))
+        or (coalesce(p.bastidor, v.bastidor) is not null
+            and public.ventas_norm(h.bastidor) = public.ventas_norm(coalesce(p.bastidor, v.bastidor)))
+        or (coalesce(p.matricula, v.matricula) is not null
+            and public.ventas_norm(h.matricula) = public.ventas_norm(coalesce(p.matricula, v.matricula)))
+     limit 1) hq on true;

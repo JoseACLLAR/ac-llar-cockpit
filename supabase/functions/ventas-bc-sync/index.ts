@@ -209,6 +209,56 @@ async function sincronizarCompras(sb: any, tk: string, empresas: string[], carav
   return { ok: true, filtro, ...data };
 }
 
+// «Pagado» automático de los nuevos (Jose 19-20/12/2026, script 49). Solo GET. Para cada factura de compra de
+// autocaravana aún sin liquidar (o sin leer), mira su movimiento de proveedor (VendorLedgerEntries: abierto y
+// pendiente); si está cerrado, los movimientos detallados de tipo «Application» dicen qué pagos la liquidaron, y los
+// asientos contables de cada pago dicen desde qué banco y qué cuenta (572… banco, 520… póliza Cetelem).
+async function sincronizarLiquidaciones(sb: any, tk: string, empresas: string[]) {
+  const raiz = `https://api.businesscentral.dynamics.com/v2.0/${env("VENTAS_BC_TENANT_ID")}/${env("VENTAS_BC_ENTORNO")}/ODataV4`;
+  const { data: pend, error: e0 } = await sb.from("ventas_bc_factura_compra").select("empresa, factura_no")
+    .eq("interempresa", false).not("factura_no", "is", null).or("liquidacion_tipo.is.null,liquidacion_tipo.eq.abierta");
+  if (e0) throw new Error(`Base de datos (facturas a revisar): ${e0.message}`);
+  const filas: any[] = [];
+  const trozos = <T,>(xs: T[], n: number) => { const r: T[][] = []; for (let i = 0; i < xs.length; i += n) r.push(xs.slice(i, i + n)); return r; };
+  for (const e of empresas) {
+    const odata = `${raiz}/Company(${encodeURIComponent(lit(e))})`;
+    const nums = [...new Set((pend ?? []).filter((x: any) => x.empresa === e).map((x: any) => x.factura_no as string))];
+    for (const grupo of trozos(nums, 15)) {
+      const movs = await leerTodo(`${odata}/VendorLedgerEntries?$filter=${encodeURIComponent(grupo.map((n) => `Document_No eq ${lit(n)}`).join(" or "))}` +
+        `&$select=Entry_No,Document_No,Document_Type,Vendor_No,Open,Remaining_Amount,Amount`, tk);
+      const facts = movs.filter((m) => m.Document_Type === "Invoice");
+      const cerradas = facts.filter((m) => m.Open === false);
+      // Liquidaciones (Application) de las cerradas
+      const apps: any[] = [];
+      for (const g2 of trozos(cerradas, 15)) {
+        const det = await leerTodo(`${odata}/Movimientos_detallados_de_proveedor_Excel?$filter=${encodeURIComponent(g2.map((m) => `Vendor_Ledger_Entry_No eq ${Number(m.Entry_No)}`).join(" or "))}` +
+          `&$select=Entry_Type,Document_Type,Document_No,Posting_Date,Amount,Vendor_Ledger_Entry_No,Unapplied`, tk);
+        apps.push(...det.filter((d) => d.Entry_Type === "Application" && !d.Unapplied && !grupo.includes(d.Document_No)));
+      }
+      // Asientos contables de los pagos: la línea del pago a ese proveedor trae el banco (Source_No) y la cuenta
+      const asientos: Record<string, any[]> = {};
+      for (const g3 of trozos([...new Set(apps.map((a) => a.Document_No as string))], 10)) {
+        const gl = await leerTodo(`${odata}/Movs_contabilidad?$filter=${encodeURIComponent(g3.map((n) => `Document_No eq ${lit(n)}`).join(" or "))}` +
+          `&$select=Document_No,Posting_Date,Amount,G_L_Account_No,Bal_Account_Type,Bal_Account_No,Source_Type,Source_No`, tk);
+        for (const a of gl) (asientos[a.Document_No] ??= []).push(a);
+      }
+      for (const f of facts) {
+        if (f.Open !== false) { filas.push({ empresa: e, factura_no: f.Document_No, abierta: true, pendiente: Math.abs(Number(f.Remaining_Amount ?? 0)) }); continue; }
+        const pagos = apps.filter((a) => Number(a.Vendor_Ledger_Entry_No) === Number(f.Entry_No)).map((a) => {
+          const cands = (asientos[a.Document_No] ?? []).filter((g) => g.Bal_Account_Type === "Vendor" && g.Bal_Account_No === f.Vendor_No && g.Source_Type === "Bank Account");
+          const exacta = cands.find((g) => g.Posting_Date === a.Posting_Date && Math.abs(Math.abs(Number(g.Amount)) - Math.abs(Number(a.Amount))) < 0.01)
+            ?? cands.find((g) => g.Posting_Date === a.Posting_Date) ?? cands[0];
+          return { documento: a.Document_No, fecha: a.Posting_Date, importe: Math.abs(Number(a.Amount)), banco: exacta?.Source_No ?? null, cuenta: exacta?.G_L_Account_No ?? null };
+        });
+        filas.push({ empresa: e, factura_no: f.Document_No, abierta: false, pendiente: 0, pagos });
+      }
+    }
+  }
+  const { data, error } = await sb.rpc("ventas_bc_sync_liquidaciones", { p_filas: filas });
+  if (error) throw new Error(`Base de datos (liquidaciones): ${error.message}`);
+  return { ok: true, revisadas: filas.length, ...data };
+}
+
 function primerImporte(...v: unknown[]): number | null {
   for (const x of v) { const n = Number(x); if (x != null && isFinite(n) && n !== 0) return n; }
   return null;
@@ -488,6 +538,15 @@ async function cargaCompleta(sb: any, cuerpo: any): Promise<Response> {
       await sb.rpc("ventas_sync_error", { p_clave: "bc_compras", p_error: msg });
       compras = { ok: false, error: msg };
     }
+    // 5 bis. Liquidación de esas facturas de compra en BC: pagado por banco o financiado por póliza (script 49).
+    let liquidaciones: unknown;
+    try {
+      liquidaciones = await sincronizarLiquidaciones(sb, tk, empresas);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      await sb.rpc("ventas_sync_error", { p_clave: "bc_compras", p_error: "Liquidaciones: " + msg });
+      liquidaciones = { ok: false, error: msg };
+    }
     // 6. Facturas de venta registradas de las autocaravanas (para cerrar la fase Facturada). Un fallo aquí no deshace nada.
     let ventas: unknown;
     try {
@@ -515,7 +574,7 @@ async function cargaCompleta(sb: any, cuerpo: any): Promise<Response> {
       await sb.rpc("ventas_sync_error", { p_clave: "hq_flota", p_error: msg });
       hq = { ok: false, error: msg };
     }
-    return Response.json({ ok: true, empresas, leidos_bc: productos.length, originales_act: { ...diagOrig, nuevos: diagOrig.nuevos.slice(0, 20) }, con_salida: conSalida.size, resultado: data, compras, ventas, documentos, hq });
+    return Response.json({ ok: true, empresas, leidos_bc: productos.length, originales_act: { ...diagOrig, nuevos: diagOrig.nuevos.slice(0, 20) }, con_salida: conSalida.size, resultado: data, compras, liquidaciones, ventas, documentos, hq });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     await sb.rpc("ventas_sync_error", { p_clave: "bc_productos", p_error: msg });
