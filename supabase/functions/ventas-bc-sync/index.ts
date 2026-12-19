@@ -291,8 +291,43 @@ Deno.serve(async (req) => {
   }
   const sb = createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"), { auth: { persistSession: false } });
   const cuerpo = await req.json().catch(() => ({}));
+  if (Array.isArray(cuerpo?.explorar_proveedor)) return await explorarProveedor(cuerpo.explorar_proveedor);
   return await cargaCompleta(sb, cuerpo);
 });
+
+// EXPLORACIÓN (Jose 19/12/2026, para el «pagado» automático): con x-guard y {"explorar_proveedor":["FC25-0067", ...]}
+// devuelve qué páginas OData de proveedor hay publicadas y los movimientos de proveedor de esas facturas de compra
+// (liquidación, pendiente, fechas). Solo GET, no guarda nada. Máximo 5 facturas.
+async function explorarProveedor(docs: unknown[]): Promise<Response> {
+  const nums = docs.filter((d) => typeof d === "string" && /^[A-Za-z0-9._\-\/]{1,30}$/.test(d as string)).slice(0, 5) as string[];
+  if (!nums.length) return Response.json({ ok: false, error: "Indica nº de factura de compra" }, { status: 400 });
+  try {
+    const tk = await token();
+    const raiz = `https://api.businesscentral.dynamics.com/v2.0/${env("VENTAS_BC_TENANT_ID")}/${env("VENTAS_BC_ENTORNO")}/ODataV4`;
+    const get = async (url: string) => {
+      const r = await fetch(url, { method: "GET", headers: { Authorization: `Bearer ${tk}`, Accept: "application/json" } });
+      const t = await r.text();
+      if (!r.ok) return { error: `BC ${r.status}: ${t.slice(0, 300)}` };
+      return JSON.parse(t);
+    };
+    const servicio = await get(`${raiz}/`);
+    const paginas = (servicio.value ?? []).map((x: any) => x.name).filter((n: string) => /vend|prov|ledg|mov|detail|liq|pago|payment/i.test(n));
+    const filtro = nums.map((n) => `Document_No eq ${lit(n)}`).join(" or ");
+    const salida: Record<string, unknown> = {};
+    for (const e of empresasConf()) {
+      const odata = `${raiz}/Company(${encodeURIComponent(lit(e))})`;
+      const r: Record<string, unknown> = {};
+      for (const pag of paginas.filter((n: string) => /ledg|mov/i.test(n)).slice(0, 8)) {
+        const j = await get(`${odata}/${pag}?$filter=${encodeURIComponent(filtro)}&$top=20`);
+        r[pag] = j.error ?? j.value;
+      }
+      salida[e] = r;
+    }
+    return Response.json({ ok: true, paginas, movimientos: salida });
+  } catch (e) {
+    return Response.json({ ok: false, error: e instanceof Error ? e.message : String(e) }, { status: 500 });
+  }
+}
 
 // Carga normal (la diaria con x-guard, o el botón «Actualizar vehículos» de admin/gestores).
 async function cargaCompleta(sb: any, cuerpo: any): Promise<Response> {
