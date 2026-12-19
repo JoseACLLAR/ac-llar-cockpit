@@ -121,9 +121,11 @@ select b.no,
   left join lateral (
     select f.* from public.ventas_bc_factura_compra f
      where f.vehiculo_bc_no = b.no
-        or (coalesce(p.bastidor, v.bastidor) is not null
+        -- Por bastidor solo si NO es nuevo (alquiler: la factura es de la ACT original). Un nuevo solo tiene la suya:
+        -- en BC hay bastidores repetidos entre unidades (Jose 20/12/2026: ACT27RTKR267TL02 cogía la factura de otra).
+        or (lower(coalesce(p.tipo, v.tipo, '')) <> 'nuevo' and coalesce(p.bastidor, v.bastidor) is not null
             and public.ventas_norm(f.bastidor) = public.ventas_norm(coalesce(p.bastidor, v.bastidor)))
-     order by f.interempresa, f.fecha desc nulls last limit 1) fc on true   -- primero la del fabricante, no la interna entre empresas
+     order by (f.vehiculo_bc_no = b.no) desc, f.interempresa, f.fecha desc nulls last limit 1) fc on true   -- la suya; luego la del fabricante
   left join cet on cet.bastidor_norm = public.ventas_norm(coalesce(p.bastidor, v.bastidor))
   left join lateral (
     select h.* from public.ventas_hq_vehiculo h
