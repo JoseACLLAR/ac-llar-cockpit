@@ -1496,17 +1496,18 @@
             x.hq_fecha_entrada ? fila("Alquiler: entrada en HQ", fFecha(x.hq_fecha_entrada) + " · óptimo " + fFecha(x.alquiler_optimo) + " · límite " + fFecha(x.alquiler_limite)) : null),
           bloque("Coste",
             fila("Coste unitario (BC)", x.coste_unitario != null && Number(x.coste_unitario) ? eur(x.coste_unitario) : null),
-            fila("Último coste directo", x.ultimo_coste_directo != null && Number(x.ultimo_coste_directo) ? eur(x.ultimo_coste_directo) : null),
-            // Margen teórico (Jose 20/12/2026): PVP de BC sin IVA − coste unitario; % sobre el PVP (= «% beneficio» de BC)
-            tipoV !== "alquiler" && Number(x.precio_venta) && Number(x.coste_unitario)
-              ? fila("Margen teórico", eur2(Number(x.precio_venta) - Number(x.coste_unitario)) + " · " + (Math.round((Number(x.precio_venta) - Number(x.coste_unitario)) / Number(x.precio_venta) * 1000) / 10).toLocaleString("es-ES") + " % sobre el PVP")
-              : null,
+            // Jose 20/12/2026: coste unitario + intereses de Cetelem acumulados; margen = PVP de BC sin IVA − los dos costes;
+            // % de beneficio sobre el precio de venta
+            Number(x.intereses_cetelem) ? fila("Intereses acumulados", eur2(x.intereses_cetelem) + (x.primer_interes ? " · del " + fFecha(x.primer_interes) + " al " + fFecha(x.ultimo_interes) : "")) : null,
+            tipoV !== "alquiler" && Number(x.precio_venta) && x.coste_unitario != null ? (() => {
+              const pv = Number(x.precio_venta), mg = pv - Number(x.coste_unitario || 0) - Number(x.intereses_cetelem || 0);
+              return h(React.Fragment, null, fila("Margen", eur2(mg)), fila("% beneficio", (Math.round(mg / pv * 1000) / 10).toLocaleString("es-ES") + " % sobre el precio de venta"));
+            })() : null,
             fila("Factura de compra", x.factura_compra_no ? x.factura_compra_no + " · " + fFecha(x.factura_compra_fecha) : null, true),
             fila("Vencimiento factura", x.factura_compra_vencimiento ? fFecha(x.factura_compra_vencimiento) : null),
             fila("Entrada en stock", actual.fecha_stock ? fFecha(actual.fecha_stock) : null),
             fila("Pagado", pagadoTxt),
             esNuevoV ? fila("Cetelem", x.en_cetelem ? "Financiado el " + fFecha(x.fecha_financiacion) : "No está en los extractos") : null,
-            x.en_cetelem ? fila("Intereses acumulados", eur2(x.intereses_cetelem) + (x.primer_interes ? " · del " + fFecha(x.primer_interes) + " al " + fFecha(x.ultimo_interes) : "")) : null,
             x.en_cetelem ? fila("Abono total", x.fecha_abono_total ? fFecha(x.fecha_abono_total) : "Todavía no") : null,
             x.fecha_limite_pago ? fila("Último día para pagar", fFecha(x.fecha_limite_pago) + " (factura de compra + 1 año)") : null),
           /nuevo/i.test(String(x.tipo || "")) ? h(VencimientoVeh, { ctx, no: s.no }) : null),
