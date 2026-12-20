@@ -1456,7 +1456,7 @@
           /nuevo/i.test(String(x.tipo || "")) ? h(VencimientoVeh, { ctx, no: s.no }) : null),
         h("div", { style: { ...caja(T), background: T.bgAlt, display: "flex", flexDirection: "column", gap: "8px" } },
           h("div", { style: { fontSize: "11px", fontWeight: 800, color: T.inkSoft, textTransform: "uppercase" } }, "Entrada en stock y pagado"),
-          h("div", { style: { fontSize: "12px", color: T.inkSoft } }, "Entrada en stock: por defecto la de la factura de compra de BC (o la financiación de Cetelem, o el día que llegó a la copia); se puede corregir. Pagado: los de ocasión, siempre; los nuevos, solos: con el «Abono Total» de Cetelem o con la factura de compra liquidada por banco en BC (si la liquida la póliza, queda financiado hasta el abono total). Los demás, a mano."),
+          h("div", { style: { fontSize: "12px", color: T.inkSoft } }, "Entrada en stock: por defecto la de la factura de compra de BC (o la financiación de Cetelem, o el día que llegó a la copia); se puede corregir. Pagado: los de ocasión, siempre; los nuevos, solos: con el «Abono Total» de Cetelem, con la factura de compra liquidada por banco en BC o al vencer su confirming (si la liquida la póliza, queda financiado hasta el abono total). Los demás, a mano."),
           err ? h(Aviso, { T, tipo: "error" }, err) : null, ok ? h(Aviso, { T }, ok) : null,
           h("div", { style: { display: "flex", gap: "12px", alignItems: "flex-end", flexWrap: "wrap" } },
             h("div", { style: { width: "190px" } }, h(Lbl, { T }, "Entrada en stock"),
@@ -1466,10 +1466,12 @@
             h("div", { style: { minWidth: "200px" } }, h(Lbl, { T }, "Pagado"),
               actual.pagado_origen === "ocasion" ? h("div", { "data-ventas-pagado-ocasion": "1", style: { fontSize: "13px", padding: "8px 0" } }, "✔ Ocasión: siempre pagado (entra a cambio de una venta nuestra)")
               : actual.pagado_origen === "cetelem" ? h("div", { style: { fontSize: "13px", padding: "8px 0" } }, "✔ Abono total en Cetelem el " + fFecha(actual.fecha_pagado))
+              : actual.pagado_origen === "bc_confirming" ? h("div", { "data-ventas-pagado-bc": "confirming", style: { fontSize: "13px", padding: "8px 0" } }, "✔ Pagada con confirming, vencido el " + fFecha(actual.fecha_pagado))
               : actual.pagado_origen === "bc_banco" ? h("div", { "data-ventas-pagado-bc": "banco", style: { fontSize: "13px", padding: "8px 0" } }, "✔ Factura de compra pagada por banco el " + fFecha(actual.fecha_pagado) + (liq && liq.factura_compra_banco_liquidacion ? " (" + liq.factura_compra_banco_liquidacion + ")" : ""))
               : String(actual.tipo || "").toLowerCase() === "nuevo" ? h("div", { "data-ventas-pagado-bc": (liq && liq.factura_compra_liquidacion) || "sin_dato", style: { fontSize: "13px", padding: "8px 0", maxWidth: "340px" } },
                   !liq || !liq.factura_compra_liquidacion ? (actual.factura_compra_no ? "No pagado (BC aún no ha dicho si la factura está liquidada)" : "No pagado (sin factura de compra)")
                   : liq.factura_compra_liquidacion === "abierta" ? "No pagado: factura de compra pendiente en BC" + (Number(liq.factura_compra_pendiente) ? " · quedan " + eur2(liq.factura_compra_pendiente) : "")
+                  : liq.factura_compra_liquidacion === "confirming" ? "No pagado aún: pagada con confirming, que vence el " + fFecha(liq.factura_compra_fecha_liquidacion) + ". Hasta entonces se debe al banco."
                   : liq.factura_compra_liquidacion === "abonada" ? "No pagado: la factura de compra está anulada con un abono en BC (falta la factura buena)."
                   : liq.factura_compra_liquidacion === "sin_pago" ? "No pagado: la factura está cerrada en BC pero no se encuentra el pago. Revísalo en BC."
                   : "Financiado: la póliza liquidó la factura el " + fFecha(liq.factura_compra_fecha_liquidacion) + (liq.factura_compra_banco_liquidacion ? " (" + liq.factura_compra_banco_liquidacion + ")" : "") + ". Queda pagado con el abono total en Cetelem.")

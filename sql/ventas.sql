@@ -4912,7 +4912,7 @@ revoke execute on function public.ventas_comision_venta_formula(jsonb, text, num
 -- nueva versión de la vista ventas_vehiculo_datos (mismas columnas + 3 al final). Nada del cockpit. Repetible.
 
 -- ---------------------------------------------------------------- 1. Columnas de la liquidación
-alter table public.ventas_bc_factura_compra add column if not exists liquidacion_tipo text;      -- abierta | banco | poliza | mixta | abonada | sin_pago
+alter table public.ventas_bc_factura_compra add column if not exists liquidacion_tipo text;      -- abierta | banco | poliza | confirming | mixta | abonada | sin_pago
 alter table public.ventas_bc_factura_compra add column if not exists fecha_liquidacion date;
 alter table public.ventas_bc_factura_compra add column if not exists liquidacion_banco text;     -- banco(s) del pago, p. ej. B060
 alter table public.ventas_bc_factura_compra add column if not exists liquidacion_detalle jsonb;  -- pagos: documento, fecha, importe, banco, cuenta
@@ -4924,7 +4924,7 @@ create or replace function public.ventas_bc_sync_liquidaciones(p_filas jsonb)
  returns jsonb language plpgsql security definer set search_path to 'public'
 as $$
 declare e jsonb; tipo text; n_banco int := 0; n_poliza int := 0; n_abierta int := 0; n_mixta int := 0; n_sin int := 0; n_abonada int := 0; n int;
-        pol int; ban int;
+        pol int; ban int; conf int; n_conf int := 0;
 begin
   for e in select * from jsonb_array_elements(coalesce(p_filas, '[]'::jsonb)) loop
     if coalesce((e ->> 'abierta')::boolean, true) then
@@ -4932,21 +4932,28 @@ begin
     else
       -- Póliza = banco de las pólizas Cetelem (B140 Benimar, B150 Trigano; Jose 20/12/2026) o cuenta contable 520…
       -- («Deuda Pólizas Crédito Dispuesto»), por si se abre otra póliza
-      -- Banco = pago con banco identificado que no es póliza. Un pago sin banco identificado no cuenta como banco.
-      select count(*) filter (where coalesce(x ->> 'cuenta', '') like '520%' or coalesce(x ->> 'banco', '') in ('B140', 'B150')),
-             count(*) filter (where nullif(x ->> 'banco', '') is not null
-                                and not (coalesce(x ->> 'cuenta', '') like '520%' or coalesce(x ->> 'banco', '') in ('B140', 'B150')))
-        into pol, ban from jsonb_array_elements(coalesce(e -> 'pagos', '[]'::jsonb)) x;
+      -- Confirming = cuenta 5200006 (Jose 20/12/2026): pagado al vencimiento del confirming.
+      -- Póliza = bancos de las pólizas Cetelem o cualquier otra cuenta 520…. Banco = pago con banco identificado que no es
+      -- póliza. Un pago sin banco identificado no cuenta como banco.
+      select count(*) filter (where coalesce(x ->> 'cuenta', '') <> '5200006'
+                                and (coalesce(x ->> 'cuenta', '') like '520%' or coalesce(x ->> 'banco', '') in ('B140', 'B150'))),
+             count(*) filter (where nullif(x ->> 'banco', '') is not null and coalesce(x ->> 'cuenta', '') not like '520%'
+                                and coalesce(x ->> 'banco', '') not in ('B140', 'B150')),
+             count(*) filter (where coalesce(x ->> 'cuenta', '') = '5200006')
+        into pol, ban, conf from jsonb_array_elements(coalesce(e -> 'pagos', '[]'::jsonb)) x;
       -- Cerrada solo con abonos = factura anulada (abonada); cerrada sin pago identificado = sin_pago. Ninguna es pagada.
-      tipo := case when pol > 0 and ban > 0 then 'mixta' when pol > 0 then 'poliza' when ban > 0 then 'banco'
+      tipo := case when pol > 0 and (ban > 0 or conf > 0) then 'mixta' when pol > 0 then 'poliza'
+                   when conf > 0 then 'confirming' when ban > 0 then 'banco'
                    when jsonb_array_length(coalesce(e -> 'abonos', '[]'::jsonb)) > 0 and jsonb_array_length(coalesce(e -> 'pagos', '[]'::jsonb)) = 0 then 'abonada'
                    else 'sin_pago' end;
     end if;
     update public.ventas_bc_factura_compra f
        set liquidacion_tipo = tipo,
            pendiente = case when tipo = 'abierta' then nullif(e ->> 'pendiente', '')::numeric else 0 end,
+           -- Confirming: la fecha que cuenta es la de su vencimiento (si no viene, la del pago)
            fecha_liquidacion = case when tipo = 'abierta' then null
-                                    else (select max((x ->> 'fecha')::date) from jsonb_array_elements(coalesce(e -> 'pagos', '[]'::jsonb)) x) end,
+                                    else (select max(coalesce(case when tipo = 'confirming' then nullif(x ->> 'vto', '')::date end, (x ->> 'fecha')::date))
+                                            from jsonb_array_elements(coalesce(e -> 'pagos', '[]'::jsonb)) x) end,
            liquidacion_banco = case when tipo = 'abierta' then null
                                     else (select string_agg(distinct x ->> 'banco', ', ') from jsonb_array_elements(coalesce(e -> 'pagos', '[]'::jsonb)) x) end,
            liquidacion_detalle = case when tipo = 'abierta' then null else jsonb_build_object('pagos', e -> 'pagos', 'abonos', e -> 'abonos') end,
@@ -4956,10 +4963,11 @@ begin
     if n > 0 then
       if tipo = 'abierta' then n_abierta := n_abierta + 1; elsif tipo = 'banco' then n_banco := n_banco + 1;
       elsif tipo = 'poliza' then n_poliza := n_poliza + 1; elsif tipo = 'mixta' then n_mixta := n_mixta + 1;
-      elsif tipo = 'abonada' then n_abonada := n_abonada + 1; else n_sin := n_sin + 1; end if;
+      elsif tipo = 'abonada' then n_abonada := n_abonada + 1; elsif tipo = 'confirming' then n_conf := n_conf + 1;
+      else n_sin := n_sin + 1; end if;
     end if;
   end loop;
-  return jsonb_build_object('abiertas', n_abierta, 'banco', n_banco, 'poliza', n_poliza, 'mixta', n_mixta, 'sin_pago', n_sin, 'abonada', n_abonada);
+  return jsonb_build_object('abiertas', n_abierta, 'banco', n_banco, 'poliza', n_poliza, 'mixta', n_mixta, 'sin_pago', n_sin, 'abonada', n_abonada, 'confirming', n_conf);
 end $$;
 revoke all on function public.ventas_bc_sync_liquidaciones(jsonb) from public, anon, authenticated;
 grant execute on function public.ventas_bc_sync_liquidaciones(jsonb) to service_role;
@@ -4993,13 +5001,15 @@ select b.no,
        lower(coalesce(p.tipo, v.tipo, '')) in ('ocasión','ocasion')
          or (coalesce(v.pagado_manual, false) and lower(coalesce(p.tipo, v.tipo, '')) <> 'nuevo')
          or cet.fecha_abono_total is not null
-         or (fc.liquidacion_tipo = 'banco' and cet.bastidor_norm is null) as pagado,
+         or (fc.liquidacion_tipo = 'banco' and cet.bastidor_norm is null)
+         or (fc.liquidacion_tipo = 'confirming' and fc.fecha_liquidacion <= current_date and cet.bastidor_norm is null) as pagado,
        case when lower(coalesce(p.tipo, v.tipo, '')) in ('ocasión','ocasion') then 'ocasion'
             when cet.fecha_abono_total is not null then 'cetelem'
             when fc.liquidacion_tipo = 'banco' and cet.bastidor_norm is null then 'bc_banco'
+            when fc.liquidacion_tipo = 'confirming' and fc.fecha_liquidacion <= current_date and cet.bastidor_norm is null then 'bc_confirming'
             when coalesce(v.pagado_manual, false) and lower(coalesce(p.tipo, v.tipo, '')) <> 'nuevo' then 'manual' end as pagado_origen,
        coalesce(cet.fecha_abono_total,
-                case when fc.liquidacion_tipo = 'banco' and cet.bastidor_norm is null then fc.fecha_liquidacion end,
+                case when fc.liquidacion_tipo in ('banco', 'confirming') and fc.fecha_liquidacion <= current_date and cet.bastidor_norm is null then fc.fecha_liquidacion end,
                 case when lower(coalesce(p.tipo, v.tipo, '')) <> 'nuevo' then v.pagado_at::date end) as fecha_pagado,
        v.nota,
        coalesce(fc.factura_no, fc.no) as factura_compra_no, fc.fecha as factura_compra_fecha, fc.vencimiento as factura_compra_vencimiento,

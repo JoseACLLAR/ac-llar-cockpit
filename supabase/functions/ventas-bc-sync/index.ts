@@ -242,7 +242,7 @@ async function sincronizarLiquidaciones(sb: any, tk: string, empresas: string[])
       const asientos: Record<string, any[]> = {};
       for (const g3 of trozos([...new Set(apps.filter((a) => a.Document_Type !== "Credit Memo").map((a) => a.Document_No as string))], 10)) {
         const gl = await leerTodo(`${odata}/Movs_contabilidad?$filter=${encodeURIComponent(g3.map((n) => `Document_No eq ${lit(n)}`).join(" or "))}` +
-          `&$select=Document_No,Posting_Date,Amount,G_L_Account_No,Bal_Account_Type,Bal_Account_No,Source_Type,Source_No`, tk);
+          `&$select=Document_No,Posting_Date,Amount,G_L_Account_No,Bal_Account_Type,Bal_Account_No,Source_Type,Source_No,Description`, tk);
         for (const a of gl) (asientos[a.Document_No] ??= []).push(a);
       }
       for (const num of [...new Set(movsDoc.map((m) => m.Document_No as string))]) {
@@ -271,8 +271,11 @@ async function sincronizarLiquidaciones(sb: any, tk: string, empresas: string[])
             // Sin banco: la deuda pasa directamente a otra cuenta (p. ej. 5200006, póliza Trigano): la línea con la misma
             // fecha e importe que no sea la del propio proveedor (400…)
             ?? lineas.find((g) => g.Posting_Date === a.Posting_Date && mismoImporte(g) && Number(g.Amount) < 0 && !String(g.G_L_Account_No ?? "").startsWith("400"));
+          // Confirming (cuenta 5200006): el banco paga al proveedor y nos lo carga al vencimiento, que va en el texto «VTO. dd/mm/aa»
+          const v = /VTO\.?\s*(\d{1,2})\/(\d{1,2})\/(\d{2,4})/i.exec(String(exacta?.Description ?? ""));
+          const vto = v ? `${v[3].length === 2 ? "20" + v[3] : v[3]}-${v[2].padStart(2, "0")}-${v[1].padStart(2, "0")}` : null;
           return { documento: a.Document_No, fecha: a.Posting_Date, importe: Math.abs(Number(a.Amount)),
-            banco: exacta?.Source_Type === "Bank Account" ? exacta.Source_No : null, cuenta: exacta?.G_L_Account_No ?? null };
+            banco: exacta?.Source_Type === "Bank Account" ? exacta.Source_No : null, cuenta: exacta?.G_L_Account_No ?? null, vto };
         });
         filas.push({ empresa: e, factura_no: num, abierta: false, pendiente: 0, pagos, abonos });
       }
