@@ -36,6 +36,7 @@
   const numES = (n, dec) => { const x = Number(n); if (!isFinite(x)) return "—"; const neg = x < 0; const [e, d] = Math.abs(x).toFixed(dec || 0).split(".");
     return (neg ? "−" : "") + e.replace(/\B(?=(\d{3})+(?!\d))/g, ".") + (d ? "," + d : ""); };
   const eur = (n) => (n == null || n === "" ? "—" : numES(n, 0) + " €");
+  const r2 = (n) => Math.round(Number(n) * 100) / 100; // precio a céntimos (Jose 20/12/2026: sin redondear a euros)
   const digitos = (s) => String(s || "").replace(/\D/g, "");
   const tel9 = (s) => { const d = digitos(s); return d.length >= 9 ? d.slice(-9) : d; };
   const corto = (email) => (email ? String(email).split("@")[0] : "—");
@@ -735,20 +736,30 @@
   // Facturas reales de BC (script 37): «no» = empresa/nº; se enseña el nº tal cual, la empresa y la autocaravana.
   // Primero las de la autocaravana de la oportunidad.
   const facNo = (no) => String(no || "").split("/").pop();
-  function FacturaSelector({ ctx, clienteNo, value, onChange, disabled, vehiculoNo }) {
+  function FacturaSelector({ ctx, clienteNo, value, onChange, disabled, vehiculoNo, opId }) {
     const { T } = ctx;
     const [lista, setLista] = useState(null);
+    const [usadas, setUsadas] = useState({}); // factura → nº de otra oportunidad que ya la tiene (Jose 20/12/2026: una factura, una oportunidad)
     useEffect(() => { (async () => {
       if (!clienteNo) { setLista([]); return; }
-      try { setLista(await q(sb().from("ventas_bc_factura").select("*").eq("cliente_no", clienteNo).order("fecha", { ascending: false }).limit(200))); } catch (e) { setLista([]); }
-    })(); }, [clienteNo]);
+      let l = [];
+      try { l = await q(sb().from("ventas_bc_factura").select("*").eq("cliente_no", clienteNo).order("fecha", { ascending: false }).limit(200)); } catch (e) { l = []; }
+      const u = {};
+      if (l.length) {
+        try {
+          const ops = await q(sb().from("ventas_oportunidad").select("id, numero, factura_bc_no").in("factura_bc_no", l.map((x) => x.no)).eq("anulada", false));
+          (ops || []).forEach((x) => { if (x.id !== opId) u[x.factura_bc_no] = x.numero; });
+        } catch (e) { /* sin lectura: lo frena la base */ }
+      }
+      setUsadas(u); setLista(l);
+    })(); }, [clienteNo, opId]);
     const sel = (lista || []).find((x) => x.no === value);
     if (!clienteNo) return h("div", { style: { fontSize: "12.5px", color: T.danger } }, "La ficha debe estar vinculada con un cliente de BC para elegir la factura.");
     return h("div", { "data-ventas-factura": "1", style: { display: "flex", flexDirection: "column", gap: "6px" } },
       h("select", { disabled, value: value || "", onChange: (e) => onChange(e.target.value || null), style: inp(T) },
         h("option", { value: "" }, lista == null ? "Cargando facturas…" : lista.length ? "Elige la factura de venta" : "Sin facturas de este cliente en BC"),
         [...(lista || [])].sort((a, b) => (vehiculoNo ? (b.vehiculo_bc_no === vehiculoNo) - (a.vehiculo_bc_no === vehiculoNo) : 0))
-          .map((x) => h("option", { key: x.no, value: x.no }, (vehiculoNo && x.vehiculo_bc_no === vehiculoNo ? "★ " : "") + facNo(x.factura_no || x.no) + " · " + fFecha(x.fecha) + " · " + eur(x.importe_con_iva) + (x.vehiculo_bc_no ? " · " + x.vehiculo_bc_no : "") + (x.empresa ? " · " + empCorta(x.empresa) : "")))),
+          .map((x) => h("option", { key: x.no, value: x.no, disabled: usadas[x.no] != null && x.no !== value }, (usadas[x.no] != null ? "⛔ ya en la oportunidad " + usadas[x.no] + " · " : "") + (vehiculoNo && x.vehiculo_bc_no === vehiculoNo ? "★ " : "") + facNo(x.factura_no || x.no) + " · " + fFecha(x.fecha) + " · " + eur(x.importe_con_iva) + (x.vehiculo_bc_no ? " · " + x.vehiculo_bc_no : "") + (x.empresa ? " · " + empCorta(x.empresa) : "")))),
       sel ? h("div", { style: { fontSize: "12.5px", color: T.inkSoft } }, "Fecha " + fFecha(sel.fecha) + " · importe con IVA " + eur(sel.importe_con_iva) + " · sin IVA " + eur(sel.importe_sin_iva) + (sel.pendiente ? " · pendiente " + eur(sel.pendiente) : "")) : null);
   }
 
@@ -761,7 +772,7 @@
   const eur2 = (n) => (n == null || n === "" ? "—" : numES(n, 2) + " €");
   const diasEntre = (a, b) => Math.round((new Date(b + "T12:00:00") - new Date(a + "T12:00:00")) / 86400000);
   // Empresa de BC donde está la unidad (script 31): nombre corto para la lista
-  const empCorta = (e) => (!e ? "" : /costa\s*blanca/i.test(e) ? "Costa Blanca" : /producci/i.test(e) ? "Producción" : e);
+  const empCorta = (e) => (!e ? "" : /costa\s*blanca/i.test(e) ? "Costa Blanca" : /producci/i.test(e) ? "Liberty Road" : e); // Jose 20/12/2026: la empresa se llama Liberty Road, SL
   // Lecturas que pueden fallar si aún no está ejecutado su script: no bloquean la pantalla
   const leerSuave = async (pr) => { try { return await q(pr); } catch (e) { return null; } };
   async function cargarStock(verRevisar) {
@@ -1120,7 +1131,7 @@
       const r = m[t];
       if (!onUsarPrecio || r.total == null) return null;
       const txt = TIPO_COMPRADOR[t].toLowerCase() + ", " + mesCorto(r.mes) + " (mes " + r.n + ")";
-      return h("button", { type: "button", "data-ventas-veh-usar": t + "-" + r.n, onClick: () => onUsarPrecio(Math.round(Number(r.total)), txt, { iedmt: Number(r.iedmt_efectivo), mes: r.mes, tipo: t, detalle: r }),
+      return h("button", { type: "button", "data-ventas-veh-usar": t + "-" + r.n, onClick: () => onUsarPrecio(r2(Number(r.total)), txt, { iedmt: Number(r.iedmt_efectivo), mes: r.mes, tipo: t, detalle: r }),
         style: { ...btn(T), padding: "1px 8px", fontSize: "11.5px" } }, "Usar");
     };
     const filasTipo = (t, pref) => {
@@ -1407,6 +1418,25 @@
     const bloque = (titulo, ...hijos) => h("div", { style: { minWidth: 0 } }, h("div", { style: { fontSize: "11px", fontWeight: 800, color: T.inkSoft, textTransform: "uppercase", margin: "4px 0 4px" } }, titulo), ...hijos);
     const actual = (ctx.st && ctx.st.stockIdx[s.no]) || s;
     const km = x.kilometros != null ? numES(x.kilometros, 0) + " km" : null;
+    // Pagado (Jose 20/12/2026): ocasión 0 € (entrega en pago); alquiler pagado salvo renting; nuevos desde BC y Cetelem
+    const tipoV = String(actual.tipo || x.tipo || "").toLowerCase();
+    const esNuevoV = tipoV === "nuevo";
+    const lq = liq && liq.factura_compra_liquidacion;
+    const pagadoTxt = /ocasi/.test(tipoV) ? h("span", { "data-ventas-pagado-ocasion": "1" }, "✔ 0 € · entrega en pago de vehículo comprado")
+      : tipoV === "alquiler" ? (actual.pagado_origen === "renting"
+          ? h("span", { "data-ventas-pagado-alq": "renting", style: { color: CH.ambar.fg } }, "Renting: hay que liquidarlo en BC antes de venderla")
+          : h("span", { "data-ventas-pagado-alq": "si" }, "✔ Pagado"))
+      : actual.pagado_origen === "cetelem" ? "✔ Abono total en Cetelem el " + fFecha(actual.fecha_pagado)
+      : actual.pagado_origen === "bc_confirming" ? h("span", { "data-ventas-pagado-bc": "confirming" }, "✔ Pagada con confirming, vencido el " + fFecha(actual.fecha_pagado))
+      : actual.pagado_origen === "bc_banco" ? h("span", { "data-ventas-pagado-bc": "banco" }, "✔ Pagada por banco el " + fFecha(actual.fecha_pagado) + (liq && liq.factura_compra_banco_liquidacion ? " (" + liq.factura_compra_banco_liquidacion + ")" : ""))
+      : esNuevoV ? h("span", { "data-ventas-pagado-bc": lq || "sin_dato" },
+          !lq ? (actual.factura_compra_no || x.factura_compra_no ? "No pagado (BC aún no ha dicho si la factura está liquidada)" : "No pagado (sin factura de compra)")
+          : lq === "abierta" ? "No pagado: factura pendiente en BC" + (Number(liq.factura_compra_pendiente) ? " · quedan " + eur2(liq.factura_compra_pendiente) : "")
+          : lq === "confirming" ? "No pagado aún: confirming que vence el " + fFecha(liq.factura_compra_fecha_liquidacion)
+          : lq === "abonada" ? "No pagado: factura anulada con un abono en BC (falta la buena)"
+          : lq === "sin_pago" ? "No pagado: factura cerrada en BC sin pago encontrado. Revísalo en BC."
+          : "Financiada por Cetelem (la póliza la pagó el " + fFecha(liq.factura_compra_fecha_liquidacion) + "); pagada con el abono total")
+      : actual.pagado ? "✔ Pagado" : "—";
     return h(Modal, { T, titulo: [x.marca, x.modelo].filter(Boolean).join(" ") || s.no, onClose, ancho: 1080 },
       h("div", { "data-ventas-veh-detalle": s.no, style: { display: "flex", flexDirection: "column", gap: "10px" } },
         h("div", { style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" } },
@@ -1430,7 +1460,7 @@
             const pl = precioLista(x);
             return pl && onUsarPrecio ? h("div", { style: { border: `1px solid ${T.border}`, borderRadius: "10px", padding: "8px 10px", fontSize: "12.5px", display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" } },
               "Precio de lista, IVA incl.: ", h("b", null, eur(pl.precio)), h("span", { style: { color: T.inkSoft } }, "(" + NOTA_PVP + ")"),
-              h("button", { type: "button", "data-ventas-veh-usar": "PVP + IVA", onClick: () => { onUsarPrecio(Math.round(pl.precio), "PVP + IVA", null); onClose(); }, style: { ...btn(T), padding: "1px 8px", fontSize: "11.5px" } }, "Usar")) : null;
+              h("button", { type: "button", "data-ventas-veh-usar": "PVP + IVA", onClick: () => { onUsarPrecio(r2(pl.precio), "PVP + IVA", null); onClose(); }, style: { ...btn(T), padding: "1px 8px", fontSize: "11.5px" } }, "Usar")) : null;
           })(),
         h(Grid, { min: 320 },
           bloque("Vehículo",
@@ -1439,7 +1469,6 @@
             fila("1.ª matriculación", x.fecha_matriculacion ? fFecha(x.fecha_matriculacion) : null), fila("Kilómetros", km), fila("Ubicación", x.ubicacion),
             fila("Empresa (BC)", empCorta(x.empresa) || null),
             fila("Precio de venta (BC)", x.precio_venta != null ? eur(x.precio_venta) : null),
-            fila("Precio de oferta (BC)", x.precio_oferta != null && Number(x.precio_oferta) ? eur(x.precio_oferta) : null),
             fila("Pedidos (BC)", x.cant_pedido_venta != null || x.cant_pedido_compra != null ? "de venta " + Number(x.cant_pedido_venta || 0) + " · de compra " + Number(x.cant_pedido_compra || 0) : null),
             x.url_hq ? fila("HQ", h("a", { href: x.url_hq, target: "_blank", rel: "noopener" }, "Abrir en HQ")) : null,
             x.hq_fecha_entrada ? fila("Alquiler: entrada en HQ", fFecha(x.hq_fecha_entrada) + " · óptimo " + fFecha(x.alquiler_optimo) + " · límite " + fFecha(x.alquiler_limite)) : null),
@@ -1448,39 +1477,16 @@
             fila("Último coste directo", x.ultimo_coste_directo != null && Number(x.ultimo_coste_directo) ? eur(x.ultimo_coste_directo) : null),
             fila("Factura de compra", x.factura_compra_no ? x.factura_compra_no + " · " + fFecha(x.factura_compra_fecha) : null, true),
             fila("Vencimiento factura", x.factura_compra_vencimiento ? fFecha(x.factura_compra_vencimiento) : null),
-            fila("Pendiente en BC", x.factura_compra_pendiente != null ? eur(x.factura_compra_pendiente) + " (no fiable con póliza Cetelem)" : null),
-            fila("Cetelem", x.en_cetelem ? "Financiado el " + fFecha(x.fecha_financiacion) : "No está en los extractos"),
+            fila("Entrada en stock", actual.fecha_stock ? fFecha(actual.fecha_stock) : null),
+            fila("Pagado", pagadoTxt),
+            esNuevoV ? fila("Cetelem", x.en_cetelem ? "Financiado el " + fFecha(x.fecha_financiacion) : "No está en los extractos") : null,
             x.en_cetelem ? fila("Intereses acumulados", eur2(x.intereses_cetelem) + (x.primer_interes ? " · del " + fFecha(x.primer_interes) + " al " + fFecha(x.ultimo_interes) : "")) : null,
             x.en_cetelem ? fila("Abono total", x.fecha_abono_total ? fFecha(x.fecha_abono_total) : "Todavía no") : null,
             x.fecha_limite_pago ? fila("Último día para pagar", fFecha(x.fecha_limite_pago) + " (factura de compra + 1 año)") : null),
           /nuevo/i.test(String(x.tipo || "")) ? h(VencimientoVeh, { ctx, no: s.no }) : null),
-        h("div", { style: { ...caja(T), background: T.bgAlt, display: "flex", flexDirection: "column", gap: "8px" } },
-          h("div", { style: { fontSize: "11px", fontWeight: 800, color: T.inkSoft, textTransform: "uppercase" } }, "Entrada en stock y pagado"),
-          h("div", { style: { fontSize: "12px", color: T.inkSoft } }, "Entrada en stock: por defecto la de la factura de compra de BC (o la financiación de Cetelem, o el día que llegó a la copia); se puede corregir. Pagado: los de ocasión, siempre; los nuevos, solos: con el «Abono Total» de Cetelem, con la factura de compra liquidada por banco en BC o al vencer su confirming (si la liquida la póliza, queda financiado hasta el abono total). Los demás, a mano."),
-          err ? h(Aviso, { T, tipo: "error" }, err) : null, ok ? h(Aviso, { T }, ok) : null,
-          h("div", { style: { display: "flex", gap: "12px", alignItems: "flex-end", flexWrap: "wrap" } },
-            h("div", { style: { width: "190px" } }, h(Lbl, { T }, "Entrada en stock"),
-              h("input", { type: "date", "data-ventas-veh-fecha": s.no, disabled: !puede, value: fecha || actual.fecha_stock || "", onChange: (e) => setFecha(e.target.value), style: inp(T) })),
-            puede ? h("button", { type: "button", "data-ventas-veh-fecha-ok": s.no, onClick: () => guardar({ fecha_stock: fecha || null }, "Fecha de entrada guardada."), style: btn(T) }, "Guardar fecha") : null,
-            puede && actual.fecha_stock_manual ? h("button", { type: "button", onClick: () => { setFecha(""); guardar({ fecha_stock: null }, "Vuelve a la fecha calculada."); }, style: btn(T) }, "Usar la calculada") : null,
-            h("div", { style: { minWidth: "200px" } }, h(Lbl, { T }, "Pagado"),
-              actual.pagado_origen === "ocasion" ? h("div", { "data-ventas-pagado-ocasion": "1", style: { fontSize: "13px", padding: "8px 0" } }, "✔ Ocasión: siempre pagado (entra a cambio de una venta nuestra)")
-              : actual.pagado_origen === "cetelem" ? h("div", { style: { fontSize: "13px", padding: "8px 0" } }, "✔ Abono total en Cetelem el " + fFecha(actual.fecha_pagado))
-              : actual.pagado_origen === "bc_confirming" ? h("div", { "data-ventas-pagado-bc": "confirming", style: { fontSize: "13px", padding: "8px 0" } }, "✔ Pagada con confirming, vencido el " + fFecha(actual.fecha_pagado))
-              : actual.pagado_origen === "bc_banco" ? h("div", { "data-ventas-pagado-bc": "banco", style: { fontSize: "13px", padding: "8px 0" } }, "✔ Factura de compra pagada por banco el " + fFecha(actual.fecha_pagado) + (liq && liq.factura_compra_banco_liquidacion ? " (" + liq.factura_compra_banco_liquidacion + ")" : ""))
-              : String(actual.tipo || "").toLowerCase() === "nuevo" ? h("div", { "data-ventas-pagado-bc": (liq && liq.factura_compra_liquidacion) || "sin_dato", style: { fontSize: "13px", padding: "8px 0", maxWidth: "340px" } },
-                  !liq || !liq.factura_compra_liquidacion ? (actual.factura_compra_no ? "No pagado (BC aún no ha dicho si la factura está liquidada)" : "No pagado (sin factura de compra)")
-                  : liq.factura_compra_liquidacion === "abierta" ? "No pagado: factura de compra pendiente en BC" + (Number(liq.factura_compra_pendiente) ? " · quedan " + eur2(liq.factura_compra_pendiente) : "")
-                  : liq.factura_compra_liquidacion === "confirming" ? "No pagado aún: pagada con confirming, que vence el " + fFecha(liq.factura_compra_fecha_liquidacion) + ". Hasta entonces se debe al banco."
-                  : liq.factura_compra_liquidacion === "abonada" ? "No pagado: la factura de compra está anulada con un abono en BC (falta la factura buena)."
-                  : liq.factura_compra_liquidacion === "sin_pago" ? "No pagado: la factura está cerrada en BC pero no se encuentra el pago. Revísalo en BC."
-                  : "Financiado: la póliza liquidó la factura el " + fFecha(liq.factura_compra_fecha_liquidacion) + (liq.factura_compra_banco_liquidacion ? " (" + liq.factura_compra_banco_liquidacion + ")" : "") + ". Queda pagado con el abono total en Cetelem.")
-                : h("label", { style: { display: "flex", gap: "6px", alignItems: "center", fontSize: "13px", padding: "8px 0" } },
-                  h("input", { type: "checkbox", "data-ventas-pagado": s.no, disabled: !puede, checked: !!actual.pagado, onChange: (e) => guardar({ pagado_manual: e.target.checked }, e.target.checked ? "Marcado como pagado." : "Desmarcado.") }),
-                  actual.pagado ? "Pagado (a mano) " + fFecha(actual.fecha_pagado) : "No pagado"))),
-          h(Field, { T, label: "Nota del vehículo" }, h(Txt, { T, rows: 2, disabled: !puede, value: nota, onChange: setNota })),
-          puede ? h("div", null, h("button", { type: "button", onClick: () => guardar({ nota: nota.trim() || null }, "Nota guardada."), style: btn(T) }, "Guardar nota")) : null,
-          !puede ? h("div", { style: { fontSize: "12px", color: T.inkFaint } }, "Solo un administrador o un gestor del CRM puede cambiar la entrada en stock, el pagado y la nota.") : null),
+        // Jose 20/12/2026: sin bloque «Entrada en stock y pagado» (nada se mete a mano; todo sale de BC, HQ y Cetelem)
+        err ? h(Aviso, { T, tipo: "error" }, err) : null,
+        nota ? h("div", { style: { fontSize: "12.5px", color: T.inkSoft } }, h("b", null, "Nota: "), nota) : null,
         hist.length ? h("div", null, h("div", { style: { fontSize: "11px", fontWeight: 800, color: T.inkSoft, textTransform: "uppercase", marginBottom: "4px" } }, "Cambios"),
           hist.map((r) => h("div", { key: r.id, style: { fontSize: "12px", color: T.inkSoft } }, fFechaHora(r.fecha) + " · " + corto(r.autor_email) + " · " + ({ fecha_stock: "Entrada en stock", pagado_manual: "Pagado", nota: "Nota", alta_manual: "Alta manual", fecha_entrada: "Entrada en stock", propietario_ficha_id: "Propietario", baja: "Baja", baja_motivo: "Motivo de baja", sustituido_por: "Pasado a BC" }[r.campo] || r.campo) + ": " + (r.valor_anterior || "—") + " → " + (r.valor_nuevo || "—")))) : null));
   }
@@ -2090,7 +2096,7 @@
               td(v.primer_vencimiento ? fFecha(v.primer_vencimiento) : "—"), td(v.pago_vigente ? fFecha(v.pago_vigente) : "—"),
               td(v.prorroga_estado || "—", "left", { color: T.inkSoft }), td(v.capital_pendiente != null ? eur(v.capital_pendiente) : "—", "right"), td(Number(v.intereses_cetelem) ? eur2(v.intereses_cetelem) : "—", "right"))))));
         })(),
-        h("div", { style: { fontSize: "11.5px", color: T.inkFaint, marginTop: "4px" } }, "Solo nuevos que siguen siendo nuestros (sin venta ni consumo en BC). Pagado = abono total en Cetelem o marcado a mano en la ventana del vehículo. La prórroga se apunta en la ventana del vehículo (Stock). Primer vencimiento = vencimiento de la factura de compra en BC; pago definitivo = factura + 12 meses (+4 con prórroga concedida).")),
+        h("div", { style: { fontSize: "11.5px", color: T.inkFaint, marginTop: "4px" } }, "Solo nuevos que siguen siendo nuestros (sin venta ni consumo en BC). Pagado = abono total en Cetelem, o factura de compra pagada por banco o confirming vencido en BC. La prórroga se apunta en la ventana del vehículo (Stock). Primer vencimiento = vencimiento de la factura de compra en BC; pago definitivo = factura + 12 meses (+4 con prórroga concedida).")),
       bloque("Parámetros",
         h("div", { style: { display: "flex", gap: "16px", flexWrap: "wrap" } },
           ...[...PARAM_ORDEN, ...(sinOrden.length ? [["Otros", sinOrden.map((p) => p.clave)]] : [])].map(([tit, ks]) => h("div", { key: tit, style: { flex: "1 1 320px" } },
@@ -2542,7 +2548,7 @@
           pideVeh ? h(Field, { T, label: "Precio de venta pactado, IVA incluido (€)", req: true }, h("span", { "data-ventas-precio": "1" }, h(Txt, { T, type: "number", value: dat.importe_compromiso, onChange: sd("importe_compromiso") }))) : null,
           pideSenal ? h(Field, { T, label: "Importe de la señal (€)", req: true }, h("span", { "data-ventas-senal": "1" }, h(Txt, { T, type: "number", value: dat.importe_senal, onChange: sd("importe_senal") }))) : null) : null,
         pideFactura ? h("div", null, h(Lbl, { T }, "Factura de venta (BC)", h("span", { style: { color: T.danger } }, " *")),
-          h(FacturaSelector, { ctx, clienteNo: op._ficha && op._ficha.bc_no, vehiculoNo: dat.vehiculo_bc_no || op.vehiculo_bc_no, value: dat.factura_bc_no, onChange: sd("factura_bc_no") }),
+          h(FacturaSelector, { ctx, opId: op.id, clienteNo: op._ficha && op._ficha.bc_no, vehiculoNo: dat.vehiculo_bc_no || op.vehiculo_bc_no, value: dat.factura_bc_no, onChange: sd("factura_bc_no") }),
           nota("Solo se emite con el pago total. La fecha y el importe salen de la factura de BC.")) : null,
         sinBC ? h(Aviso, { T, tipo: "error" }, "Para pasar a " + faseNueva.nombre + " la ficha debe estar vinculada con un cliente de BC (bloque Cliente de la ficha).") : null,
         cambia && faseNueva.tipo === "perdida" ? h(Grid, { min: 220 },
@@ -2826,7 +2832,7 @@
             const mAct = cu ? (cu.meses[cu.mes_actual] || {})[tipoC] : null;
             const pl = alq ? (mAct && mAct.total != null ? { precio: Number(mAct.total), txt: TIPO_COMPRADOR[tipoC].toLowerCase() + ", " + mesCorto(mAct.mes) + " (mes " + mAct.n + ")", iedmt: Number(mAct.iedmt_efectivo), mes: mAct.mes, detalle: mAct } : null)
               : (sv ? precioLista(sv) : null);
-            const pmR = pl ? Math.round(pl.precio) : null;
+            const pmR = pl ? r2(pl.precio) : null;
             const fila = { fontSize: "12px", color: T.inkSoft, marginTop: "3px", display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" };
             const pq = precioPreg && precioPreg.nv === nv ? precioPreg : null;
             const esGestor = ctx.rol === "admin" || ctx.gestor;
@@ -2850,7 +2856,7 @@
               pq
                 // Jose 15/12/2026: el botón trae el precio y PREGUNTA antes de ponerlo, diciendo de qué mes es
                 ? h("div", { "data-ventas-precio-preg": nv, style: { ...fila, background: T.bgAlt, borderRadius: "8px", padding: "4px 8px" } },
-                  "¿Añadir " + eur(pq.precio) + " (" + codVeh(sv) + ", " + pq.txt + ") como precio de venta previsto?",
+                  "¿Añadir " + eur2(pq.precio) + " (" + codVeh(sv) + ", " + pq.txt + ") como precio de venta previsto?",
                   h("button", { type: "button", "data-ventas-precio-si": nv, onClick: () => {
                     so("importe_previsto")(String(pq.precio));
                     if (pq.iedmt != null) { so("iedmt_liberty")(String(Math.round(pq.iedmt * 100) / 100)); so("iedmt_mes")(pq.mes); }
@@ -2858,7 +2864,7 @@
                     setPrecioPreg(null); }, style: { ...btn(T, "p"), padding: "1px 10px", fontSize: "12px" } }, "Sí"),
                   h("button", { type: "button", onClick: () => setPrecioPreg(null), style: { ...btn(T), padding: "1px 10px", fontSize: "12px" } }, "No"))
                 : pmR != null && !dis ? h("div", { style: fila },
-                  codVeh(sv) + " · " + pl.txt + ": ", h("b", { style: { color: T.ink } }, eur(pmR)),
+                  codVeh(sv) + " · " + pl.txt + ": ", h("b", { style: { color: T.ink } }, eur2(pmR)),
                   Number(op.importe_previsto) !== pmR ? h("button", { type: "button", "data-ventas-usar-precio": nv, onClick: () => setPrecioPreg({ nv, precio: pmR, txt: pl.txt, iedmt: pl.iedmt != null ? pl.iedmt : null, mes: pl.mes || null, detalle: pl.detalle || null }), style: { ...btn(T), padding: "1px 8px", fontSize: "12px" } }, "Traer precio") : h("span", null, "✓ es el actual"),
                   h("button", { type: "button", "data-ventas-ver-cuadro": nv, onClick: () => setVerVehPrecio(true), style: { ...btn(T), padding: "1px 8px", fontSize: "12px" } }, alq ? "Ver cuadro / otro mes" : "Ver ficha"))
                 : null,
@@ -2886,7 +2892,7 @@
             : h("div", { style: { fontSize: "12.5px", color: T.inkFaint } }, "Sin compromiso todavía. El vehículo y el precio se piden al pasar a Compromiso (con la señal) o a Facturada desde una actividad."),
           h(Field, { T, label: "Fecha prevista factura" }, h(Txt, { T, disabled: dis, type: "date", value: op.fecha_prevista_factura, onChange: so("fecha_prevista_factura") })),
           h("div", null, h(Lbl, { T }, "Factura de venta (BC)"),
-            conFactura ? h(FacturaSelector, { ctx, disabled: dis, clienteNo: d.ficha && d.ficha.bc_no, vehiculoNo: op.vehiculo_bc_no, value: op.factura_bc_no || null, onChange: so("factura_bc_no") }) : null,
+            conFactura ? h(FacturaSelector, { ctx, opId: id, disabled: dis, clienteNo: d.ficha && d.ficha.bc_no, vehiculoNo: op.vehiculo_bc_no, value: op.factura_bc_no || null, onChange: so("factura_bc_no") }) : null,
             h("div", { "data-ventas-factura-ro": "1", style: { ...inp(T), background: T.bgAlt, marginTop: conFactura ? "6px" : 0 } },
               o.factura_bc_no || o.fecha_real_factura ? [o.factura_bc_no ? facNo(o.factura_bc_no) : "—", fFecha(o.fecha_real_factura), eur(o.importe_final)].join(" · ") : h("span", { style: { color: T.inkFaint } }, "Se elige al pasar a Facturada desde una actividad"))),
           fa.tipo === "ganada" ? h(Field, { T, label: "Fecha de entrega (matriculada y entregada)" }, h(Txt, { T, disabled: dis, type: "date", value: op.fecha_entrega, onChange: so("fecha_entrega") })) : null,
