@@ -5074,7 +5074,7 @@ grant select on public.ventas_vehiculo_revisar to authenticated;
 -- ======================================================================
 -- Revisión de Jose del 20/12/2026, tanda 1:
 --   1. Una factura de venta de BC solo puede estar en UNA oportunidad (no anulada).
---   2. Alquiler: siempre pagado salvo renting (factura original «sin pago» en BC, p. ej. CB-006 con Camper Ibérica).
+--   2. Alquiler: siempre pagado salvo renting (alguna factura de su bastidor «sin pago» en BC, p. ej. CB-006: FC26-0027 con Camper Ibérica).
 --      El «pagado manual» deja de contar también en alquiler.
 -- Qué toca: función y trigger NUEVOS sobre ventas_oportunidad (tabla de este CRM) y nueva versión de la vista
 -- ventas_vehiculo_datos (mismas columnas). Nada del cockpit. Repetible.
@@ -5128,13 +5128,13 @@ select b.no,
        -- (si la liquida una póliza, la deuda pasa a Cetelem: financiado). Sin «pagado manual» para los nuevos.
        -- Alquiler (Jose 20/12/2026): siempre pagado salvo RENTING (su factura original queda «sin pago» en BC hasta liquidarlo)
        lower(coalesce(p.tipo, v.tipo, '')) in ('ocasión','ocasion')
-         or (lower(coalesce(p.tipo, v.tipo, '')) = 'alquiler' and fc.liquidacion_tipo is distinct from 'sin_pago')
+         or (lower(coalesce(p.tipo, v.tipo, '')) = 'alquiler' and rent.factura_no is null)
          or (coalesce(v.pagado_manual, false) and lower(coalesce(p.tipo, v.tipo, '')) not in ('nuevo', 'alquiler'))
          or cet.fecha_abono_total is not null
          or (fc.liquidacion_tipo = 'banco' and cet.bastidor_norm is null)
          or (fc.liquidacion_tipo = 'confirming' and fc.fecha_liquidacion <= current_date and cet.bastidor_norm is null) as pagado,
        case when lower(coalesce(p.tipo, v.tipo, '')) in ('ocasión','ocasion') then 'ocasion'
-            when lower(coalesce(p.tipo, v.tipo, '')) = 'alquiler' and fc.liquidacion_tipo = 'sin_pago' then 'renting'
+            when lower(coalesce(p.tipo, v.tipo, '')) = 'alquiler' and rent.factura_no is not null then 'renting'
             when lower(coalesce(p.tipo, v.tipo, '')) = 'alquiler' then 'alquiler'
             when cet.fecha_abono_total is not null then 'cetelem'
             when fc.liquidacion_tipo = 'banco' and cet.bastidor_norm is null then 'bc_banco'
@@ -5166,6 +5166,14 @@ select b.no,
             and public.ventas_norm(f.bastidor) = public.ventas_norm(coalesce(p.bastidor, v.bastidor)))
      order by (f.vehiculo_bc_no = b.no) desc, (f.liquidacion_tipo is not distinct from 'abonada'), f.interempresa, f.fecha desc nulls last limit 1) fc on true   -- la suya, no anulada; luego la del fabricante
   left join cet on cet.bastidor_norm = public.ventas_norm(coalesce(p.bastidor, v.bastidor))
+  -- Renting (Jose 20/12/2026): alguna factura de compra de su bastidor sigue «sin pago» en BC (p. ej. CB-006: FC26-0026
+  -- pagada por banco y FC26-0027, el renting con Camper Ibérica, sin pagar hasta liquidarlo)
+  left join lateral (
+    select coalesce(f.factura_no, f.no) as factura_no from public.ventas_bc_factura_compra f
+     where lower(coalesce(p.tipo, v.tipo, '')) = 'alquiler' and f.liquidacion_tipo = 'sin_pago'
+       and coalesce(p.bastidor, v.bastidor) is not null
+       and public.ventas_norm(f.bastidor) = public.ventas_norm(coalesce(p.bastidor, v.bastidor))
+     limit 1) rent on true
   left join lateral (
     select h.* from public.ventas_hq_vehiculo h
      where (coalesce(p.codigo_ac, v.codigo_ac) is not null and h.codigo = coalesce(p.codigo_ac, v.codigo_ac))
