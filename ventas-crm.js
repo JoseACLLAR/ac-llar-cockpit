@@ -275,7 +275,7 @@
       h("div", { style: una },
         h("span", { style: { color: T.inkFaint, fontFamily: ctx.F.mono, fontSize: "11.5px", marginRight: "5px" } }, o.numero),
         h("b", { style: { color: T.ink } }, nombreCli(o._ficha, o._bc)),
-        ms ? h("span", { style: { marginLeft: "6px" }, title: "Interesada en un vehículo del stock a vender: " + textoVeh(ms) }, h(NivelChip, { s: ms, txt: "N" + ms.nivel + " " + codVeh(ms) })) : null,
+        ms ? h("span", { style: { marginLeft: "6px" }, title: "Interesada en un vehículo del stock a vender: " + textoVeh(ms) }, h(NivelChip, { s: ms, txt: nombreNivel(ms) + " " + codVeh(ms) })) : null,
         detalle ? h("span", { style: { color: T.inkSoft, fontSize: "12px" } }, "  " + detalle) : null),
       h("div", { style: { ...una, textAlign: "right" }, title: f ? f.nombre : "" }, h(Chip, { c: colorFase(f) }, f ? f.nombre : "—")),
       seccion === "reactivar"
@@ -794,8 +794,13 @@
   // ================= stock a vender (bloque 2, Jose 11/12/2026) =================
   // Vista ventas_stock_prioridad: niveles D-58 adaptados. Vista ventas_vehiculo_uso: en qué oportunidades está
   // cada vehículo (aviso de cruce y bloqueo). Cetelem: extractos cargados con la librería XLSX del cockpit.
-  const NIV = { 1: { bg: "#C62828", bd: "#B71C1C", fg: "#FFFFFF" }, 2: { bg: "#E98300", bd: "#C96F00", fg: "#1E1E1E" }, 3: { bg: "#F2D24B", bd: "#E0BE2F", fg: "#1E1E1E" }, 0: { bg: "#E6E9ED", bd: "#D3D8DE", fg: "#556274" } };
-  const NivelChip = ({ s, txt }) => { const k = NIV[(s && s.nivel) || 0]; return h("span", { style: { display: "inline-block", minWidth: "34px", textAlign: "center", padding: "1px 6px", borderRadius: "5px", fontSize: "11.5px", fontWeight: 800, background: k.bg, color: k.fg, border: `1px solid ${k.bd}`, whiteSpace: "nowrap" } }, txt || (s && s.nivel ? s.nivel + "." + s.grupo : "—")); };
+  // Prioridad de venta en 5 grados (Jose 20/12/2026, script 53): 1 Crítico … 5 Sin prisa. Sin el script 53, los niveles de antes.
+  const NIV = { 1: { bg: "#8E1B1B", bd: "#6F1010", fg: "#FFFFFF" }, 2: { bg: "#E53935", bd: "#C62828", fg: "#FFFFFF" }, 3: { bg: "#E98300", bd: "#C96F00", fg: "#1E1E1E" }, 4: { bg: "#F2D24B", bd: "#E0BE2F", fg: "#1E1E1E" }, 5: { bg: "#E6E9ED", bd: "#C9D0D8", fg: "#37424A" }, 0: { bg: "#FFFFFF", bd: "#D3D8DE", fg: "#8A94A3" } };
+  const NIV_ANT = { 1: NIV[1], 2: NIV[3], 3: NIV[4], 0: NIV[0] };
+  const GRADO = { 1: "Crítico", 2: "Urgente", 3: "Prioritario", 4: "Normal", 5: "Sin prisa", 0: "Sin datos" };
+  const GRADO_DESC = { 1: "pagados, ocasión y alquiler desde el mes 30", 2: "pago al fabricante en 60 días o menos, factura vencida, alquiler meses 28–29", 3: "Cetelem, pago en 61–90 días, alquiler meses 22–27", 4: "factura de compra sin vencer", 5: "pedidos sin llegar, alquiler antes del mes 22, gestión de venta", 0: "revisar" };
+  const nombreNivel = (s) => (s && s._grado ? GRADO[s.nivel || 0] : s && s.nivel ? "N" + s.nivel : "—");
+  const NivelChip = ({ s, txt }) => { const k = ((s && s._grado) ? NIV : NIV_ANT)[(s && s.nivel) || 0] || NIV[0]; return h("span", { style: { display: "inline-block", minWidth: "34px", textAlign: "center", padding: "1px 6px", borderRadius: "5px", fontSize: "11.5px", fontWeight: 800, background: k.bg, color: k.fg, border: `1px solid ${k.bd}`, whiteSpace: "nowrap" } }, txt || (s && s._grado ? GRADO[s.nivel || 0] : s && s.nivel ? s.nivel + "." + s.grupo : "—")); };
   const codVeh = (p) => (p && (p.codigo_ac || p.hq_codigo || p.matricula || p.no)) || "—";
   const eur2 = eur;
   const diasEntre = (a, b) => Math.round((new Date(b + "T12:00:00") - new Date(a + "T12:00:00")) / 86400000);
@@ -816,13 +821,15 @@
   const leerSuave = async (pr) => { try { return await q(pr); } catch (e) { return null; } };
   async function cargarStock(verRevisar) {
     const [stock, uso, emp, sync, revisar, venc] = await Promise.all([
-      q(sb().from("ventas_stock_prioridad").select("*").limit(2000)),
+      (async () => { const g = await leerSuave(sb().from("ventas_stock_grado").select("*").limit(2000));   // script 53
+        return g || q(sb().from("ventas_stock_prioridad").select("*").limit(2000)); })(),
       q(sb().from("ventas_vehiculo_uso").select("*").limit(10000)),
       leerSuave(sb().from("ventas_bc_producto").select("no,empresa,fecha_matriculacion").limit(5000)),                  // script 31
       leerSuave(sb().from("ventas_sync_estado").select("*")),                                       // script 31
       verRevisar ? leerSuave(sb().from("ventas_vehiculo_revisar").select("*").limit(500)) : null,  // script 31
       leerSuave(sb().from("ventas_vehiculo_vencimiento").select("no,semaforo,dias_pago,pago_vigente,prorroga_estado").limit(2000)),  // script 45
     ]);
+    for (const x of stock) if ("grado" in x) { x._grado = true; x.nivel = x.grado || 0; x.grupo = null; x.motivo = x.grado_motivo; x.fecha_clave = x.grado_fecha; }
     const prio = await leerSuave(sb().rpc("ventas_nuevo_prioridad"));                                // script 46 (simulación)
     for (const r of prio || []) { const x = stock.find((y) => y.no === r.no); if (x) x.prio = r; }
     const vencPor = Object.fromEntries((venc || []).map((r) => [r.no, r]));
@@ -1703,11 +1710,13 @@
     const grupos = [];
     let filas = null;
     for (const s of lista) {
-      const g = s.nivel ? "Nivel " + s.nivel + (s.nivel === 1 ? " · pagados" : s.nivel === 2 ? " · generando coste" : " · aún sin coste") : "Sin nivel · revisar";
+      const g = s._grado ? GRADO[s.nivel || 0] + " · " + GRADO_DESC[s.nivel || 0]
+        : s.nivel ? "Nivel " + s.nivel + (s.nivel === 1 ? " · pagados" : s.nivel === 2 ? " · generando coste" : " · aún sin coste") : "Sin nivel · revisar";
       if (!grupos.length || grupos[grupos.length - 1].g !== g) { filas = []; grupos.push({ g, filas, n: 0 }); }
       grupos[grupos.length - 1].n++;
       const dias = s.fecha_clave ? diasEntre(s.fecha_clave, hoyISO()) : null;
       const cuentaAtras = s.nivel === 2 && s.grupo === 2 && s.dias_para_pagar != null;
+      const atrasPago = s._grado && [2, 3, 4].includes(s.nivel) && String(s.tipo || "").toLowerCase() === "nuevo" && s.dias_pago != null;
       const usos = ((ctx.st.usoPor[s.no]) || []).filter((u) => !u.anulada && u.estado !== "descartado" && ["abierta", "aplazada"].includes(u.fase_tipo));
       filas.push(h("tr", { key: s.no, "data-ventas-stock": s.no },
         td(h(NivelChip, { s })),
@@ -1715,11 +1724,14 @@
         td(esManual(s.no) ? h("span", { title: "Alta manual" }, codVeh(s), " ", h(Chip, { c: "gris" }, "M"))
           : /costa\s*blanca/i.test(s.empresa || "") ? h("span", { title: "Empresa de BC: " + s.empresa }, codVeh(s), " ", h(Chip, { c: "gris" }, "CB")) : codVeh(s), { color: T.inkSoft }),
         td(s.alq ? h("span", null, s.tipo || "—", " ", chipMesAlquiler(s.alq.n, { mes_objetivo: s.alq.mes_objetivo, mes_maximo: s.alq.mes_maximo }))
-          : s.venc ? h("span", null, s.tipo || "—", " ", chipSemaforo(s.venc), s.prio && s.prio.activo ? h("span", { "data-ventas-vender-primero": s.no, title: "Simulación: comisión " + eur2(s.prio.total) + " al PVP (ordinaria " + eur2(s.prio.a) + ")" }, " ", h(Chip, { c: "verde" }, "★ Vender primero")) : null) : (s.tipo || "—")),
+          : s.venc ? h("span", null, s.tipo || "—", " ", s._grado ? null : chipSemaforo(s.venc), s.prio && s.prio.activo ? h("span", { "data-ventas-vender-primero": s.no, title: "Simulación: comisión " + eur2(s.prio.total) + " al PVP (ordinaria " + eur2(s.prio.a) + ")" }, " ", h(Chip, { c: "verde" }, "★ Vender primero")) : null) : (s.tipo || "—")),
         (() => { const pl = precioLista(s); return h("td", { title: pl ? pl.txt : "", style: { padding: "3px 6px", borderBottom: `1px solid ${T.border}`, whiteSpace: "nowrap", textAlign: "right", fontVariantNumeric: "tabular-nums" } }, pl ? eurT(pl.precio) : "—"); })(),
         td(s.motivo, { color: T.inkSoft, maxWidth: "240px", overflow: "hidden", textOverflow: "ellipsis" }),
-        td(s.nivel === 1 ? "en stock " + fFecha(s.fecha_clave) : cuentaAtras ? "pagar antes del " + fFecha(s.fecha_limite_pago) : fFecha(s.fecha_clave)),
-        cuentaAtras
+        td(atrasPago ? "pago definitivo " + fFecha(s.pago_vigente) : s._grado ? (String(s.tipo || "").toLowerCase() === "alquiler" ? "entrada HQ " : "desde ") + fFecha(s.fecha_clave)
+          : s.nivel === 1 ? "en stock " + fFecha(s.fecha_clave) : cuentaAtras ? "pagar antes del " + fFecha(s.fecha_limite_pago) : fFecha(s.fecha_clave)),
+        atrasPago ? td(s.dias_pago < 0 ? "vencido " + (-s.dias_pago) : "quedan " + s.dias_pago, { textAlign: "right", color: s.dias_pago <= 60 ? CH.rojo.fg : T.ink, fontWeight: s.dias_pago <= 60 ? 700 : 400 })
+        : s._grado ? td(dias == null ? "—" : String(dias), { textAlign: "right" })
+        : cuentaAtras
           // Cetelem (Jose 12/12/2026): cuenta atrás hasta el último día para pagar (un año desde la factura de compra)
           ? td(s.dias_para_pagar < 0 ? "vencido " + (-s.dias_para_pagar) : "quedan " + s.dias_para_pagar, { textAlign: "right", color: s.dias_para_pagar <= 30 ? CH.rojo.fg : T.ink, fontWeight: s.dias_para_pagar <= 30 ? 700 : 400 })
           : td(dias == null ? "—" : (dias > 0 ? "+" : "") + dias, { textAlign: "right", color: dias > 0 && s.nivel === 2 ? CH.rojo.fg : T.ink, fontWeight: dias > 0 && s.nivel === 2 ? 700 : 400 }),
@@ -1739,8 +1751,9 @@
           h(Chip, { c: "gris" }, String(ctx.st.stock.length))),
         h(SyncBC, { ctx }),
         abierto ? h(React.Fragment, null,
-          h("span", { style: { fontSize: "12px", color: T.inkSoft, marginLeft: "8px" } }, "Nivel"),
-          pill(!fNivel, "Todos", () => setFNivel("")), ["1", "2", "3", "0"].map((n) => h(React.Fragment, { key: n }, pill(fNivel === n, n === "0" ? "Sin nivel" : n, () => setFNivel(n)))),
+          h("span", { style: { fontSize: "12px", color: T.inkSoft, marginLeft: "8px" } }, ctx.st.stock.some((x) => x._grado) ? "Prioridad" : "Nivel"),
+          pill(!fNivel, "Todos", () => setFNivel("")), (ctx.st.stock.some((x) => x._grado) ? ["1", "2", "3", "4", "5", "0"] : ["1", "2", "3", "0"]).map((n) => h(React.Fragment, { key: n },
+            pill(fNivel === n, ctx.st.stock.some((x) => x._grado) ? GRADO[n] : n === "0" ? "Sin nivel" : n, () => setFNivel(n)))),
           h("span", { style: { fontSize: "12px", color: T.inkSoft, marginLeft: "8px" } }, "Tipo"),
           pill(!fTipo, "Todos", () => setFTipo("")), tipos.map((t) => h(React.Fragment, { key: t }, pill(fTipo === t, t, () => setFTipo(t))))) : null),
       abierto ? h("div", null,
@@ -1750,7 +1763,7 @@
           h("div", { "data-ventas-stock-scroll": "1", style: { maxHeight: "272px", overflowY: "auto" } },
             h("table", { style: { width: "100%", borderCollapse: "collapse", fontSize: "12.5px", tableLayout: "fixed" } },
               h("colgroup", null, ["56px", "230px", "136px", "72px", "92px", null, "170px", "92px", "104px", "52px", "116px"].map((w, i) => h("col", { key: i, style: w ? { width: w } : null }))),
-              h("thead", null, h("tr", null, th("Nivel"), th("Vehículo"), th("Código"), th("Tipo"), th(h("span", { title: "Alquiler: precio del mes actual para particular (cuadro de precios). Nuevos y ocasión: " + NOTA_PVP + "." }, "Precio IVA incl. ⓘ"), 1), th("Motivo"), th("Fecha clave"), th("Días", 1), th("Intereses Cetelem", 1), th("Oport.", 1), th(""))),
+              h("thead", null, h("tr", null, th(ctx.st.stock.some((x) => x._grado) ? "Prioridad" : "Nivel"), th("Vehículo"), th("Código"), th("Tipo"), th(h("span", { title: "Alquiler: precio del mes actual para particular (cuadro de precios). Nuevos y ocasión: " + NOTA_PVP + "." }, "Precio IVA incl. ⓘ"), 1), th("Motivo"), th("Fecha clave"), th("Días", 1), th("Intereses Cetelem", 1), th("Oport.", 1), th(""))),
               h("tbody", null, gr.filas)))))
           : h("div", { style: { padding: "0 10px 8px 28px", color: T.inkFaint, fontSize: "12px" } }, "Ningún vehículo a la venta con estos filtros.")) : null);
   }
@@ -1955,6 +1968,7 @@
     ["Comparador: comisión actual de alquiler", ["comparador_alquiler_fijo", "comparador_alquiler_mes"]],
     ["Nuevos en stock (simulación): ahorro y tesorería", ["ahorro_participacion", "interes_bancario_anual", "coste_capital_anual", "horizonte_meses", "tesoreria_120", "tesoreria_90", "tesoreria_60", "tesoreria_30", "tesoreria_limite"]],
     ["Vencimientos de nuevos y semáforo", ["pago_definitivo_meses", "prorroga_meses", "semaforo_critico", "semaforo_urgente", "semaforo_preferente", "semaforo_preventivo"]],
+    ["Prioridad de venta en Stock (alquiler: mes desde el que sube de grado)", ["prioridad_alquiler_prioritario", "prioridad_alquiler_urgente", "prioridad_alquiler_critico"]],
   ];
   const PARAM_TXT = {
     iedmt_tipo: "Tipo del IEDMT (Comunidad Valenciana)", iedmt_reduccion: "Reducción del IEDMT (vehículo de alquiler)", iva: "IVA",
