@@ -1392,11 +1392,21 @@
   function VentaVeh({ ctx, no, coste, intereses, tipo }) {
     const { T } = ctx;
     const cat = ctx.cat;
-    const ops = (ctx.ops || []).filter((o) => o.vehiculo_bc_no === no && !o.anulada).filter((o) => {
-      const f = cat.fase[o.fase_id] || {}; return f.compromiso || f.clave === "facturada" || f.tipo === "ganada"; });
+    // Se leen de la base al abrir (la lista cargada al entrar en el CRM puede estar atrasada si la fase cambió en la ficha)
+    const [ops, setOps] = useState([]);
     const [facts, setFacts] = useState([]);
     const [com, setCom] = useState({});
     useEffect(() => { (async () => {
+      const vend = (o) => { const f = cat.fase[o.fase_id] || {}; return f.compromiso || f.clave === "facturada" || f.tipo === "ganada"; };
+      let ops = (await leerSuave(sb().from("ventas_oportunidad_resumen").select("*").eq("vehiculo_bc_no", no).eq("anulada", false)) || []).filter(vend);
+      const base = ops.length ? await leerSuave(sb().from("ventas_oportunidad").select("id, iedmt_liberty").in("id", ops.map((o) => o.id))) : [];
+      const enCtx = Object.fromEntries((ctx.ops || []).map((o) => [o.id, o]));
+      const faltan = ops.filter((o) => !enCtx[o.id] && o.ficha_id);
+      const fichas = faltan.length ? await leerSuave(sb().from("ventas_ficha").select("*").in("id", faltan.map((o) => o.ficha_id))) || [] : [];
+      let cliDe = null; try { if (fichas.length) cliDe = await leerClientesBC(fichas); } catch (e) { cliDe = null; }
+      ops = ops.map((o) => { const c = enCtx[o.id]; const fi = c ? c._ficha : fichas.find((x) => x.id === o.ficha_id) || null;
+        return { ...o, ...((base || []).find((x) => x.id === o.id) || {}), _ficha: fi, _bc: c ? c._bc : cliDe && fi ? cliDe(fi, null) : null }; });
+      setOps(ops);
       const fs = await leerSuave(sb().from("ventas_bc_factura").select("*").eq("vehiculo_bc_no", no).order("fecha", { ascending: false }).limit(20));
       const nums = ops.map((o) => o.factura_bc_no).filter(Boolean).filter((n) => !(fs || []).some((f) => f.no === n));
       const extra = nums.length ? await leerSuave(sb().from("ventas_bc_factura").select("*").in("no", nums)) : [];
@@ -1411,7 +1421,7 @@
         try { const r = await q(sb().rpc("ventas_comision_simular", { p_op: o.id, p_precio_sin_iva: null, p_vehiculo: null })); if (r && r.aplica) c[o.id] = { total: r.comision_total }; } catch (e) { /* sin comisión */ }
       }
       setCom(c);
-    })(); }, [no, ops.map((o) => o.id + o.updated_at).join()]);
+    })(); }, [no]);
     const usadas = new Set(ops.map((o) => o.factura_bc_no).filter(Boolean));
     const sueltas = facts.filter((f) => !usadas.has(f.no) && f.vehiculo_bc_no === no);
     if (!ops.length && !sueltas.length) return h("div", { "data-ventas-veh-venta": "no", style: { fontSize: "12.5px", color: T.inkFaint } }, "Venta: sin compromiso ni factura de venta.");
