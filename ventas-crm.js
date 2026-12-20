@@ -236,10 +236,6 @@
     if (t < fin) return "hoy";
     return "proximas";
   }
-  const SECCIONES = [
-    ["nuevas", "Nuevas sin atender", "ambar"], ["atrasadas", "Atrasadas", "rojo"], ["hoy", "Hoy", "azul"],
-    ["proximas", "Próximas", "gris"], ["reactivar", "Aplazadas", "violeta"],
-  ];
   // Orden D-42: próxima acción, fase (más avanzada antes) y horizonte (más cercano antes). Sin prioridad manual.
   function ordenarAgenda(lista, cat) {
     const horiz = (o) => (cat.catal[o.horizonte_id] || { orden: 999 }).orden;
@@ -289,21 +285,6 @@
       h("button", { title: "Registrar actividad", "aria-label": "Registrar actividad", "data-ventas-act": o.numero, onClick: (e) => { e.stopPropagation(); onActividad(o); }, style: { ...btn(T), padding: "0", width: "26px", height: "24px", lineHeight: "22px", fontSize: "15px" } }, "+"));
   }
 
-  // Sección de la agenda: cabecera fina y lista con scroll propio para que la agenda quepa en una pantalla.
-  function Seccion({ ctx, id, titulo, color, lista, onAbrir, onActividad, alto }) {
-    const { T } = ctx;
-    const [abierta, setAbierta] = useState(() => !(lsGet("plegadas", []) || []).includes(id));
-    const plegar = () => { const v = !abierta; setAbierta(v); const p = (lsGet("plegadas", []) || []).filter((x) => x !== id); if (!v) p.push(id); lsSet("plegadas", p); };
-    return h("section", { style: { ...caja(T), padding: 0, overflow: "hidden", display: "flex", flexDirection: "column", minWidth: 0 } },
-      h("button", { onClick: plegar, "aria-expanded": abierta, style: { width: "100%", display: "flex", alignItems: "center", gap: "8px", padding: "6px 10px", background: "transparent", border: "none", cursor: "pointer", fontFamily: "inherit", textAlign: "left" } },
-        h("span", { style: { color: T.inkSoft, width: "10px", fontSize: "11px" } }, abierta ? "▾" : "▸"),
-        h("span", { style: { fontWeight: 800, color: T.ink, fontSize: "13px" } }, titulo),
-        h(Chip, { c: lista.length ? color : "gris" }, String(lista.length))),
-      abierta ? (lista.length
-        ? h("div", { style: { maxHeight: alto || "none", overflowY: "auto" } }, lista.map((o) => h(FilaOp, { key: o.id, ctx, o, onAbrir, onActividad, seccion: id })))
-        : h("div", { style: { padding: "0 10px 6px 28px", color: T.inkFaint, fontSize: "12px" } }, "Nada pendiente.")) : null);
-  }
-
   // ================= objetivos y temporada =================
   // Temporada: 1 de septiembre a 31 de agosto. Se identifica por el año de inicio (2026 = 2026/27).
   const MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
@@ -326,7 +307,7 @@
     return r;
   }
 
-  function PanelAgenda({ ctx, opsFiltro, objetivos, errObj }) {
+  function PanelAgenda({ ctx, opsFiltro, objetivos, errObj, soloTabla }) {
     const { T, cat, ops } = ctx;
     const hoy = hoyISO(), mesHoy = mesDe(hoy), tHoy = tempDe(hoy);
     const [temp, setTemp] = useState(tHoy);
@@ -361,8 +342,8 @@
     const fila = (f, total) => h("tr", { key: f.nombre, style: total ? { borderTop: `1px solid ${T.borderHi}` } : null },
       td(f.nombre, "left", true), td(f.planT, null, total), td(f.consT + " · " + pct(f.consT, f.planT), null, total),
       td(saldo(f.consH, f.planH)), td(saldo(f.consM, f.planM)), td(saldo(f.consR, f.planR)), td(f.planP, null, total));
-    return h("div", { style: { display: "grid", gridTemplateColumns: "minmax(200px, 260px) minmax(0, 1fr)", gap: "10px", marginBottom: "10px" } },
-      h("div", { "data-ventas-enjuego": "1", style: { ...caja(T), padding: "12px 14px" } },
+    return h("div", { style: { display: "grid", gridTemplateColumns: soloTabla ? "minmax(0, 1fr)" : "minmax(200px, 260px) minmax(0, 1fr)", gap: "10px", marginBottom: "12px" } },
+      soloTabla ? null : h("div", { "data-ventas-enjuego": "1", style: { ...caja(T), padding: "12px 14px" } },
         h(Lbl, { T }, "Operaciones en juego"),
         h("div", { style: { fontSize: "30px", fontWeight: 800, lineHeight: 1.1 } }, enJuego.length),
         h("div", { style: { fontSize: "12px", color: T.inkSoft } }, "abiertas y aplazadas"),
@@ -415,6 +396,240 @@
         : h("div", { style: { fontSize: "12.5px", color: T.inkFaint, marginTop: "6px" } }, "Ninguna en la temporada " + tempTxt(temp) + ".")) : null);
   }
 
+  // ================= agenda rediseñada (Jose 16/12/2026: «Agenda elegida + objetivos y prioridad de venta») =================
+  // Arriba: objetivo del mes del equipo (por tipo, «faltan N en X días», tu aportación informativa) y 4 cifras.
+  // En medio: lista Atrasadas / Hoy / Próximos 7 días a la izquierda y vista previa de la oportunidad a la derecha.
+  // Abajo: «Prioridad de venta» (4 vehículos que más urge vender) y las cerradas de la temporada.
+  const R = { borde: "#E3E6EA", linea: "#EEF0F3", suave: "#5B6670", fondo: "#F4F5F7", fila: "#FAFBFC", sel: "#FFF4E6", rojo: "#B42318", rojoBg: "#FDECEA", rojoBd: "#F4C7C3", ambarTxt: "#7A4A00" };
+  const tarjeta = (extra) => ({ background: "#FFFFFF", border: `1px solid ${R.borde}`, borderRadius: "16px", ...extra });
+  const DIAS_SEM = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
+  // Fecha de la próxima acción en palabras: «Ayer», «Hace 3 días», «10:30», «jue 18»…
+  function cuandoTxt(iso) {
+    if (!iso) return "Sin fecha";
+    const d = new Date(iso); if (isNaN(d)) return "—";
+    const dias = Math.round((iniDia(d) - iniDia()) / 864e5);
+    if (dias === 0) return d.getHours() || d.getMinutes() ? pad(d.getHours()) + ":" + pad(d.getMinutes()) : "Hoy";
+    if (dias === -1) return "Ayer";
+    if (dias < 0) return "Hace " + -dias + " días";
+    if (dias === 1) return "Mañana" + (d.getHours() || d.getMinutes() ? " " + pad(d.getHours()) + ":" + pad(d.getMinutes()) : "");
+    if (dias < 7) return DIAS_SEM[d.getDay()] + " " + d.getDate();
+    return fFecha(iso);
+  }
+  const tipoAccion = (cat, o) => (cat.accion[o.accion_siguiente_id] || {}).nombre || "";
+
+  // Banda superior: objetivo del mes (equipo, por tipo), tu aportación y cuatro cifras
+  function CabeceraAgenda({ ctx, grupos, opsFiltro, objetivos, errObj, verDetalle, setVerDetalle }) {
+    const { T, cat, ops, yo } = ctx;
+    const hoy = hoyISO(), mes = mesDe(hoy), temp = tempDe(hoy);
+    const obj = (objetivos || []).filter((x) => x.centro_id == null && !x.responsable_email);
+    const plan = {}; for (const x of obj) { const m = mesDe(x.mes); plan[m] = plan[m] || {}; plan[m][x.tipo_vehiculo_id] = (plan[m][x.tipo_vehiculo_id] || 0) + Number(x.unidades || 0); }
+    const cons = conseguidosPorMes(ops, cat);
+    const mias = conseguidosPorMes(ops.filter((o) => o.responsable_email === yo), cat);
+    const sumMes = (src, m) => Object.values(src[m] || {}).reduce((s, n) => s + n, 0);
+    const meses = mesesTemp(temp).filter((m) => m <= mes);
+    const tipos = (cat.porLista.estado_vehiculo || []).filter((c) => (plan[mes] || {})[c.id] || (cons[mes] || {})[c.id]);
+    const planMes = sumMes(plan, mes), consMes = sumMes(cons, mes), miasMes = sumMes(mias, mes);
+    const planTemp = mesesTemp(temp).reduce((s, m) => s + sumMes(plan, m), 0), consTemp = meses.reduce((s, m) => s + sumMes(cons, m), 0);
+    const fin = new Date(Number(mes.slice(0, 4)), Number(mes.slice(5, 7)), 0);
+    const quedan = Math.max(0, Math.round((fin - iniDia()) / 864e5) + 1);
+    const faltan = Math.max(0, planMes - consMes);
+    const acuerdo = ops.filter((o) => o.responsable_email === yo && (cat.fase[o.fase_id] || {}).clave === "acuerdo").length;
+    const abiertas = opsFiltro.filter((o) => (cat.fase[o.fase_id] || {}).tipo === "abierta");
+    const ponderado = opsFiltro.filter((o) => ["abierta", "aplazada"].includes((cat.fase[o.fase_id] || {}).tipo)).reduce((s, o) => s + Number(o.valor_ponderado || 0), 0);
+    const lblR = (t) => h("div", { style: { fontSize: "12px", fontWeight: 700, color: R.suave, textTransform: "uppercase" } }, t);
+    const cifra = (n, t, rojo, peq, k) => h("div", { "data-ventas-cifra": k, style: { ...tarjeta({ borderRadius: "14px", padding: "10px 14px" }), ...(rojo && n ? { background: R.rojoBg, borderColor: R.rojoBd } : null) } },
+      h("div", { style: { fontSize: peq ? "19px" : "24px", fontWeight: 700, color: rojo && n ? R.rojo : MARCA.negro, paddingTop: peq ? "3px" : 0, whiteSpace: "nowrap" } }, n),
+      h("div", { style: { fontSize: "12px", color: R.suave } }, t));
+    return h("div", { "data-ventas-cabecera": "1", style: { display: "flex", flexWrap: "wrap", gap: "12px", marginBottom: "12px" } },
+      h("div", { "data-ventas-objetivo-mes": "1", style: { ...tarjeta({ padding: "14px 20px" }), flex: "2.2 1 640px", display: "flex", flexWrap: "wrap", gap: "20px", alignItems: "center", minWidth: 0 } },
+        h("div", { style: { width: "190px" } },
+          lblR("Objetivo " + MESES[Number(mes.slice(5, 7)) - 1]),
+          errObj ? h("div", { style: { fontSize: "13px", color: T.warn, marginTop: "4px" } }, "No se pudieron leer los objetivos.")
+            : !planMes ? h("div", { style: { fontSize: "13px", color: R.suave, marginTop: "6px" } }, "Sin objetivo para este mes. Lo fija el gerente en la pestaña Objetivos.")
+            : h(React.Fragment, null,
+              h("div", { style: { fontSize: "34px", fontWeight: 700, marginTop: "2px", color: MARCA.negro } }, consMes, h("span", { style: { fontSize: "18px", color: R.suave } }, " / " + planMes)),
+              h("div", { style: { fontSize: "13px", color: R.suave } }, "compromisos del equipo"),
+              h("div", { "data-ventas-faltan": "1", style: { fontSize: "13px", marginTop: "6px", color: faltan ? R.ambarTxt : "#1F7A34", fontWeight: 700 } },
+                faltan ? "Faltan " + faltan + " en " + quedan + (quedan === 1 ? " día" : " días") : "Objetivo del mes cumplido"))),
+        h("div", { style: { flex: "1 1 220px", display: "flex", flexDirection: "column", gap: "10px", minWidth: 0 } },
+          tipos.length ? tipos.map((c) => { const p = (plan[mes] || {})[c.id] || 0, n = Math.max(0, (cons[mes] || {})[c.id] || 0), pc = p ? Math.min(100, Math.round((n * 100) / p)) : 100;
+            return h("div", { key: c.id, style: { fontSize: "13px" } },
+              h("div", { style: { display: "flex", justifyContent: "space-between" } }, h("span", null, c.nombre), h("b", null, n + " / " + p)),
+              h("div", { style: { height: "10px", background: "#E9EDF1", borderRadius: "6px", marginTop: "5px", overflow: "hidden" } },
+                h("div", { style: { width: pc + "%", height: "100%", background: pc >= 100 ? MARCA.secundario : MARCA.principal, borderRadius: "6px" } }))); })
+            : h("div", { style: { fontSize: "13px", color: R.suave } }, "Sin datos por tipo de vehículo este mes."),
+          h("button", { type: "button", "data-ventas-ver-objetivos": "1", "aria-expanded": verDetalle, onClick: () => setVerDetalle(!verDetalle), style: { alignSelf: "flex-start", background: "none", border: "none", padding: 0, cursor: "pointer", fontFamily: "inherit", fontSize: "12.5px", color: MARCA.secundario, textDecoration: "underline" } },
+            verDetalle ? "Ocultar el detalle de objetivos" : "Ver el detalle de objetivos (temporada y saldos)")),
+        h("div", { "data-ventas-aportacion": "1", style: { width: "180px", borderLeft: `1px solid ${R.linea}`, paddingLeft: "20px" } },
+          lblR("Tu aportación"),
+          h("div", { style: { fontSize: "28px", fontWeight: 700, marginTop: "2px", color: MARCA.negro } }, Math.max(0, miasMes), h("span", { style: { fontSize: "14px", color: R.suave, fontWeight: 400 } }, " de " + Math.max(0, consMes))),
+          h("div", { style: { fontSize: "13px", color: R.suave } }, "Temporada: " + consTemp + (planTemp ? " / " + planTemp : "") + " equipo"),
+          acuerdo ? h("div", { style: { fontSize: "13px", marginTop: "4px" } }, acuerdo + (acuerdo === 1 ? " tuya" : " tuyas") + " en " + ((cat.fases.find((f) => f.clave === "acuerdo") || {}).nombre || "Acuerdo verbal")) : null)),
+      h("div", { style: { flex: "1 1 300px", display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" } },
+        cifra(grupos.atrasadas.length, "Atrasadas", true, false, "atrasadas"),
+        cifra(grupos.hoy.length, "Para hoy", false, false, "hoy"),
+        cifra(abiertas.length, "Abiertas", false, false, "abiertas"),
+        cifra(eurT(ponderado), "Ponderado (importe × probabilidad)", false, true, "ponderado")));
+  }
+
+  // Lista de la izquierda: Nuevas sin atender, Atrasadas, Hoy, Próximos 7 días y Más adelante (o solo Aplazadas)
+  function ListaAgenda({ ctx, grupos, sel, onSel, filtro, setFiltro, responsables, verAplazadas, setVerAplazadas }) {
+    const { T, cat, yo, personas } = ctx;
+    const fin7 = new Date(iniDia().getTime() + 8 * 864e5);
+    const prox7 = grupos.proximas.filter((o) => new Date(o.fecha_proxima_accion) < fin7);
+    const despues = grupos.proximas.filter((o) => new Date(o.fecha_proxima_accion) >= fin7);
+    const [verDespues, setVerDespues] = useState(() => lsGet("ver_despues", false));
+    useEffect(() => lsSet("ver_despues", verDespues), [verDespues]);
+    const bloques = verAplazadas ? [["reactivar", "Aplazadas", grupos.reactivar, MARCA.secundario]]
+      : [["nuevas", "Nuevas sin atender", grupos.nuevas, R.ambarTxt], ["atrasadas", "Atrasadas", grupos.atrasadas, R.rojo], ["hoy", "Hoy", grupos.hoy, MARCA.negro], ["prox7", "Próximos 7 días", prox7, R.suave], ["despues", "Más adelante", despues, R.suave]];
+    const chip = (on, txt, onClick, k) => h("button", { type: "button", "data-ventas-chip": k, "aria-pressed": on, onClick, style: { cursor: "pointer", padding: "6px 12px", borderRadius: "999px", fontSize: "13px", fontFamily: "inherit", border: `1px solid ${on ? MARCA.secundario : "#CBD2D9"}`, background: on ? MARCA.secundario : "#FFFFFF", color: on ? "#FFFFFF" : MARCA.negro } }, txt);
+    const selPeq = (val, vacioTxt, onChange, options, k) => h("select", { "data-ventas-filtro": k, value: val || "", onChange: (e) => onChange(e.target.value), style: { cursor: "pointer", padding: "5px 8px", borderRadius: "999px", fontSize: "13px", fontFamily: "inherit", border: `1px solid ${val ? MARCA.secundario : "#CBD2D9"}`, background: "#FFFFFF", color: MARCA.negro, maxWidth: "120px" } },
+      h("option", { value: "" }, vacioTxt), options.map(([v, l]) => h("option", { key: v, value: v }, l)));
+    const otros = responsables.filter((e) => e !== yo);
+    const fila = (o, id) => {
+      const f = cat.fase[o.fase_id] || {};
+      const activa = sel === o.id;
+      const atrasada = id === "atrasadas";
+      const ms = marcaStock(ctx, o);
+      const cuando = id === "reactivar" ? (o.fecha_reactivacion ? (o.fecha_reactivacion <= hoyISO() ? "Reactivar ya" : fFecha(o.fecha_reactivacion)) : "Sin fecha")
+        : id === "nuevas" && !o.fecha_proxima_accion ? "Nueva" : cuandoTxt(o.fecha_proxima_accion);
+      const linea2 = [tipoAccion(cat, o), o.proxima_accion_nota].filter(Boolean).join(" · ") || (id === "reactivar" ? "Aplazada" : "Sin próxima acción");
+      return h("button", { key: o.id, type: "button", "data-ventas-op": o.numero, "aria-pressed": activa, onClick: () => onSel(o.id), onDoubleClick: () => onSel(o.id, true),
+        style: { display: "block", width: "100%", textAlign: "left", fontFamily: "inherit", cursor: "pointer", padding: "10px 16px 10px 12px", border: "none", borderBottom: `1px solid ${R.linea}`, borderLeft: `4px solid ${activa ? MARCA.principal : "transparent"}`, background: activa ? R.sel : "#FFFFFF", fontSize: "13px", color: MARCA.negro } },
+        h("div", { style: { display: "flex", justifyContent: "space-between", gap: "10px" } },
+          h("b", { style: { fontSize: "14px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 } }, nombreCli(o._ficha, o._bc)),
+          h("span", { style: { color: atrasada || cuando === "Reactivar ya" ? R.rojo : id === "hoy" ? R.ambarTxt : R.suave, fontWeight: 700, whiteSpace: "nowrap" } }, cuando)),
+        h("div", { style: { display: "flex", alignItems: "center", gap: "8px", marginTop: "3px" } },
+          h("span", { style: { flex: 1, color: R.suave, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 } }, linea2),
+          ms ? h(NivelChip, { s: ms, txt: nombreNivel(ms) }) : null,
+          h(Chip, { c: colorFase(f) }, f.nombre || "—")));
+    };
+    return h("div", { "data-ventas-lista": "1", style: { ...tarjeta({ overflow: "hidden" }), flex: "0 1 440px", minWidth: "300px", display: "flex", flexDirection: "column" } },
+      h("div", { style: { display: "flex", flexWrap: "wrap", gap: "6px", padding: "12px 14px", borderBottom: `1px solid ${R.borde}` } },
+        chip(filtro.resp === "__yo" || filtro.resp === yo, "Mías", () => setFiltro({ ...filtro, resp: "__yo" }), "mias"),
+        chip(!filtro.resp, "Equipo", () => setFiltro({ ...filtro, resp: "" }), "equipo"),
+        otros.length ? selPeq(filtro.resp && filtro.resp !== "__yo" && filtro.resp !== yo ? filtro.resp : "", "Comercial ▾", (v) => setFiltro({ ...filtro, resp: v }), otros.map((e) => [e, nomPersona(personas, e)]), "resp") : null,
+        selPeq(filtro.centro ? String(filtro.centro) : "", "Centro ▾", (v) => setFiltro({ ...filtro, centro: v }), cat.ops("centro").map(([v, l]) => [String(v), l]), "centro"),
+        chip(verAplazadas, "Aplazadas " + grupos.reactivar.length, () => setVerAplazadas(!verAplazadas), "aplazadas")),
+      h("div", { style: { overflowY: "auto", maxHeight: "max(420px, calc(100vh - 330px))" } },
+        bloques.map(([id, t, lista, color]) => {
+          if (!lista.length && id !== "hoy" && !verAplazadas) return null;
+          const plegado = id === "despues" && !verDespues;
+          return h("div", { key: id, "data-ventas-bloque": id },
+            h("div", { onClick: id === "despues" ? () => setVerDespues(!verDespues) : undefined, style: { display: "flex", alignItems: "center", gap: "8px", fontSize: "12px", fontWeight: 700, textTransform: "uppercase", color, padding: "12px 16px 4px", background: R.fila, borderBottom: `1px solid ${R.linea}`, cursor: id === "despues" ? "pointer" : "default" } },
+              id === "despues" ? (plegado ? "▸ " : "▾ ") : null, t, h("span", { style: { color: R.suave, fontWeight: 400 } }, String(lista.length))),
+            plegado ? null : lista.length ? lista.map((o) => fila(o, id))
+              : h("div", { style: { padding: "10px 16px", color: T.inkFaint, fontSize: "13px" } }, id === "hoy" ? "Nada para hoy." : "Ninguna."));
+        }),
+        !verAplazadas && !grupos.nuevas.length && !grupos.atrasadas.length && !grupos.hoy.length && !grupos.proximas.length
+          ? h("div", { style: { padding: "16px", color: R.suave, fontSize: "13px" } }, "No hay oportunidades pendientes con estos filtros.") : null));
+  }
+
+  // Vista previa de la oportunidad seleccionada (derecha)
+  function VistaPrevia({ ctx, o, onFicha, onActividad }) {
+    const { cat } = ctx;
+    const [acts, setActs] = useState(null);
+    const [docs, setDocs] = useState(null);
+    useEffect(() => {
+      if (!o) return; let vivo = true; setActs(null); setDocs(null);
+      (async () => {
+        try { const r = await q(sb().from("ventas_actividad").select("id,fecha,accion_id,comentario,fase_anterior_id,fase_nueva_id").eq("oportunidad_id", o.id).order("fecha", { ascending: false }).limit(3)); if (vivo) setActs(r); } catch (e) { if (vivo) setActs([]); }
+        const conds = [];
+        if (o.numero) conds.push("oportunidad_numero.eq." + Number(o.numero));
+        if (o._ficha && o._ficha.bc_no) conds.push("cliente_no.eq." + JSON.stringify(o._ficha.bc_no));
+        if (!conds.length) { if (vivo) setDocs([]); return; }
+        try { const r = await q(sb().from("ventas_bc_documento").select("tipo,numero,fecha,importe_con_iva,oportunidad_numero").eq("activo", true).eq("tipo", "oferta").or(conds.join(",")).order("fecha", { ascending: false }).limit(20)); if (vivo) setDocs(r); } catch (e) { if (vivo) setDocs([]); }
+      })();
+      return () => { vivo = false; };
+    }, [o && o.id]);
+    if (!o) return h("div", { "data-ventas-previa": "0", style: { ...tarjeta({ padding: "40px 26px" }), flex: "1 1 480px", minWidth: 0, color: R.suave, fontSize: "14px", textAlign: "center" } }, "Elige una oportunidad de la lista para ver su resumen.");
+    const f = cat.fase[o.fase_id] || {};
+    const aplazada = f.tipo === "aplazada";
+    const atrasada = o.fecha_proxima_accion && new Date(o.fecha_proxima_accion) < iniDia();
+    const centro = o.centro_responsable_id ? cat.nom(o.centro_responsable_id) : null;
+    const contacto = [telCli(o._ficha, o._bc), mailCli(o._ficha, o._bc)].filter(Boolean).join(" · ");
+    const intereses = [...o._intC.map((id) => cat.nom(id)), ...o._intM.map((id) => nombreModelo(cat, id))].filter((x) => x && x !== "—");
+    const veh = o._veh ? [[o._veh.marca, o._veh.modelo].filter(Boolean).join(" ") || o._veh.no, [codVeh(o._veh), o._veh.tipo].filter(Boolean).join(" · ")]
+      : o.vehiculo_modelo_id ? [nombreModelo(cat, o.vehiculo_modelo_id), cat.nom(o.tipo_vehiculo_id) !== "—" ? cat.nom(o.tipo_vehiculo_id) : "sin unidad concreta"]
+      : o._intV.length ? [o._intV.length + (o._intV.length === 1 ? " vehículo" : " vehículos") + " en estudio", o._intV.slice(0, 3).map((no) => codVeh((ctx.st && ctx.st.stockIdx[no]) || { no })).join(", ")]
+      : [intereses.length ? "Busca: " + intereses.slice(0, 2).join(", ") : "Sin vehículo", intereses.length > 2 ? "y " + (intereses.length - 2) + " más" : "aún sin elegir"];
+    const precio = o.importe_final != null ? [o.importe_final, "facturado"] : o.importe_compromiso != null ? [o.importe_compromiso, "pactado, IVA incl."] : o.importe_previsto != null ? [o.importe_previsto, "previsto, IVA incl."] : o.presupuesto_cliente != null ? [o.presupuesto_cliente, "presupuesto del cliente"] : null;
+    const ofertas = docs || [];
+    const ult = ofertas[0];
+    const caja3 = (t, b, s, k) => h("div", { "data-ventas-previa-dato": k, style: { background: R.fondo, borderRadius: "12px", padding: "12px 14px", minWidth: 0 } },
+      h("div", { style: { color: R.suave, fontSize: "12px" } }, t),
+      h("b", { style: { display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, b),
+      h("div", { style: { color: R.suave, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, s));
+    const btnR = (prim) => ({ height: "42px", padding: prim ? "0 18px" : "0 14px", borderRadius: "10px", border: prim ? "0" : "1px solid #CBD2D9", background: prim ? MARCA.principal : "#FFFFFF", color: MARCA.negro, fontFamily: "inherit", fontSize: prim ? "15px" : "14px", fontWeight: prim ? 700 : 400, cursor: "pointer", whiteSpace: "nowrap" });
+    return h("div", { "data-ventas-previa": o.numero, style: { ...tarjeta({ padding: "22px 26px" }), flex: "1 1 480px", minWidth: 0, display: "flex", flexDirection: "column", gap: "16px", alignSelf: "flex-start" } },
+      h("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "flex-start", gap: "14px" } },
+        h("div", { style: { flex: 1, minWidth: "220px" } },
+          h("div", { style: { fontSize: "13px", color: R.suave, display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px" } },
+            ["#" + o.numero, centro, corto(o.responsable_email)].filter(Boolean).join(" · "),
+            h(Chip, { c: colorFase(f) }, (f.nombre || "—") + (f.probabilidad != null && f.tipo === "abierta" ? " " + numES(f.probabilidad) + " %" : ""))),
+          h("div", { style: { fontSize: "24px", fontWeight: 700, marginTop: "4px", color: MARCA.negro } }, nombreCli(o._ficha, o._bc)),
+          contacto ? h("div", { style: { fontSize: "14px", color: R.suave, marginTop: "4px" } }, contacto) : null),
+        h("button", { type: "button", "data-ventas-abrir-ficha": o.numero, onClick: () => onFicha(o.id), style: btnR(false) }, "Abrir ficha completa")),
+      h("div", { "data-ventas-proxima": "1", style: { border: `2px solid ${atrasada ? R.rojo : MARCA.principal}`, borderRadius: "14px", padding: "14px 18px", display: "flex", flexWrap: "wrap", alignItems: "center", gap: "14px" } },
+        h("div", { style: { flex: 1, minWidth: "200px" } },
+          h("div", { style: { fontSize: "12px", color: atrasada ? R.rojo : R.ambarTxt, fontWeight: 700, textTransform: "uppercase" } },
+            aplazada ? "Reactivar " + fFecha(o.fecha_reactivacion) : [o.fecha_proxima_accion ? cuandoTxt(o.fecha_proxima_accion) + (atrasada ? "" : "") : "Sin próxima acción", tipoAccion(cat, o)].filter(Boolean).join(" · ")),
+          h("div", { style: { fontSize: "18px", fontWeight: 700, marginTop: "4px" } }, o.proxima_accion_nota || (aplazada ? "Oportunidad aplazada" : "Registra lo que has hecho y la siguiente acción"))),
+        h("button", { type: "button", "data-ventas-act": o.numero, onClick: () => onActividad(o), style: btnR(true) }, "Registrar actividad")),
+      h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: "12px", fontSize: "14px" } },
+        caja3("Vehículo", veh[0], veh[1], "vehiculo"),
+        caja3("Precio", precio ? eurT(precio[0]) : "—", precio ? precio[1] : "sin precio todavía", "precio"),
+        caja3("Ofertas BC", docs == null ? "…" : String(ofertas.length), ult ? "última " + ult.numero + " · " + fFecha(ult.fecha) : "ninguna enlazada", "ofertas")),
+      o.peticiones_especiales || o.observaciones ? h("div", { style: { fontSize: "13.5px", color: MARCA.negro, background: R.fila, border: `1px solid ${R.linea}`, borderRadius: "10px", padding: "8px 12px" } },
+        o.peticiones_especiales ? h("div", null, h("b", null, "Pide: "), o.peticiones_especiales) : null,
+        o.observaciones ? h("div", null, h("b", null, "Notas: "), o.observaciones) : null) : null,
+      h("div", null,
+        h("div", { style: { fontSize: "12px", fontWeight: 700, color: R.suave, textTransform: "uppercase", marginBottom: "4px" } }, "Últimas actividades"),
+        acts == null ? h("div", { style: { fontSize: "13px", color: R.suave, padding: "8px 0" } }, "Cargando…")
+          : !acts.length ? h("div", { style: { fontSize: "13px", color: R.suave, padding: "8px 0" } }, "Todavía no hay actividades.")
+          : acts.map((a, i) => h("div", { key: a.id, style: { display: "flex", gap: "14px", padding: "10px 0", borderBottom: i < acts.length - 1 ? `1px solid ${R.linea}` : "none", fontSize: "14px" } },
+            h("span", { style: { width: "70px", flexShrink: 0, color: R.suave } }, new Date(a.fecha).toLocaleDateString("es-ES", { day: "2-digit", month: "short" })),
+            h("b", { style: { width: "96px", flexShrink: 0 } }, (cat.accion[a.accion_id] || {}).nombre || "Nota"),
+            h("span", { style: { flex: 1, minWidth: 0 } }, a.comentario || "",
+              a.fase_nueva_id && a.fase_anterior_id && a.fase_nueva_id !== a.fase_anterior_id ? h("span", { style: { color: R.suave } }, " → " + ((cat.fase[a.fase_nueva_id] || {}).nombre || "")) : null)))));
+  }
+
+  // Prioridad de venta: los 4 vehículos que más urge vender, con los clientes que los buscan
+  function PrioridadVenta({ ctx, onVerStock, onNueva }) {
+    const { cat, yo, ops } = ctx;
+    const [verVeh, setVerVeh] = useState(null);
+    if (ctx.stErr || !ctx.st || !ctx.st.stock.length) return null;
+    const stock = ctx.st.stock;
+    const top = stock.filter((s) => s.nivel && s.nivel <= 2).slice(0, 4);
+    const lista = top.length ? top : stock.filter((s) => s.nivel).slice(0, 4);
+    if (!lista.length) return null;
+    const abiertas = ops.filter((o) => ["abierta", "aplazada"].includes((cat.fase[o.fase_id] || {}).tipo));
+    const quien = (s) => {
+      const modelo = norm([s.marca, s.modelo].filter(Boolean).join(" "));
+      const encaja = (o) => o._intV.includes(s.no) || o.vehiculo_bc_no === s.no || (modelo && o._intM.some((id) => { const n = norm(nombreModelo(cat, id)); return n && (n === modelo || n === norm(s.modelo || "")); }));
+      const todos = abiertas.filter(encaja);
+      return { mias: todos.filter((o) => o.responsable_email === yo).length, equipo: todos.length };
+    };
+    const porTipo = {}; for (const s of stock) { const t = s.tipo || "Otros"; porTipo[t] = (porTipo[t] || 0) + 1; }
+    return h("div", { "data-ventas-prioridad": "1", style: { ...tarjeta({ padding: "14px 20px" }), display: "flex", flexDirection: "column", gap: "10px", marginTop: "12px" } },
+      verVeh ? h(VehiculoDetalle, { ctx, s: verVeh, onClose: () => setVerVeh(null), onNueva }) : null,
+      h("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "12px", fontSize: "14px" } },
+        h("b", null, "Prioridad de venta"),
+        h("span", { style: { color: R.suave } }, "los que más cuestan cada día que siguen en stock"),
+        h("span", { style: { flex: 1 } }),
+        h("span", { style: { color: R.suave } }, Object.entries(porTipo).map(([t, n]) => t + " " + n).join(" · ")),
+        h("button", { type: "button", "data-ventas-ver-stock": "1", onClick: onVerStock, style: { background: "none", border: "none", padding: 0, cursor: "pointer", fontFamily: "inherit", fontSize: "14px", color: MARCA.secundario, textDecoration: "underline" } }, "Ver todo el stock")),
+      h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "10px" } },
+        lista.map((s) => { const pl = precioLista(s); const c = quien(s); const urg = s.nivel === 1;
+          return h("button", { key: s.no, type: "button", "data-ventas-prio": s.no, onClick: () => setVerVeh(s), style: { ...tarjeta({ borderRadius: "14px", padding: "12px 14px" }), textAlign: "left", fontFamily: "inherit", cursor: "pointer", fontSize: "13px", display: "flex", flexDirection: "column", gap: "4px", minWidth: 0, color: MARCA.negro } },
+            h("div", { style: { display: "flex", justifyContent: "space-between", gap: "8px" } }, h(NivelChip, { s }), h("b", null, pl ? eurT(pl.precio) : "—")),
+            h("b", { style: { fontSize: "14px", marginTop: "4px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, [s.marca, s.modelo].filter(Boolean).join(" ") || s.no),
+            h("span", { style: { color: R.suave } }, [codVeh(s), s.tipo].filter(Boolean).join(" · ")),
+            h("span", { style: { color: urg ? R.rojo : R.ambarTxt, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, title: s.motivo || "" }, s.motivo || GRADO_DESC[s.nivel || 0]),
+            h("span", { style: { marginTop: "4px", color: c.mias ? MARCA.secundario : R.suave, fontWeight: c.mias ? 700 : 400 } },
+              c.mias ? "★ " + (c.mias === 1 ? "1 cliente tuyo lo busca" : c.mias + " clientes tuyos lo buscan") : c.equipo ? (c.equipo === 1 ? "1 cliente del equipo" : c.equipo + " clientes del equipo") : "Sin clientes que encajen")); })));
+  }
+
   // ================= vista principal =================
   function VentasView(props) {
     const T = conMarca(props.T || T0), F = FMARCA;
@@ -438,6 +653,9 @@
     const [errObj, setErrObj] = useState("");
     const [st, setSt] = useState(null);
     const [stErr, setStErr] = useState("");
+    const [verDetalle, setVerDetalle] = useState(() => lsGet("ver_obj_detalle", false)); // detalle de objetivos (tabla de saldos)
+    const [verAplazadas, setVerAplazadas] = useState(false);
+    const [selId, setSelId] = useState(null); // oportunidad en la vista previa de la agenda
 
     const verRevisarRef = React.useRef(false); // admin o gestor: lista «Revisar» y errores de la sincronización
     async function recargarStock() {
@@ -474,6 +692,7 @@
       return () => { vivo = false; };
     }, []);
     useEffect(() => lsSet("vista", vista), [vista]);
+    useEffect(() => lsSet("ver_obj_detalle", verDetalle), [verDetalle]);
     useEffect(() => { if (yo) lsSet("filtro:" + yo, filtro); }, [filtro, yo]);
 
     const recargarCat = async () => setCat(await cargarCatalogos());
@@ -500,15 +719,13 @@
 
     const tabBtn = (id, l) => h("button", { key: id, role: "tab", "aria-selected": vista === id, onClick: () => setVista(id), style: { ...btn(T, vista === id ? "p" : null), padding: "6px 12px" } }, l);
     const filtroSel = (val, vacioTxt, onChange, options) => h("div", { style: { width: "150px" } }, h(Sel, { T, value: val, vacioTxt, onChange, options }));
-    // Alto de cada lista: la agenda (2 columnas, 3 filas de secciones) cabe en una pantalla; si una lista es larga, scroll dentro.
-    const altoLista = "max(120px, calc((100vh - 470px) / 3))";
     return h("div", { style: { fontFamily: F.body, color: T.ink } },
       h("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px", marginBottom: "10px" } },
         h("div", { style: { fontSize: "18px", fontWeight: 800, marginRight: "4px", borderLeft: `4px solid ${MARCA.principal}`, paddingLeft: "8px" } }, "Ventas"),
         h("div", { role: "tablist", style: { display: "flex", gap: "4px" } }, tabBtn("agenda", "Agenda"), tabBtn("buscar", "Buscar"), tabBtn("stock", "Stock"), tabBtn("vendidos", "Vendidos"), tabBtn("objetivos", "Objetivos"), rol === "admin" || gestor ? tabBtn("direccion", "Dirección") : null),
         vista === "objetivos" || vista === "direccion" ? h("div", { style: { flex: 1 } }) : h("div", { style: { flex: "1 1 200px", minWidth: "160px" } }, h(Txt, { T, value: texto, onChange: setTexto, placeholder: vista === "buscar" ? "Buscar: nombre, teléfono, correo, modelo, nº…" : "Filtrar…" })),
-        vista === "objetivos" || vista === "direccion" ? null : filtroSel(filtro.resp, "Responsable: todos", (v) => setFiltro({ ...filtro, resp: v || "" }), [["__yo", "Mías"], ...responsables.map((e) => [e, nomPersona(personas, e)])]),
-        vista === "objetivos" || vista === "direccion" ? null : filtroSel(filtro.centro, "Centro: todos", (v) => setFiltro({ ...filtro, centro: v || "" }), cat.ops("centro")),
+        vista === "objetivos" || vista === "direccion" || vista === "agenda" ? null : filtroSel(filtro.resp, "Responsable: todos", (v) => setFiltro({ ...filtro, resp: v || "" }), [["__yo", "Mías"], ...responsables.map((e) => [e, nomPersona(personas, e)])]),
+        vista === "objetivos" || vista === "direccion" || vista === "agenda" ? null : filtroSel(filtro.centro, "Centro: todos", (v) => setFiltro({ ...filtro, centro: v || "" }), cat.ops("centro")),
         vista === "buscar" ? filtroSel(filtro.fase, "Fase: todas", (v) => setFiltro({ ...filtro, fase: v || "" }), cat.fases.map((f) => [f.id, f.nombre])) : null,
         h("button", { "data-ventas-nueva": "1", onClick: () => setAlta({}), style: btn(T, "p") }, "+ Nueva oportunidad")),
       err ? h("div", { style: { marginBottom: "10px" } }, h(Aviso, { T, tipo: "error" }, err)) : null,
@@ -521,13 +738,20 @@
           h("button", { "data-ventas-quitar-filtro": "1", onClick: () => { setFiltro({ resp: "", centro: "", fase: "" }); setTexto(""); }, style: { ...btn(T), padding: "4px 10px" } }, "Quitar filtros"))
         : null,
       vista === "agenda"
-        ? h(React.Fragment, null,
-          h(PanelAgenda, { ctx, opsFiltro: filtradas, objetivos, errObj }),
-          h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(560px, 100%), 1fr))", gap: "10px", alignItems: "start", marginBottom: "10px" } },
-            SECCIONES.map(([id, t, c]) => h(Seccion, { key: id, ctx, id, titulo: t, color: c, lista: grupos[id], onAbrir: setAbierta, onActividad: setActDe, alto: altoLista }))),
-          // Vehículos a la venta debajo de las oportunidades (Jose 12/12/2026)
-          h(StockVender, { ctx, onAbrir: setAbierta, onNueva: (no) => setAlta({ veh: no }) }),
-          h(CerradasTemporada, { ctx, opsFiltro: filtradas, onAbrir: setAbierta }))
+        ? (() => {
+          // Seleccionada en la vista previa: la elegida si sigue en la lista; si no, la primera
+          const enLista = verAplazadas ? grupos.reactivar : [...grupos.nuevas, ...grupos.atrasadas, ...grupos.hoy, ...grupos.proximas];
+          const selOp = enLista.find((o) => o.id === selId) || enLista[0] || null;
+          return h(React.Fragment, null,
+            h(CabeceraAgenda, { ctx, grupos, opsFiltro: filtradas, objetivos, errObj, verDetalle, setVerDetalle }),
+            verDetalle ? h(PanelAgenda, { ctx, opsFiltro: filtradas, objetivos, errObj, soloTabla: true }) : null,
+            h("div", { style: { display: "flex", flexWrap: "wrap", gap: "20px", alignItems: "flex-start" } },
+              h(ListaAgenda, { ctx, grupos, sel: selOp && selOp.id, onSel: (id, abrir) => { setSelId(id); if (abrir) setAbierta(id); }, filtro, setFiltro, responsables, verAplazadas, setVerAplazadas }),
+              h(VistaPrevia, { ctx, o: selOp, onFicha: setAbierta, onActividad: setActDe })),
+            // Prioridad de venta debajo (Jose 16/12/2026); la tabla completa del stock está en la pestaña Stock
+            h(PrioridadVenta, { ctx, onVerStock: () => setVista("stock"), onNueva: (no) => setAlta({ veh: no }) }),
+            h(CerradasTemporada, { ctx, opsFiltro: filtradas, onAbrir: setAbierta }));
+        })()
         : vista === "stock" ? h(StockPantalla, { ctx, onAbrir: setAbierta, onNueva: (no) => setAlta({ veh: no }) })
         : vista === "vendidos" ? h(Vendidos, { ctx, onAbrir: setAbierta })
         : vista === "objetivos" ? h(Objetivos, { ctx, objetivos, onGuardado: recargar })
