@@ -81,7 +81,8 @@
   const est = (k) => E[k] || { l: k || "—", f: "consulta", c: "gris", sig: [] };
   const FASES = [["consulta", "Consulta"], ["presupuesto", "Presupuesto"], ["piezas", "Piezas"], ["cita", "Cita"], ["retirar", "Para retirar o enviado"]];
   const RECORRIDO = ["consulta", "presupuesto", "piezas", "cita", "retirar"];
-  const CAMPOS = { docs_extra: "Otros documentos de BC", vehiculos_extra: "Otros vehículos", sin_bc: "Cobro sin documento de BC", cobro_metodo: "Forma de pago", cobro_concepto: "Concepto del cobro", movil: "Móvil", factura_bc: "Factura de servicio", importe_pactado: "Pactado antes de la visita", vendido_items: "Vendido en la visita", pactado_at: "Foto de lo pactado", pactado_origen: "Origen de lo pactado", pagado_at: "Pago completado", saldo_pagado: "Saldo pagado", envio_agencia: "Agencia del envío", envio_seguimiento: "Nº de seguimiento", envio_direccion: "Dirección de envío", enviado_at: "Enviado", standby_at: "Standby desde", standby_motivo: "Motivo del standby", plazo_desde: "Plazo reiniciado", clave: "Clave", estado: "Estado", proxima_accion: "Próxima acción", responsable: "Responsable", fecha_limite: "Fecha límite", recordar_at: "Recordar el", oferta_bc: "Oferta BC", pedido_bc: "Pedido BC",
+  const SEG_EST = [["pendiente", "Sin enviar al perito"], ["enviado", "Enviado al perito"], ["aprobado", "Aprobado"], ["rechazado", "Rechazado"]];
+  const CAMPOS = { seguro_aseguradora: "Aseguradora", seguro_siniestro: "Nº de siniestro", seguro_perito: "Perito", seguro_estado: "Peritaje", franquicia: "Franquicia (cliente)", franquicia_pagada_at: "Franquicia pagada", seguro_pagado_at: "Seguro pagado", docs_extra: "Otros documentos de BC", docs_quitados: "Documentos quitados del caso", vehiculos_extra: "Otros vehículos", sin_bc: "Cobro sin documento de BC", cobro_metodo: "Forma de pago", cobro_concepto: "Concepto del cobro", movil: "Móvil", factura_bc: "Factura de servicio", importe_pactado: "Pactado antes de la visita", vendido_items: "Vendido en la visita", pactado_at: "Foto de lo pactado", pactado_origen: "Origen de lo pactado", pagado_at: "Pago completado", saldo_pagado: "Saldo pagado", envio_agencia: "Agencia del envío", envio_seguimiento: "Nº de seguimiento", envio_direccion: "Dirección de envío", enviado_at: "Enviado", standby_at: "Standby desde", standby_motivo: "Motivo del standby", plazo_desde: "Plazo reiniciado", clave: "Clave", estado: "Estado", proxima_accion: "Próxima acción", responsable: "Responsable", fecha_limite: "Fecha límite", recordar_at: "Recordar el", oferta_bc: "Oferta BC", pedido_bc: "Pedido BC",
     garantia_100: "100 % garantía", senal_importe: "Señal / pagado a cuenta", senal_comprobante_at: "Comprobante", senal_aviso_at: "Aviso a contabilidad", garantia_fabricante: "Fabricante",
     garantia_reclamacion: "Nº reclamación", garantia_ultimo_contacto: "Último contacto fabricante", garantia_resultado: "Resultado garantía", garantia_cubre: "Cubre", garantia_no_cubre: "No cubre",
     piezas_previstas: "Llegada de piezas", cita_at: "Cita", horas_estimadas: "Horas estimadas", cerrado_at: "Cerrado", motivo_cierre: "Motivo de cierre", archivado: "Archivado", rama: "Rama", vehiculo: "Vehículo",
@@ -243,7 +244,7 @@
         const cam = a.map((x) => { const y = de.find((z) => mismoVeh(x, z)); const t = y ? difVeh(y, x) : ""; return t ? `Vehículo ${x.modelo || ""}${x.bc_ps ? " (" + x.bc_ps + ")" : ""}: ${t}` : ""; }).filter(Boolean);
         return [...cam, add.length ? "Vehículo añadido: " + add.map(vehTxt).join(", ") : "", del.length ? "Vehículo quitado de la ficha: " + del.map(vehTxt).join(", ") : "", bc.length ? "Vehículo en BC: " + bc.map((x) => `${vehTxt(x)} (${x.bc_ps})`).join(", ") : ""].filter(Boolean).join(" · ") || "Vehículos actualizados";
       }
-      const f = (x) => (x == null || x === "" ? "—" : k === "docs_extra" ? ((Array.isArray(x) ? x : []).map(txtDoc).filter(Boolean).join(" · ") || "—") : k === "tipo" ? lblTipos(x) : k === "canal" ? lbl(CANALES, x) : typeof x === "boolean" ? (x ? "sí" : "no") : /_at$|fecha_limite/.test(k) ? fFechaHora(x) : Array.isArray(x) ? x.join(", ") : String(x));
+      const f = (x) => (x == null || x === "" ? "—" : k === "docs_extra" ? ((Array.isArray(x) ? x : []).map(txtDoc).filter(Boolean).join(" · ") || "—") : k === "tipo" ? lblTipos(x) : k === "seguro_estado" ? lbl(SEG_EST, x) : k === "canal" ? lbl(CANALES, x) : typeof x === "boolean" ? (x ? "sí" : "no") : /_at$|fecha_limite/.test(k) ? fFechaHora(x) : Array.isArray(x) ? x.join(", ") : String(x));
       return `${CAMPOS[k] || k}: ${f(v.de)} → ${f(v.a)}`;
     });
     return partes.join(" · ") || ev.tipo;
@@ -300,6 +301,8 @@
   const docsExtra = (c) => (c && Array.isArray(c.docs_extra) ? c.docs_extra : []).filter((x) => x && (x.oferta || x.pedido || x.factura));
   const docsDeCaso = (c) => [c.oferta_bc || c.pedido_bc || c.factura_bc ? { oferta: c.oferta_bc, pedido: c.pedido_bc, factura: c.factura_bc } : null, ...docsExtra(c)].filter(Boolean);
   const claveDocs = (c) => docsDeCaso(c).flatMap((x) => [x.oferta && "oferta:" + norm(x.oferta), x.pedido && "pedido:" + norm(x.pedido)]).filter(Boolean);
+  // Documentos que se quitaron a mano de un caso: no se vuelven a proponer ni a vincular solos
+  const claveQuitados = (c) => (Array.isArray(c.docs_quitados) ? c.docs_quitados : []).filter((x) => x && x.no && x.tipo !== "factura").map((x) => x.tipo + ":" + norm(x.no));
   const txtDoc = (x) => [x.oferta, x.pedido, x.factura].filter(Boolean).join(" → ");
   const vehsCaso = (c) => (c ? [c.vehiculo, ...(Array.isArray(c.vehiculos_extra) ? c.vehiculos_extra : [])].filter(Boolean).join(" + ") : "");
   const telWa = (t) => { const d = String(t || "").replace(/\D/g, ""); if (!d) return ""; return d.length === 9 && /^[6789]/.test(d) ? "34" + d : d.replace(/^00/, ""); };
@@ -320,7 +323,8 @@
   const ponerMecanico = async (filtro, mec) => {
     let q = sb().from("citas").select("id,inicio").eq("estado", "programada"); Object.keys(filtro).forEach((k) => { q = q.eq(k, filtro[k]); });
     const r = await q.order("inicio", { ascending: false }).limit(1); const c = (r.data || [])[0]; if (!c) return false;
-    const u = await sb().from("citas").update({ mecanico: mec || null }).eq("id", c.id); return !u.error;
+    const l = Array.isArray(mec) ? mec : mec ? [mec] : [];
+    const u = await sb().from("citas").update({ mecanicos: l, mecanico: l[0] || null }).eq("id", c.id); return !u.error;
   };
   // Mecánico de la cita del caso o de la garantía, con botones para cambiarlo
   // Huecos del taller el día de la cita del caso (aviso; las citas se cuadran en el calendario)
@@ -338,16 +342,77 @@
     return h("div", { "data-crm-cupo": r.res.ok ? "ok" : "no", style: { fontSize: "12.5px", borderRadius: "10px", padding: "7px 10px", background: r.res.ok ? T.bg : "#FEF2F2", color: r.res.ok ? T.inkSoft : "#991B1B", border: r.res.ok ? "none" : `1px solid ${T.danger}` } },
       r.res.ok ? `Ese día: ${r.txt}.` : h(React.Fragment, null, h("b", null, "⛔ " + r.res.txt), " Cuádrala en el calendario («📅 Dar cita») para ver los días con hueco."));
   }
-  function MecanicoCita({ T, filtro, citaAt }) {
+  function MecanicoCita({ T, filtro, citaAt, cuenta }) {
     const [mec, setMec] = useState(undefined); const [msg, setMsg] = useState(""); const [trab, setTrab] = useState(false);
     const clave = JSON.stringify(filtro);
-    useEffect(() => { let vivo = true; if (!citaAt) { setMec(undefined); return; } let q = sb().from("citas").select("id,mecanico,inicio").eq("estado", "programada"); Object.keys(filtro).forEach((k) => { q = q.eq(k, filtro[k]); });
-      q.order("inicio", { ascending: false }).limit(1).then(({ data }) => { if (vivo) setMec(((data || [])[0] || { mecanico: null }).mecanico || null); }); return () => { vivo = false; }; }, [clave, citaAt]);
+    useEffect(() => { let vivo = true; if (!citaAt) { setMec(undefined); return; } let q = sb().from("citas").select("id,mecanico,mecanicos,inicio").eq("estado", "programada"); Object.keys(filtro).forEach((k) => { q = q.eq(k, filtro[k]); });
+      q.order("inicio", { ascending: false }).limit(1).then(({ data }) => { const c = (data || [])[0]; if (vivo) setMec(c ? (c.mecanicos && c.mecanicos.length ? c.mecanicos : c.mecanico ? [c.mecanico] : []) : []); }); return () => { vivo = false; }; }, [clave, citaAt, cuenta]);
     if (!citaAt || mec === undefined) return null;
     return h("div", { "data-mec-cita": "1", style: { display: "flex", flexDirection: "column", gap: "5px" } },
-      h("div", { style: { fontSize: "12px", fontWeight: 800, color: T.inkSoft } }, "Mecánico de la cita"),
-      h(ElegirMecanico, { T, value: mec, disabled: trab, compacto: true, onChange: async (m) => { setTrab(true); setMsg(""); const ok = await ponerMecanico(filtro, m); setTrab(false); if (ok) { setMec(m); setMsg(m ? `Asignada a ${m}.` : "Sin mecánico."); } else setMsg("No se pudo cambiar (¿la cita está en el calendario?)."); } }),
+      h("div", { style: { fontSize: "12px", fontWeight: 800, color: T.inkSoft } }, "Mecánicos de la cita (pueden ser varios a la vez; cada uno ocupa sus horas)"),
+      h(ElegirMecanicos, { T, value: mec, disabled: trab, onChange: async (l) => { setTrab(true); setMsg(""); const ok = await ponerMecanico(filtro, l); setTrab(false); if (ok) { setMec(l); setMsg(l.length ? `Cita con ${l.join(" y ")}.` : "Sin mecánico."); } else setMsg("No se pudo cambiar (¿la cita está en el calendario?)."); } }),
       msg ? h("div", { style: { fontSize: "12px", color: /No se pudo/.test(msg) ? T.danger : T.inkSoft } }, msg) : null);
+  }
+  // ---------- Trabajos del caso: un problema por línea, cada uno con su mecánico (pueden trabajar dos a la vez) ----------
+  // Los mecánicos de la cita siguen a los de los trabajos (lo hace la base de datos).
+  const ElegirMecanicos = ({ T, value, onChange, disabled }) => h("div", { "data-mecs-elegir": "1", style: { display: "flex", gap: "5px", flexWrap: "wrap" } },
+    MECANICOS_CAL.map(([m, c]) => { const on = (value || []).includes(m);
+      return h("button", { key: m, type: "button", disabled, "data-mecs": m, "aria-pressed": on, onClick: () => onChange(on ? value.filter((x) => x !== m) : [...(value || []), m]),
+        style: { display: "inline-flex", alignItems: "center", gap: "5px", padding: "3px 9px", borderRadius: "999px", cursor: disabled ? "default" : "pointer", fontSize: "12px", fontWeight: 700, border: `2px solid ${c}`, background: on ? c : T.surface, color: on ? "#fff" : T.ink } },
+        h("span", { style: { width: "8px", height: "8px", borderRadius: "50%", background: on ? "#fff" : c } }), m); }));
+  const partirTrabajos = (txt) => { const g = window.AcllarGarantias && window.AcllarGarantias._test && window.AcllarGarantias._test.partirProblemas;
+    const l = g ? g(txt, "").map((x) => x.t) : String(txt || "").split(/\n+/).map((x) => x.trim()).filter(Boolean);
+    return l.map((x) => x.replace(/^[\s•·▪◦●○\-–—*\d.)]+/, "").trim()).filter((x) => x.length > 2).map((x) => x.charAt(0).toUpperCase() + x.slice(1)); };
+  function TrabajosCaso({ T, caso, onChanged }) {
+    const I = inp(T);
+    const [ts, setTs] = useState(null); const [prop, setProp] = useState(null); const [nuevo, setNuevo] = useState(""); const [hecho, setHecho] = useState(null); const [trab, setTrab] = useState(false); const [msg, setMsg] = useState("");
+    const cargar = async () => { const { data } = await sb().from("caso_trabajos").select("*").eq("caso_id", caso.id).order("orden").order("created_at"); setTs(data || []); };
+    useEffect(() => { cargar(); }, [caso.id]);
+    if (!ts) return null;
+    const vivos = ts.filter((t) => !t.anulado), quitados = ts.filter((t) => t.anulado);
+    const listo = async () => { await cargar(); onChanged && onChanged(); };
+    const up = async (t, patch) => { setTrab(true); const { error } = await sb().from("caso_trabajos").update(patch).eq("id", t.id); setTrab(false); if (error) setMsg("No se pudo guardar: " + error.message); await listo(); };
+    const add = async (lista) => { if (!lista.length) return; setTrab(true);
+      const { error } = await sb().from("caso_trabajos").insert(lista.map((d, i) => ({ caso_id: caso.id, descripcion: d, orden: ts.length + i })));
+      setTrab(false); if (error) { setMsg("No se pudo añadir: " + error.message); return false; } await listo(); return true; };
+    const porMec = {}; vivos.forEach((t) => { const k = t.mecanico || "Sin asignar"; porMec[k] = (porMec[k] || 0) + 1; });
+    const nHechos = vivos.filter((t) => t.hecho_at).length;
+    return h("div", { "data-crm-trabajos": `${nHechos}/${vivos.length}`, style: { display: "flex", flexDirection: "column", gap: "6px", borderTop: `1px solid ${T.border}`, paddingTop: "8px" } },
+      h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" } },
+        h("div", { style: { fontSize: "12px", fontWeight: 800, color: T.inkSoft } }, "TRABAJOS · cada uno con su mecánico"),
+        vivos.length ? h("span", { style: { fontSize: "12px", fontWeight: 700, color: nHechos === vivos.length ? T.ok : T.inkSoft } }, `${nHechos} de ${vivos.length} hechos · ${Object.entries(porMec).map(([m, n]) => `${m} ${n}`).join(" · ")}`) : null),
+      !vivos.length && !prop ? h("div", { style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" } },
+        h("span", { style: { fontSize: "12.5px", color: T.inkSoft } }, "Separa la consulta en trabajos para asignar cada uno a un mecánico (pueden trabajar dos a la vez en el mismo vehículo)."),
+        caso.consulta ? h("button", { "data-crm-trab-partir": "1", onClick: () => setProp(partirTrabajos(caso.consulta).map((t) => ({ t, on: true }))), style: { ...btn(T, "s"), fontSize: "12.5px" } }, "Separar la consulta en trabajos") : null) : null,
+      prop ? h("div", { "data-crm-trab-prop": "1", style: { background: T.bg, borderRadius: "10px", padding: "8px", display: "flex", flexDirection: "column", gap: "5px" } },
+        h("div", { style: { fontSize: "12px", color: T.inkSoft } }, "Revisa los trabajos (corrige, separa o quita) y añádelos:"),
+        prop.map((x, i) => h("div", { key: i, style: { display: "flex", gap: "6px", alignItems: "center" } },
+          h("input", { type: "checkbox", checked: x.on, onChange: (e) => setProp((p) => p.map((y, j) => (j === i ? { ...y, on: e.target.checked } : y))), "aria-label": "Incluir" }),
+          h("input", { value: x.t, "data-crm-trab-prop-txt": String(i), onChange: (e) => setProp((p) => p.map((y, j) => (j === i ? { ...y, t: e.target.value } : y))), style: { ...I, padding: "4px 8px", flex: 1 } }))),
+        h("div", { style: { display: "flex", gap: "6px" } },
+          h("button", { onClick: () => setProp((p) => [...p, { t: "", on: true }]), style: { ...btn(T, "s"), fontSize: "12px" } }, "+ otro"),
+          h("button", { "data-crm-trab-prop-ok": "1", disabled: trab, onClick: async () => { if (await add(prop.filter((x) => x.on && x.t.trim()).map((x) => x.t.trim()))) setProp(null); }, style: btn(T, "p") }, "Añadir estos trabajos"),
+          h("button", { onClick: () => setProp(null), style: btn(T) }, "Cancelar"))) : null,
+      vivos.map((t, i) => h("div", { key: t.id, "data-crm-trabajo": t.descripcion, style: { display: "flex", flexDirection: "column", gap: "4px", padding: "6px 8px", borderRadius: "10px", background: T.bg, borderLeft: `4px solid ${t.hecho_at ? CH.verde.bd : t.mecanico ? (MECANICOS_CAL.find((m) => m[0] === t.mecanico) || [0, T.border])[1] : T.border}` } },
+        h("div", { style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" } },
+          h("b", { style: { flex: "1 1 200px", fontSize: "13.5px", textDecoration: t.hecho_at ? "line-through" : "none" } }, `${i + 1}. ${t.descripcion}`),
+          h("input", { type: "number", min: 0, step: 0.5, defaultValue: t.horas != null ? t.horas : "", placeholder: "h", "aria-label": `Horas: ${t.descripcion}`, title: "Horas de este trabajo (para las estadísticas)",
+            onBlur: (e) => { const v = e.target.value === "" ? null : Number(e.target.value); if (v !== (t.horas == null ? null : Number(t.horas))) up(t, { horas: v }); }, style: { ...I, width: "62px", padding: "3px 6px", fontSize: "12.5px" } }),
+          t.hecho_at ? h("span", { "data-crm-trab-hecho-ok": t.descripcion, title: "Pulsa para desmarcar", onClick: () => { if (window.confirm(`¿Desmarcar “${t.descripcion}” como hecho?`)) up(t, { hecho_at: null, hecho_por: null }); }, style: { cursor: "pointer" } },
+              h(Chip, { c: "verde" }, `✓ Hecho · ${(t.hecho_por || []).join(" y ") || "—"} · ${fFecha(String(t.hecho_at).slice(0, 10))}`))
+            : h("button", { "data-crm-trab-hecho": t.descripcion, disabled: trab, onClick: () => setHecho(hecho && hecho.id === t.id ? null : { id: t.id, mecs: t.mecanico ? [t.mecanico] : [] }), style: { ...btn(T, "p"), fontSize: "11.5px", padding: "4px 10px", background: CH.verde.fg, borderColor: CH.verde.fg } }, "✓ HECHO"),
+          !t.hecho_at ? h("button", { "data-crm-trab-quitar": t.descripcion, onClick: () => { if (window.confirm(`¿Quitar “${t.descripcion}”? Queda en el historial.`)) up(t, { anulado: true }); }, style: { ...btn(T, "s"), fontSize: "11.5px", padding: "3px 8px", color: T.inkSoft } }, "Quitar") : null),
+        t.hecho_at ? null : h(ElegirMecanico, { T, value: t.mecanico || null, disabled: trab, compacto: true, onChange: (m) => up(t, { mecanico: m || null }) }),
+        hecho && hecho.id === t.id ? h("div", { style: { display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap", background: T.surface, borderRadius: "8px", padding: "6px" } },
+          h("span", { style: { fontSize: "12px", fontWeight: 700 } }, "¿Quién lo hizo?"), h(ElegirMecanicos, { T, value: hecho.mecs, onChange: (l) => setHecho((x) => ({ ...x, mecs: l })) }),
+          h("button", { "data-crm-trab-hecho-confirma": t.descripcion, disabled: !hecho.mecs.length || trab, onClick: async () => { const l = hecho.mecs; setHecho(null); await up(t, { hecho_at: new Date().toISOString(), hecho_por: l }); }, style: btn(T, "p") }, "Marcar hecho"),
+          h("button", { onClick: () => setHecho(null), style: btn(T, "s") }, "×")) : null)),
+      vivos.length || prop ? h("div", { style: { display: "flex", gap: "6px" } },
+        h("input", { value: nuevo, onChange: (e) => setNuevo(e.target.value), onKeyDown: async (e) => { if (e.key === "Enter" && nuevo.trim()) { if (await add([nuevo.trim()])) setNuevo(""); } }, placeholder: "Otro trabajo", "aria-label": "Nuevo trabajo", style: { ...I, flex: 1, padding: "5px 8px" } }),
+        h("button", { "data-crm-trab-add": "1", disabled: trab || !nuevo.trim(), onClick: async () => { if (await add([nuevo.trim()])) setNuevo(""); }, style: btn(T, "s") }, "Añadir")) : null,
+      quitados.length ? h("div", { style: { fontSize: "12px", color: T.inkSoft } }, "Quitados: ", quitados.map((t) => h("span", { key: t.id, style: { marginRight: "8px" } }, h("s", null, t.descripcion), " ",
+        h("button", { onClick: () => up(t, { anulado: false }), style: { border: "none", background: "transparent", color: T.rust, cursor: "pointer", fontSize: "12px", fontWeight: 700 } }, "volver a poner")))) : null,
+      msg ? h("div", { style: { fontSize: "12px", color: T.danger } }, msg) : null);
   }
   const verCal = (fecha) => irA("calendario", { acllar_cal_ir: fecha || new Date().toISOString() });
   // Fabricante probable a partir del modelo (se puede cambiar en el expediente)
@@ -399,6 +464,7 @@
     const [vista, setVista] = useState(() => { try { const v = localStorage.getItem("acllar_crm_vista"); return v && v !== "bandeja" ? v : "metoca"; } catch (e) { return "metoca"; } });
     const [casos, setCasos] = useState([]);
     const [bcServ, setBcServ] = useState([]);
+    const [citasCaso, setCitasCaso] = useState({}); // caso_id -> citas del calendario (sin anuladas)
     const [sync, setSync] = useState(null);
     const [cargando, setCargando] = useState(true);
     const [error, setError] = useState("");
@@ -421,13 +487,15 @@
     const cargar = async () => {
       if (!sb() || sinAcceso) { setCargando(false); return; }
       try {
-        const [a, b, s] = await Promise.all([
+        const [a, b, s, ct] = await Promise.all([
           sb().from("crm_casos").select("*, cliente:crm_clientes(*)").eq("archivado", false).order("created_at", { ascending: false }).limit(2000),
           sb().from("bc_servicio").select("*").limit(5000),
           sb().from("bc_sync_estado").select("clave,ultimo_ok,ultimo_error"),
+          sb().from("citas").select("id,caso_id,inicio,fin,estado,mecanico,mecanicos,todo_dia").not("caso_id", "is", null).neq("estado", "anulada").gte("inicio", new Date(Date.now() - 180 * 864e5).toISOString()).order("inicio").limit(5000),
         ]);
         if (a.error) throw a.error;
-        setCasos(a.data || []); setBcServ(b.data || []); setSync(s.data || []); setError("");
+        const cm = {}; ((ct && ct.data) || []).forEach((x) => { (cm[x.caso_id] = cm[x.caso_id] || []).push(x); });
+        setCasos(a.data || []); setBcServ(b.data || []); setSync(s.data || []); setCitasCaso(cm); setError("");
       } catch (e) { setError("No se pudieron cargar los casos: " + (e.message || e)); }
       setCargando(false);
     };
@@ -460,7 +528,7 @@
     const errSync = (sync || []).find((s) => s.ultimo_error);
     const casoAbierto = casoId && casos.find((c) => c.id === casoId);
     // Documentos de BC ya vinculados a algún caso, y propuesta automática de oferta/pedido para cada caso.
-    const vinculados = new Set(casos.flatMap(claveDocs));
+    const vinculados = new Set(casos.flatMap((c) => [...claveDocs(c), ...claveQuitados(c)]));
     const sugerencia = (c) => {
       const bcNo = c.cliente && c.cliente.bc_no; if (!bcNo || est(c.estado).fin) return null;
       const desde = String(c.created_at || "").slice(0, 10);
@@ -511,9 +579,9 @@
               const frios = k === "cli" ? xs.filter((c) => { const pz = plazo(c); return pz && Date.now() - pz.desde > 7 * 864e5; }).length : 0;
               return h("div", { key: k, style: { display: "flex", flexDirection: "column", gap: "8px" } }, h("div", { style: { fontSize: "12px", letterSpacing: ".08em", textTransform: "uppercase", fontWeight: 800, color: T.inkSoft } }, `${tit} (${xs.length})`),
                 frios ? h("div", { "data-crm-frios": "1", style: { fontSize: "12.5px", color: T.inkSoft } }, `${frios} llevan más de una semana sin responder. Si se han enfriado, arrástralos a «⏸ Standby» (o desde su ficha) para que no te agobien.`) : null,
-                h(Lista, { T, F, casos: xs, bcServ, sugerencia, onOpen: setCasoId, onCliente: setClienteId, vacio: vac, arrastrable: true, orden, setOrden }));
+                h(Lista, { T, F, citasCaso, casos: xs, bcServ, sugerencia, onOpen: setCasoId, onCliente: setClienteId, vacio: vac, arrastrable: true, orden, setOrden }));
             }))
-          : h(Lista, { T, F, casos: listas[vista] || [], bcServ, sugerencia, onOpen: setCasoId, onCliente: setClienteId, arrastrable: true, orden, setOrden, vacio: vista === "metoca" ? "Nada te toca ahora. Todo al día." : vista === "standby" ? "No hay casos en standby. Para enfriar uno: arrástralo aquí o, en su ficha, «⏸ Pasar a standby…»." : vista === "cerrados" ? "Aún no hay casos terminados." : vista === "descartados" ? "No hay casos descartados." : vista === "prov" ? "No hay casos esperando piezas ni respuesta de proveedores." : "No hay casos." })),
+          : h(Lista, { T, F, citasCaso, casos: listas[vista] || [], bcServ, sugerencia, onOpen: setCasoId, onCliente: setClienteId, arrastrable: true, orden, setOrden, vacio: vista === "metoca" ? "Nada te toca ahora. Todo al día." : vista === "standby" ? "No hay casos en standby. Para enfriar uno: arrástralo aquí o, en su ficha, «⏸ Pasar a standby…»." : vista === "cerrados" ? "Aún no hay casos terminados." : vista === "descartados" ? "No hay casos descartados." : vista === "prov" ? "No hay casos esperando piezas ni respuesta de proveedores." : "No hay casos." })),
       mover ? h(MoverDialog, { T, F, ...mover, onClose: () => setMover(null), onSaved: (c) => { actualizarCaso(c); setMover(null); } }) : null,
       casoAbierto ? h(CasoPanel, { T, F, caso: casoAbierto, bcServ, vinculados, sugerencia: sugerencia(casoAbierto), syncAhora, sincronizando, onRefresh: cargar, onClose: () => setCasoId(null), onSaved: actualizarCaso, onCliente: (id) => { setCasoId(null); setClienteId(id); } }) : null,
       clienteId ? h(ClientePanel, { T, F, id: clienteId, casos, bcServ, onClose: () => setClienteId(null), onCaso: (id) => { setClienteId(null); setCasoId(id); }, onNueva: (cliente) => { setClienteId(null); setNueva({ cliente }); }, onChanged: cargar }) : null,
@@ -527,7 +595,7 @@
     const pat = `%${s}%`;
     const orCrm = [`nombre.ilike.${pat}`, `apellidos.ilike.${pat}`, `email.ilike.${pat}`, `nif.ilike.${pat}`, `bc_no.ilike.${pat}`];
     const orBc = [`nombre.ilike.${pat}`, `email.ilike.${pat}`, `nif.ilike.${pat}`, `no.ilike.${pat}`];
-    if (dig.length >= 3) { orCrm.push(`tels.ilike.%${dig}%`); orBc.push(`tels.ilike.%${dig}%`); }
+    if (dig.length >= 3 && /^[\d\s+().-]+$/.test(s)) { orCrm.push(`tels.ilike.%${dig}%`); orBc.push(`tels.ilike.%${dig}%`); }
     const [a, b] = await Promise.all([
       sb().from("crm_clientes").select("*").or(orCrm.join(",")).limit(10),
       sb().from("bc_clientes").select("no,nombre,telefono,movil,email,direccion,cp,ciudad,provincia,nif").or(orBc.join(",")).limit(12),
@@ -577,7 +645,7 @@
     if (x.kind === "caso") return est(x.estado).l;
     if (x.kind === "garantia") return ((window.AcllarGarantias && window.AcllarGarantias._test.EST[x.estado]) || { l: x.estado }).l;
     return ((window.AcllarMontajes && window.AcllarMontajes._test.EST[x.estado]) || { l: x.estado }).l; } catch (e) { return x.estado; } };
-  const abrirAbierto = (x) => (x.kind === "caso" ? irA("clientes", { acllar_crm_abrir_caso: x.id }) : x.kind === "garantia" ? irA("garantias", { acllar_garantia_abrir: x.id }) : irA("montajes", { acllar_montaje_abrir: x.id }));
+  const abrirAbierto = (x) => (x.kind === "caso" ? irA("clientes", { acllar_crm_abrir_caso: x.id }) : x.kind === "garantia" ? irA("garantias", { acllar_garantia_abrir: x.id }) : irA(/^VO-/.test(String(x.numero || x.ref || "")) ? "ocasion" : "montajes", { acllar_montaje_abrir: x.id }));
   // ---- Envío de piezas al cliente (sin cita): agencia, nº de seguimiento y dirección. Lo usan Casos y Garantías.
   const AGENCIAS = ["SEUR", "MRW", "Correos Express", "Correos", "GLS", "Nacex", "DHL", "Otra"];
   const dirCliente = (c) => { if (!c) return ""; const l2 = [c.cp, c.ciudad].filter(Boolean).join(" "); return [[c.nombre, c.apellidos].filter(Boolean).join(" "), c.direccion, [l2, c.provincia && c.provincia !== c.ciudad ? `(${c.provincia})` : ""].filter(Boolean).join(" "), c.telefono ? "Tel. " + c.telefono : ""].filter(Boolean).join("\n"); };
@@ -684,7 +752,7 @@
       const ini = new Date(); ini.setHours(0, 0, 0, 0); const fin = new Date(ini.getTime() + 2 * 864e5);
       try {
         // Las citas salen del calendario (todas las programadas de hoy y mañana, tengan o no caso)
-        const r = await sb().from("citas").select("id,inicio,todo_dia,tipo,titulo,mecanico,vehiculo,cliente_id,caso_id,garantia_id,estado").eq("estado", "programada").gte("inicio", ini.toISOString()).lt("inicio", fin.toISOString()).order("inicio").limit(100);
+        const r = await sb().from("citas").select("id,inicio,todo_dia,tipo,titulo,mecanico,mecanicos,vehiculo,cliente_id,caso_id,garantia_id,estado").eq("estado", "programada").gte("inicio", ini.toISOString()).lt("inicio", fin.toISOString()).order("inicio").limit(100);
         const cs = (r.data || []).filter((c) => c.tipo !== "bloqueo");
         const ids = (k) => [...new Set(cs.map((c) => c[k]).filter(Boolean))];
         const [cl, ga, ca] = await Promise.all([
@@ -692,7 +760,7 @@
           ids("garantia_id").length ? sb().from("garantias").select("id,numero").in("id", ids("garantia_id")) : { data: [] },
           ids("caso_id").length ? sb().from("crm_casos").select("id,tipo").in("id", ids("caso_id")) : { data: [] }]);
         const M = (q) => Object.fromEntries((q.data || []).map((x) => [x.id, x])); const C = M(cl), G = M(ga), K = M(ca);
-        setXs(cs.map((c) => ({ kind: c.garantia_id ? "garantia" : c.caso_id ? "caso" : "cita", id: c.garantia_id || c.caso_id || c.id, cita: c, at: c.inicio, mec: c.mecanico,
+        setXs(cs.map((c) => ({ kind: c.garantia_id ? "garantia" : c.caso_id ? "caso" : "cita", id: c.garantia_id || c.caso_id || c.id, cita: c, at: c.inicio, mec: (c.mecanicos && c.mecanicos.length ? c.mecanicos.join(" y ") : c.mecanico),
           quien: C[c.cliente_id] ? nombreCli(C[c.cliente_id]) : c.titulo || "Cita", veh: c.vehiculo ? vehTxt(c.vehiculo) : "",
           que: G[c.garantia_id] ? `Garantía ${G[c.garantia_id].numero}` : K[c.caso_id] ? lblTipos(K[c.caso_id].tipo) : "Cita" })));
       } catch (e) {}
@@ -796,17 +864,31 @@
     tipo: (a, b) => cmpTxt(lblTipos(a.tipo), lblTipos(b.tipo)),
     estado: (a, b) => ESTADOS_ORDEN.indexOf(a.estado) - ESTADOS_ORDEN.indexOf(b.estado),
     accion: (a, b) => cmpTxt((plazo(a) || {}).accion, (plazo(b) || {}).accion) || ordPlazo(a, b),
+    cita: (a, b) => ((a.__cita ? a.__cita.ord : 1e16) - (b.__cita ? b.__cita.ord : 1e16)),
   };
   const NOMBRES_CASOS = { plazo: ["vencimiento (lo más urgente primero)", "vencimiento (lo menos urgente primero)"], entrada: ["antigüedad (lo más antiguo primero)", "antigüedad (lo más reciente primero)"],
-    cliente: ["cliente (A-Z)", "cliente (Z-A)"], tipo: ["tipo de trabajo (A-Z)", "tipo de trabajo (Z-A)"], estado: ["estado (en el orden del recorrido)", "estado (al revés)"], accion: ["próxima acción (A-Z)", "próxima acción (Z-A)"] };
-  function Lista({ T, casos: casos0, bcServ, sugerencia, onOpen, onCliente, vacio, arrastrable, orden, setOrden }) {
-    const casos = ordenar(casos0, orden, ORDEN_CASOS);
+    cliente: ["cliente (A-Z)", "cliente (Z-A)"], tipo: ["tipo de trabajo (A-Z)", "tipo de trabajo (Z-A)"], estado: ["estado (en el orden del recorrido)", "estado (al revés)"], cita: ["cita (la más próxima primero)", "cita (la más lejana primero)"], accion: ["próxima acción (A-Z)", "próxima acción (Z-A)"] };
+  // Cita del caso para la lista: la próxima programada; si no hay, una pasada sin cerrar; si no, la última hecha.
+  const DIA_CORTO = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
+  const fCita = (x) => { const d = new Date(x.inicio), p = (n) => String(n).padStart(2, "0");
+    return `${DIA_CORTO[d.getDay()]} ${p(d.getDate())}/${p(d.getMonth() + 1)}${d.getFullYear() !== new Date().getFullYear() ? "/" + String(d.getFullYear()).slice(2) : ""}${x.todo_dia ? "" : " · " + p(d.getHours()) + ":" + p(d.getMinutes())}`; };
+  const citaDeCaso = (xs) => {
+    if (!xs || !xs.length) return null;
+    const hoy = new Date(); hoy.setHours(0, 0, 0, 0);
+    const prox = xs.filter((x) => x.estado === "programada" && new Date(x.inicio) >= hoy);
+    if (prox.length) return { tipo: "prox", c: prox[0], mas: prox.length - 1, ord: new Date(prox[0].inicio).getTime() };
+    const sinCerrar = xs.filter((x) => x.estado === "programada");
+    if (sinCerrar.length) { const c = sinCerrar[sinCerrar.length - 1]; return { tipo: "sin_cerrar", c, mas: 0, ord: new Date(c.inicio).getTime() }; }
+    const c = xs[xs.length - 1]; return { tipo: "hecha", c, mas: 0, ord: 9e15 - new Date(c.inicio).getTime() };
+  };
+  function Lista({ T, casos: casos0, bcServ, sugerencia, onOpen, onCliente, vacio, arrastrable, orden, setOrden, citasCaso = {} }) {
+    const casos = ordenar(casos0.map((c) => ({ ...c, __cita: citaDeCaso(citasCaso[c.id]) })), orden, ORDEN_CASOS);
     if (!casos.length) return h("div", { style: { background: T.surface, border: `1px solid ${T.border}`, borderRadius: "14px", padding: "28px", textAlign: "center", color: T.inkSoft, fontSize: "14px" } }, vacio);
     const th = { fontSize: "11px", letterSpacing: ".08em", textTransform: "uppercase", color: T.inkSoft, fontWeight: 700, padding: "10px 12px", textAlign: "left", borderBottom: `1.5px solid ${T.border}` };
     const td = { padding: "11px 12px", borderBottom: `1px solid ${T.border}`, verticalAlign: "top", fontSize: "13.5px" };
     return h("div", { style: { background: T.surface, border: `1px solid ${T.border}`, borderRadius: "14px", overflowX: "auto" } },
-      h("table", { style: { width: "100%", borderCollapse: "collapse", minWidth: "940px" } },
-        h("thead", null, h("tr", null, [["Plazo", "plazo"], ["Entrada", "entrada"], ["Cliente · vehículo", "cliente"], ["Clave"], ["Tipo", "tipo"], ["Estado", "estado"], ["Próxima acción", "accion"], ["Business Central"]].map(([x, k]) => h(ThOrd, { key: x, T, th, label: x, k, orden, setOrden })))),
+      h("table", { style: { width: "100%", borderCollapse: "collapse", minWidth: "1040px" } },
+        h("thead", null, h("tr", null, [["Plazo", "plazo"], ["Entrada", "entrada"], ["Cliente · vehículo", "cliente"], ["Clave"], ["Tipo", "tipo"], ["Estado", "estado"], ["Cita", "cita"], ["Próxima acción", "accion"], ["Business Central"]].map(([x, k]) => h(ThOrd, { key: x, T, th, label: x, k, orden, setOrden })))),
         h("tbody", null, casos.map((c) => {
           const pz = plazo(c), v = chipPlazo(pz), s = est(c.estado);
           const doc = docBC(bcServ, c);
@@ -818,6 +900,12 @@
             h("td", { style: { ...td, maxWidth: "200px" } }, h(CeldaClave, { T, valor: c.clave, tabla: "crm_casos", id: c.id })),
             h("td", { style: td }, lblTipos(c.tipo)),
             h("td", { style: td }, h(Chip, { c: s.c }, s.l), c.pagado_at ? h("span", { style: { marginLeft: "4px" } }, h(Chip, { c: "verde" }, c.sin_bc ? "💶 Cobrado sin BC" : "💶 Pagado")) : null, c.factura_bc ? h("span", { style: { marginLeft: "4px" } }, h(Chip, { c: "azul", title: `Factura de servicio ${c.factura_bc}` }, "🧾 Facturado")) : null, s.fin && c.motivo_cierre ? h("div", { style: { fontSize: "12px", color: T.inkSoft, marginTop: "4px", maxWidth: "240px" } }, c.motivo_cierre) : null),
+            h("td", { "data-crm-lista-cita": c.__cita ? c.__cita.tipo : "no", style: { ...td, whiteSpace: "nowrap" } }, (() => { const k = c.__cita; if (!k) return h("span", { style: { color: T.inkFaint } }, "—");
+              const ms = (Array.isArray(k.c.mecanicos) && k.c.mecanicos.length ? k.c.mecanicos : k.c.mecanico ? [k.c.mecanico] : []);
+              if (k.tipo === "hecha") return h("span", { style: { color: T.inkSoft, fontSize: "12.5px" } }, "Hecha " + fCita(k.c));
+              return h(React.Fragment, null, h("div", { style: { fontWeight: 700, color: k.tipo === "sin_cerrar" ? CH.ambar.fg : T.ink } }, fCita(k.c)),
+                h("div", { style: { fontSize: "12px", color: ms.length ? T.inkSoft : CH.ambar.fg, fontWeight: ms.length ? 400 : 700 } }, k.tipo === "sin_cerrar" ? "pasada, sin cerrar" : ms.length ? ms.join(" + ") : "Sin mecánico"),
+                k.mas > 0 ? h("div", { style: { fontSize: "11.5px", color: T.inkSoft } }, `+${k.mas} cita${k.mas > 1 ? "s" : ""} más`) : null); })()),
             h("td", { style: td }, pz ? pz.accion : h("span", { style: { color: T.inkFaint } }, "—"), h("div", { style: { color: T.inkSoft, fontSize: "12px" } }, pz ? `${PELOTA[pz.pel]}${c.responsable && pz.pel === "nos" ? " · " + c.responsable : ""}` : "")),
             h("td", { style: td }, docsExtra(c).length ? h("div", { "data-crm-lista-docs": String(docsDeCaso(c).length) }, docsDeCaso(c).map((x, i) => h("div", { key: i, style: { fontFamily: "'JetBrains Mono', monospace", fontSize: "12px" } }, x.pedido || x.oferta || x.factura)),
                 h("div", { style: { color: T.inkSoft, fontSize: "12px" } }, (() => { const xs = docsDeCaso(c).map((x) => impDoc(bcServ, x)); return `${xs.length} documentos · total ${xs.every((v) => v == null) ? "—" : eur(xs.reduce((a, v) => a + (v || 0), 0))}`; })()))
@@ -1098,19 +1186,119 @@
           h("button", { "data-crm-posponer-ok": "1", disabled: !pos || guardando, onClick: async () => { if (await guardar({ recordar_at: fromLocalInput(pos) }, "Pospuesto.")) { setAbrir(false); setPos(""); } }, style: btn(T, "p") }, "Posponer"), h("button", { onClick: () => setAbrir(false), style: btn(T) }, "Cancelar"))
         : h("button", { "data-crm-posponer": "1", onClick: () => setAbrir(true), style: { ...btn(T, "s"), marginTop: "8px" } }, "Recordármelo el…"));
   }
+  // Peritaje / seguro: un solo presupuesto y una sola factura; lo que cambia es quién paga:
+  // el cliente la franquicia y el seguro el resto. Cada parte se marca como pagada por separado.
+  const esPeritaje = (caso) => tiposDe(caso.tipo).includes("peritaje");
+  function SeguroCaso({ T, caso, total, totalDe, partes = [], marcarPagadoExtra, guardarPago, guardar, guardando }) {
+    const I = inp(T);
+    const ini = () => ({ seguro_aseguradora: caso.seguro_aseguradora || "", seguro_siniestro: caso.seguro_siniestro || "", seguro_perito: caso.seguro_perito || "", franquicia: caso.franquicia == null ? "" : String(caso.franquicia).replace(".", ",") });
+    const [d, setD] = useState(ini); useEffect(() => { setD(ini()); }, [caso.id, caso.updated_at]);
+    const num = (t) => { const x = String(t || "").trim(); if (!x) return null; const n = Number(x.replace(/\./g, (m, i, s2) => (s2.includes(",") ? "" : m)).replace(",", ".")); return isNaN(n) ? NaN : Math.round(n * 100) / 100; };
+    const fr = num(d.franquicia);
+    const cambios = () => { const p = {}; ["seguro_aseguradora", "seguro_siniestro", "seguro_perito"].forEach((k) => { const v = d[k].trim() || null; if (v !== (caso[k] || null)) p[k] = v; });
+      if (!Number.isNaN(fr) && fr !== (caso.franquicia == null ? null : Number(caso.franquicia))) p.franquicia = fr; return p; };
+    const cam = cambios(); const frG = caso.franquicia == null ? null : Number(caso.franquicia);
+    // Lo del seguro: el documento principal (y los añadidos marcados «paga el seguro») menos la franquicia.
+    // Lo del cliente: la franquicia y los documentos añadidos que paga él (p. ej. una venta añadida en la visita).
+    const r2 = (n) => Math.round(n * 100) / 100;
+    const segExtra = partes.filter((p) => p.paga === "seguro" && p.imp != null).reduce((a, p) => a + p.imp, 0);
+    const cli = partes.filter((p) => p.paga === "cliente");
+    const parteSeguro = total != null ? r2(total + segExtra - (frG || 0)) : null;
+    const totalCliente = r2((frG || 0) + cli.reduce((a, p) => a + (p.imp || 0), 0));
+    const pagoExtra = (p) => h(Row, { key: p.i, T, k: `Cliente · ${p.aparte ? "venta añadida" : "documento"} ${p.no}` }, h("span", { "data-crm-seg-extra": p.no, style: { display: "inline-flex", alignItems: "center", gap: "6px", flexWrap: "wrap", justifyContent: "flex-end" } },
+      p.imp != null ? h("b", null, eur(p.imp)) : h("span", { style: { fontSize: "12px", color: T.inkSoft } }, "importe aún no llega de BC"),
+      p.cobradaBC ? h(Chip, { c: "verde" }, "✓ Cobrada en BC")
+        : p.pagado_at ? h("button", { "data-crm-seg-extra-quitar": p.no, title: "Pulsa para quitar la marca", onClick: () => marcarPagadoExtra(p.i, false), style: { border: "none", background: "transparent", cursor: "pointer", padding: 0 } }, h(Chip, { c: "verde" }, `✓ Pagado ${fFecha(p.pagado_at)}`))
+        : h("button", { "data-crm-seg-extra-pagar": p.no, disabled: guardando, onClick: () => marcarPagadoExtra(p.i, true), style: btn(T, "s") }, "Marcar pagado")));
+    const pago = (k, l, importe) => h(Row, { T, k: l }, h("span", { style: { display: "inline-flex", alignItems: "center", gap: "6px", flexWrap: "wrap", justifyContent: "flex-end" } },
+      importe != null ? h("b", null, eur(importe)) : null,
+      caso[k] ? h("button", { "data-crm-seg-pagado": k, title: "Pulsa para quitar la marca", onClick: () => (guardarPago || guardar)({ [k]: null }, "Marca de pago quitada.", true), style: { border: "none", background: "transparent", cursor: "pointer", padding: 0 } }, h(Chip, { c: "verde" }, `✓ Pagado ${fFecha(caso[k])}`))
+        : h("button", { "data-crm-seg-pagar": k, disabled: guardando, onClick: () => (guardarPago || guardar)({ [k]: new Date().toISOString() }, "Pago apuntado."), style: btn(T, "s") }, "Marcar pagado")));
+    return h(Box, { T, tone: "azul" }, h(Lbl, { T }, "Seguro · peritaje"),
+      h("div", { "data-crm-seguro": "1", style: { display: "flex", flexDirection: "column", gap: "8px" } },
+        h("div", { style: { display: "grid", gridTemplateColumns: "1.2fr 1fr 1.2fr", gap: "8px" } },
+          h(Field, { T, label: "Aseguradora" }, h("input", { "aria-label": "Aseguradora", value: d.seguro_aseguradora, onChange: (e) => setD((x) => ({ ...x, seguro_aseguradora: e.target.value })), style: I })),
+          h(Field, { T, label: "Nº de siniestro" }, h("input", { "aria-label": "Nº de siniestro", value: d.seguro_siniestro, onChange: (e) => setD((x) => ({ ...x, seguro_siniestro: e.target.value })), style: I })),
+          h(Field, { T, label: "Perito y su contacto" }, h("input", { "aria-label": "Perito", value: d.seguro_perito, onChange: (e) => setD((x) => ({ ...x, seguro_perito: e.target.value })), style: I }))),
+        h("div", null, h("div", { style: { fontSize: "12px", fontWeight: 800, color: T.inkSoft, marginBottom: "5px" } }, "Presupuesto al perito"),
+          h(Seg, { T, opts: SEG_EST, value: caso.seguro_estado || "pendiente", onChange: (v) => v !== (caso.seguro_estado || "pendiente") && guardar({ seguro_estado: v }, "Peritaje: " + lbl(SEG_EST, v) + ".") })),
+        h("div", { style: { display: "flex", alignItems: "flex-end", gap: "8px", flexWrap: "wrap" } },
+          h(Field, { T, label: "Franquicia que paga el cliente (€)" }, h("input", { "aria-label": "Franquicia", inputMode: "decimal", value: d.franquicia, onChange: (e) => setD((x) => ({ ...x, franquicia: e.target.value })), placeholder: "p. ej. 200", style: { ...I, width: "140px", textAlign: "right" } })),
+          Number.isNaN(fr) ? h("span", { style: { color: T.danger, fontSize: "12.5px" } }, "Importe no válido") : null,
+          h("div", { style: { flex: 1 } }),
+          h("button", { "data-crm-seguro-guardar": "1", disabled: guardando || !Object.keys(cam).length || Number.isNaN(fr), onClick: () => guardar(cam, "Datos del seguro guardados."), style: btn(T, "p") }, "Guardar")),
+        h("div", { style: { borderTop: `1px solid ${T.border}`, paddingTop: "6px" } },
+          h(Row, { T, k: total != null ? `Total (${totalDe})` : "Total" }, total != null ? h("b", null, `${eur(total)} IVA incl.`) : h("span", { style: { fontSize: "12px", color: T.inkSoft } }, "Vincula la oferta o el pedido de BC")),
+          frG == null && !cli.length ? h("div", { style: { fontSize: "12.5px", color: T.inkSoft, textAlign: "right" } }, "Indica la franquicia para repartir el pago entre el cliente y el seguro.")
+            : h(React.Fragment, null,
+                pago("seguro_pagado_at", `Seguro${caso.seguro_aseguradora ? " · " + caso.seguro_aseguradora : ""}${frG ? " (sin la franquicia)" : ""}`, parteSeguro),
+                frG != null ? pago("franquicia_pagada_at", "Cliente · franquicia", frG) : null,
+                cli.map(pagoExtra),
+                cli.length ? h("div", { "data-crm-seg-cliente-total": String(totalCliente), style: { marginTop: "4px", fontSize: "13px", textAlign: "right" } }, "El cliente paga en total ", h("b", null, eur(totalCliente)),
+                  frG == null ? h("span", { style: { color: T.inkSoft, fontSize: "12px" } }, " · sin franquicia (si la hay, escríbela arriba)") : null) : null))));
+  }
   // Expediente(s) de la pestaña Garantías ligados a este caso
-  function ExpedientesCaso({ T, caso, onPasar, pasando }) {
-    const [lista, setLista] = useState(null);
-    useEffect(() => { let vivo = true; sb().from("garantias").select("id,numero,estado,fabricante,reclamacion_no,reclamaciones").eq("caso_id", caso.id).order("created_at").then((r) => { if (vivo) setLista(r.data || []); }); return () => { vivo = false; }; }, [caso.id, caso.updated_at]);
+  // Un caso puede pasar entero a Garantías, o separar solo algunas cosas (p. ej. un peritaje con un USB en garantía):
+  // el expediente queda enlazado al caso y comparte su cita (mismo vehículo, mismo cliente, misma visita al taller).
+  async function separarAGarantias(caso, sel) {
+    if (!window.AcllarGarantiasCrear) throw new Error("La pestaña Garantías no está cargada. Recarga la página.");
+    const vs = ((caso.cliente && caso.cliente.vehiculos) || []).map(asVeh);
+    const v = vs.find((x) => vehTxt(x) === caso.vehiculo) || { modelo: caso.vehiculo || "" };
+    const g = await window.AcllarGarantiasCrear({ tipo: "garantia", origen: "cliente", cliente: caso.cliente, vehiculo: { modelo: v.modelo || "", matricula: v.matricula || "", bastidor: v.bastidor || "", bc_ps: v.bc_ps || null },
+      fabricante: fabDeModelo(v.modelo), descripcion: sel.map((x) => "- " + x.t).join("\n"), caso_id: caso.id });
+    const li = await sb().from("garantia_lineas").insert(sel.map((x, i) => ({ garantia_id: g.id, orden: i, tipo: "problema", descripcion: x.t, responde: x.responde || null, mecanico: x.mecanico || null, horas: x.horas ?? null })));
+    if (li.error) throw li.error;
+    const tids = sel.map((x) => x.trabajo_id).filter(Boolean); // lo que ya estaba como trabajo del caso pasa a la garantía (no se pierde: queda quitado)
+    if (tids.length) await sb().from("caso_trabajos").update({ anulado: true }).in("id", tids);
+    // misma cita: las citas pendientes del caso pasan a llevar también la garantía
+    const ci = await sb().from("citas").select("id,inicio").eq("caso_id", caso.id).eq("estado", "programada").is("garantia_id", null).gte("inicio", new Date(Date.now() - 864e5).toISOString()).order("inicio");
+    const cs = ci.data || [];
+    if (cs.length) { await sb().from("citas").update({ garantia_id: g.id }).in("id", cs.map((x) => x.id)); await sb().from("garantias").update({ cita_at: cs[0].inicio }).eq("id", g.id); }
+    const tipo = tiposDe(caso.tipo).filter((t) => t !== "garantia").join(",") || "reparacion";
+    const up = await sb().from("crm_casos").update({ tipo }).eq("id", caso.id).select("*, cliente:crm_clientes(*)").single(); if (up.error) throw up.error;
+    const lista = sel.map((x) => "- " + x.t).join("\n"), cita = cs.length ? ` Comparten la cita del ${fFechaHora(cs[0].inicio)}.` : "";
+    await sb().from("crm_eventos").insert([
+      { tipo: "bitacora", detalle: { clase: "nota" }, caso_id: caso.id, cliente_id: caso.cliente_id, texto: `Separado a Garantías (expediente ${g.numero}):\n${lista}${cita}` },
+      { tipo: "bitacora", detalle: { clase: "nota" }, garantia_id: g.id, caso_id: caso.id, cliente_id: caso.cliente_id, texto: `Separado del caso de taller (${lblTipos(tipo)}):\n${lista}${cita}` }]);
+    return { gid: g.id, caso: up.data };
+  }
+  function ExpedientesCaso({ T, caso, onPasar, pasando, onSaved }) {
+    const [lista, setLista] = useState(null); const [sep, setSep] = useState(null); const [trab, setTrab] = useState(false); const [msg, setMsg] = useState("");
+    useEffect(() => { let vivo = true; sb().from("garantias").select("id,numero,estado,fabricante,reclamacion_no,reclamaciones,descripcion").eq("caso_id", caso.id).order("created_at").then((r) => { if (vivo) setLista(r.data || []); }); return () => { vivo = false; }; }, [caso.id, caso.updated_at]);
     if (lista == null) return null;
     if (!lista.length && !tieneGar(caso.tipo) && caso.estado !== "en_garantias") return null;
+    const entero = caso.estado === "en_garantias";
+    const abrirSep = async () => { setMsg("");
+      const { data } = await sb().from("caso_trabajos").select("*").eq("caso_id", caso.id).eq("anulado", false).order("orden");
+      const base = (data || []).length ? data.map((t) => ({ t: t.descripcion, trabajo_id: t.id, mecanico: t.mecanico, horas: t.horas })) : partirTrabajos(caso.consulta).map((t) => ({ t }));
+      setSep(base.map((x) => ({ ...x, ok: false, responde: "fabricante" }))); };
+    const confirmar = async () => { const sel = sep.filter((x) => x.ok); if (!sel.length) { setMsg("Marca lo que va por garantía."); return; }
+      setTrab(true); setMsg("");
+      try { const r = await separarAGarantias(caso, sel); setSep(null); onSaved && onSaved(r.caso); abrirExpediente(r.gid); }
+      catch (e) { setMsg("No se pudo separar: " + (e.message || e)); }
+      setTrab(false); };
     return h(Box, { T, tone: "violeta" }, h(Lbl, { T }, "Garantía"),
       h("div", { "data-crm-expedientes": "1" },
         lista.length ? h(React.Fragment, null,
-          h("div", { style: { fontSize: "13px", marginBottom: "8px" } }, "Este caso se gestiona en la pestaña Garantías: análisis, tramitación con el fabricante, piezas, cita y reparación."),
-          lista.map((g) => h("button", { key: g.id, onClick: () => abrirExpediente(g.id), style: { ...btn(T, "p"), marginRight: "6px", marginBottom: "6px" } }, `Abrir expediente ${g.numero}${g.fabricante ? " · " + g.fabricante : ""}${numsGestion(g).length ? " · " + numsGestion(g).join(", ") : ""} →`)))
-          : h(React.Fragment, null, h("div", { style: { fontSize: "13px", marginBottom: "8px" } }, "Es un caso de garantía. Pásalo a Garantías para llevar allí su expediente."),
-            h("button", { "data-crm-crear-exp": "1", onClick: onPasar, disabled: pasando, style: { ...btn(T, "p"), width: "100%" } }, pasando ? "Pasando…" : "Pasar a Garantías →"))));
+          h("div", { style: { fontSize: "13px", marginBottom: "8px" } }, entero ? "Este caso se gestiona en la pestaña Garantías: análisis, tramitación con el fabricante, piezas, cita y reparación."
+            : "Parte de este vehículo va por garantía y se lleva en la pestaña Garantías. Mismo cliente, mismo vehículo y la misma cita que este caso."),
+          lista.map((g) => h("div", { key: g.id, style: { marginBottom: "6px" } },
+            h("button", { onClick: () => abrirExpediente(g.id), style: { ...btn(T, "p"), marginRight: "6px" } }, `Abrir expediente ${g.numero}${g.fabricante ? " · " + g.fabricante : ""}${numsGestion(g).length ? " · " + numsGestion(g).join(", ") : ""} →`),
+            !entero && g.descripcion ? h("div", { "data-crm-exp-sep": g.numero, style: { fontSize: "12.5px", color: T.inkSoft, whiteSpace: "pre-wrap", marginTop: "4px" } }, g.descripcion) : null)))
+        : sep ? h("div", { "data-crm-separar": "1", style: { display: "flex", flexDirection: "column", gap: "6px" } },
+            h("div", { style: { fontSize: "13px" } }, "Marca lo que va por garantía. Se abre un expediente en Garantías con eso, enlazado a este caso y en la misma cita; lo demás sigue aquí."),
+            sep.map((x, i) => h("div", { key: i, style: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", padding: "6px 8px", borderRadius: "8px", background: x.ok ? T.bg : "transparent" } },
+              h("label", { style: { display: "flex", alignItems: "center", gap: "8px", flex: "1 1 260px", cursor: "pointer", fontSize: "13.5px" } },
+                h("input", { type: "checkbox", "data-crm-sep-item": i, checked: x.ok, onChange: (e) => setSep((xs) => xs.map((y, k) => (k === i ? { ...y, ok: e.target.checked } : y))) }), x.t),
+              x.ok ? h("div", { style: { display: "flex", gap: "4px" } }, [["fabricante", "Responde el fabricante"], ["nosotros", "Responde AC·LLAR"]].map(([k, l]) =>
+                h("button", { key: k, "data-crm-sep-resp": k, onClick: () => setSep((xs) => xs.map((y, j) => (j === i ? { ...y, responde: k } : y))), style: x.responde === k ? btn(T, "p") : btn(T, "s") }, l))) : null)),
+            msg ? h("div", { style: { color: T.danger, fontSize: "13px" } }, msg) : null,
+            h("div", { style: { display: "flex", gap: "8px", justifyContent: "flex-end" } }, h("button", { onClick: () => setSep(null), style: btn(T) }, "Cancelar"),
+              h("button", { "data-crm-sep-ok": "1", disabled: trab, onClick: confirmar, style: btn(T, "p") }, trab ? "Separando…" : "Separar a Garantías →")))
+        : h(React.Fragment, null, h("div", { style: { fontSize: "13px", marginBottom: "8px" } }, "Es un caso de garantía. Pásalo entero a Garantías o, si solo algunas cosas van por garantía, sepáralas (comparten la cita)."),
+            h("div", { style: { display: "flex", gap: "8px", flexWrap: "wrap" } },
+              h("button", { "data-crm-crear-exp": "1", onClick: onPasar, disabled: pasando, style: { ...btn(T, "p"), flex: "1 1 200px" } }, pasando ? "Pasando…" : "Pasar todo a Garantías →"),
+              h("button", { "data-crm-separar-abrir": "1", onClick: abrirSep, style: { ...btn(T, "s"), flex: "1 1 200px" } }, "Separar solo algunas cosas…")))));
   }
   // Oferta hecha a «Clientes Varios» con vehículo genérico → pasarla al cliente real SIN cambiar su número.
   // BC borra las líneas al cambiar el cliente; la función bc-oferta-cliente guarda antes una copia (en la bitácora) y las vuelve a escribir.
@@ -1227,7 +1415,7 @@
     const [altaMsg, setAltaMsg] = useState(null); // null | "trabajando" | { txt, dup }
     const [ofertaBC, setOfertaBC] = useState(false);
     const [ev, setEv] = useState([]);
-    const [guardando, setGuardando] = useState(false);
+    const [guardando, setGuardando] = useState(false); const [cuentaTrab, setCuentaTrab] = useState(0);
     const [msg, setMsg] = useState("");
     const [pend, setPend] = useState(null); // paso que necesita un dato (cita)
     const [citaTmp, setCitaTmp] = useState(""); const [mecTmp, setMecTmp] = useState(null);
@@ -1259,6 +1447,8 @@
       if (s.to === "en_garantias") return pasar();
       if (s.to === "cita_asignada" && !pend) { setPend(s); setCitaTmp(d.cita_at || ""); return; }
       if (s.envio) { setEnvioPend(s); return; } // pide agencia, nº de seguimiento y dirección
+      if (s.to === "concluido") { const { data: tp } = await sb().from("caso_trabajos").select("descripcion").eq("caso_id", caso.id).eq("anulado", false).is("hecho_at", null);
+        if ((tp || []).length && !window.confirm(`Quedan ${tp.length} trabajo${tp.length > 1 ? "s" : ""} sin marcar como hecho${tp.length > 1 ? "s" : ""}: ${tp.map((x) => x.descripcion).join(" · ")}. ¿Concluir igualmente?`)) return; }
       const patch = { estado: s.to, recordar_at: null, ...(s.set || {}) };
       if (est(s.to).fin) patch.cerrado_at = NOW;
       if (s.to === "cita_asignada") patch.cita_at = fromLocalInput(citaTmp);
@@ -1338,7 +1528,7 @@
           h("button", { onClick: () => setCobro(null), style: btn(T) }, "Cancelar")));
     };
     const enBC = !!(caso.cliente && caso.cliente.bc_no);
-    const propios = new Set(claveDocs(caso));
+    const propios = new Set([...claveDocs(caso), ...claveQuitados(caso)]);
     const docsCli = enBC ? bcServ.filter((x) => x.cliente_no === caso.cliente.bc_no && x.activo && !propios.has(x.tipo + ":" + norm(x.no)) && !(vinculados && vinculados.has(x.tipo + ":" + norm(x.no)))) : [];
     const docsOtros = docsCli.filter((x) => !(sugerencia && sugerencia.doc.no === x.no && sugerencia.tipo === x.tipo));
     const esExtra = (x) => (x.tipo === "oferta" ? !!(caso.oferta_bc || caso.pedido_bc) : !!caso.pedido_bc);
@@ -1360,7 +1550,9 @@
     const set = (k) => (e) => setD((x) => ({ ...x, [k]: e.target.value }));
     const I = inp(T);
     const docBox = (titulo, campo, doc) => h("div", { style: { padding: "6px 0", borderTop: `1px solid ${T.border}` } },
-      h(Row, { T, k: titulo }, h("input", { value: d[campo] || "", onChange: set(campo), placeholder: "nº en BC", style: { ...I, width: "150px", padding: "5px 8px", fontFamily: "'JetBrains Mono', monospace", fontSize: "13px", textAlign: "right" } })),
+      h(Row, { T, k: titulo }, h("span", { style: { display: "inline-flex", gap: "6px", alignItems: "center" } },
+        h("input", { value: d[campo] || "", onChange: set(campo), placeholder: "nº en BC", style: { ...I, width: "150px", padding: "5px 8px", fontFamily: "'JetBrains Mono', monospace", fontSize: "13px", textAlign: "right" } }),
+        caso[campo] ? h("button", { "data-crm-quitar-principal": campo, disabled: guardando, title: "Quitar este documento del caso (en BC no se toca)", onClick: () => quitarPrincipal(campo), style: { ...btn(T, "s"), padding: "3px 9px", color: T.inkSoft } }, "×") : null)),
       doc ? h(React.Fragment, null,
         doc.cliente_no && (!caso.cliente || doc.cliente_no !== caso.cliente.bc_no) ? h(Row, { T, k: "A nombre de (en BC)" }, h(Chip, { c: "ambar" }, doc.cliente_nombre || doc.cliente_no)) : null,
         doc.tipo === "oferta" && doc.activo && caso.cliente && doc.cliente_no && doc.cliente_no !== caso.cliente.bc_no && !caso.pedido_bc
@@ -1377,11 +1569,21 @@
     useEffect(() => { let vivo = true; if (!caso.factura_bc) { setFac(null); return; }
       sb().from("bc_facturas_servicio").select("*").eq("no", norm(caso.factura_bc)).maybeSingle().then(({ data }) => { if (vivo) setFac(data || false); }); return () => { vivo = false; }; }, [caso.factura_bc, caso.updated_at]);
     const facturaBox = () => (caso.pedido_bc || caso.factura_bc) ? h("div", { "data-crm-factura": "1", style: { padding: "6px 0", borderTop: `1px solid ${T.border}` } },
-      h(Row, { T, k: "Factura de servicio" }, h("input", { "data-crm-factura-no": "1", value: d.factura_bc || "", onChange: set("factura_bc"), placeholder: "se vincula sola", style: { ...I, width: "150px", padding: "5px 8px", fontFamily: "'JetBrains Mono', monospace", fontSize: "13px", textAlign: "right" } })),
+      h(Row, { T, k: "Factura de servicio" }, h("span", { style: { display: "inline-flex", gap: "6px", alignItems: "center" } },
+        h("input", { "data-crm-factura-no": "1", value: d.factura_bc || "", onChange: set("factura_bc"), placeholder: "se vincula sola", style: { ...I, width: "150px", padding: "5px 8px", fontFamily: "'JetBrains Mono', monospace", fontSize: "13px", textAlign: "right" } }),
+        caso.factura_bc ? h("button", { "data-crm-quitar-principal": "factura_bc", disabled: guardando, title: "Quitar esta factura del caso (en BC no se toca)", onClick: () => quitarPrincipal("factura_bc"), style: { ...btn(T, "s"), padding: "3px 9px", color: T.inkSoft } }, "×") : null)),
       fac ? h(React.Fragment, null,
           h(Row, { T, k: "Fecha" }, fFecha(fac.fecha)),
           h(Row, { T, k: "Importe" }, h("b", null, `${eur(fac.importe_iva)} IVA incl.`)),
-          h(Row, { T, k: "Cobro en BC" }, fac.cobrada ? h(Chip, { c: "verde" }, "✓ Cobrada") : h(Chip, { c: "ambar" }, `Pendiente de cobro ${eur(fac.pendiente)}`)))
+          h(Row, { T, k: "Cobro en BC" }, fac.cobrada ? h(Chip, { c: "verde" }, "✓ Cobrada")
+            : esPeritaje(caso) && caso.franquicia != null ? h("span", { "data-crm-cobro-bc": "seguro", style: { display: "inline-flex", flexDirection: "column", alignItems: "flex-end", gap: "3px" } },
+                h(Chip, { c: caso.franquicia_pagada_at ? "verde" : "ambar" }, caso.franquicia_pagada_at ? "✓ Cliente pagó la franquicia" : `Cliente: franquicia ${eur(caso.franquicia)} pendiente`),
+                h(Chip, { c: caso.seguro_pagado_at ? "verde" : "ambar" }, caso.seguro_pagado_at ? "✓ Seguro pagado" : `Seguro: ${eur(Math.round((Number(fac.importe_iva) - Number(caso.franquicia)) * 100) / 100)} pendiente`),
+                caso.franquicia_pagada_at && caso.seguro_pagado_at ? h("span", { style: { fontSize: "11.5px", fontWeight: 600, color: CH.ambar.fg } }, `En BC falta registrar el cobro (${eur(fac.pendiente)})`) : null)
+            : caso.pagado_at ? h("span", { "data-crm-cobro-bc": "falta", style: { display: "inline-flex", flexDirection: "column", alignItems: "flex-end", gap: "3px" } },
+                h(Chip, { c: "verde" }, "✓ Pagado por el cliente"),
+                h("span", { style: { fontSize: "11.5px", fontWeight: 600, color: CH.ambar.fg, textAlign: "right" } }, `En BC falta registrar el cobro (${eur(fac.pendiente)})`))
+            : h(Chip, { c: "ambar" }, `Pendiente de cobro ${eur(fac.pendiente)}`)))
         : caso.factura_bc ? h("div", { style: { fontSize: "12px", color: T.warn, textAlign: "right" } }, fac === false ? "No encontrada en BC (se sincroniza cada 10 min)" : "Buscando…")
         : pedido && pedido.activo === false ? h("div", { style: { fontSize: "12px", color: T.inkSoft, textAlign: "right" } }, "El pedido ya no está abierto en BC: la factura se vinculará sola en cuanto aparezca.")
         : h("div", { style: { fontSize: "12px", color: T.inkSoft, textAlign: "right" } }, "Se vinculará sola cuando el pedido se registre en BC.")) : null;
@@ -1398,13 +1600,72 @@
       return { no: f ? f.no : pe ? pe.no : of ? of.no : x.factura || x.pedido || x.oferta, que: f ? "Factura" : pe ? "Pedido" : "Oferta", imp, soloOferta: !f && !pe };
     });
     const totalCaso = multi ? (filasTotal.every((r) => r.imp == null) ? null : Math.round(filasTotal.reduce((a, r) => a + (r.imp || 0), 0) * 100) / 100) : null;
+    // Quitar del caso la oferta, el pedido o la factura principal. En BC no se toca nada; queda en docs_quitados para que la
+    // vinculación automática no lo vuelva a poner. Si la casilla principal queda vacía, el primer documento añadido pasa a principal.
+    const quitarPrincipal = (campo) => {
+      const no = caso[campo], tipo = campo === "oferta_bc" ? "oferta" : campo === "pedido_bc" ? "pedido" : "factura";
+      const nom = tipo === "oferta" ? "la oferta" : tipo === "pedido" ? "el pedido" : "la factura";
+      const conFac = campo === "pedido_bc" && caso.factura_bc; // la factura de ese pedido se va con él
+      if (!no || !window.confirm(`¿Quitar ${nom} ${no}${conFac ? ` y su factura ${caso.factura_bc}` : ""} de este caso?\n\nEn BC no se toca nada. Queda en el historial y no se volverá a vincular sola.`)) return;
+      const at = new Date().toISOString();
+      const p = { [campo]: null, docs_quitados: [...(Array.isArray(caso.docs_quitados) ? caso.docs_quitados : []), { tipo, no, at }, ...(conFac ? [{ tipo: "factura", no: caso.factura_bc, at }] : [])] };
+      if (conFac) p.factura_bc = null;
+      let txt = `${nom[0].toUpperCase() + nom.slice(1)} ${no}${conFac ? ` y su factura ${caso.factura_bc}` : ""} quitado del caso (en BC no se toca).`;
+      const queda = { oferta_bc: caso.oferta_bc, pedido_bc: caso.pedido_bc, factura_bc: conFac ? null : caso.factura_bc, [campo]: null };
+      if (!queda.oferta_bc && !queda.pedido_bc && !queda.factura_bc && extras.length) {
+        const x = extras[0]; p.oferta_bc = x.oferta || null; p.pedido_bc = x.pedido || null; p.factura_bc = x.factura || null; p.docs_extra = extras.slice(1);
+        txt += ` ${txtDoc(x)} pasa a ser el documento principal.`;
+      }
+      guardar(p, txt);
+    };
     const quitarExtra = (i) => { const x = extras[i]; if (!window.confirm(`¿Quitar ${txtDoc(x)} de este caso? Queda en el historial.`)) return;
       guardar({ docs_extra: extras.filter((_, j) => j !== i) }, `Documento ${txtDoc(x)} quitado del caso.`); };
+    // Quién paga cada documento añadido (casos de peritaje): la venta añadida, el cliente; lo demás, el seguro
+    const peri = esPeritaje(caso);
+    const pagaDe = (x) => x.paga || (x.aparte ? "cliente" : "seguro");
+    const cambiarPaga = (i, v) => guardar({ docs_extra: extras.map((y, j) => (j === i ? { ...y, paga: v } : y)) }, `${txtDoc(extras[i])}: lo paga ${v === "cliente" ? "el cliente" : "el seguro"}.`);
+    // Reparto del pago en casos de seguro: parte del cliente (franquicia + lo añadido que paga él) y parte del seguro.
+    // «Pago completado» solo cuando las dos están pagadas.
+    const r2 = (n) => Math.round(n * 100) / 100;
+    const reparto = (c = caso, ex = extras) => {
+      const doc = pedido || oferta;
+      const principal = fac && fac.importe_iva != null ? Number(fac.importe_iva) : doc && doc.importe_iva != null ? Number(doc.importe_iva) : null;
+      const partes = ex.map((x, i) => { const f = x.factura ? facsExtra[norm(x.factura)] : null, d0 = bcDe("pedido", x.pedido) || bcDe("oferta", x.oferta);
+        return { i, no: txtDoc(x), paga: pagaDe(x), aparte: !!x.aparte, imp: f && f.importe_iva != null ? Number(f.importe_iva) : d0 && d0.importe_iva != null ? Number(d0.importe_iva) : null, cobradaBC: !!(f && f.cobrada), pagado_at: x.pagado_at || null }; });
+      const fr = c.franquicia == null ? 0 : Number(c.franquicia);
+      const cli = partes.filter((x) => x.paga === "cliente");
+      const segExtra = partes.filter((x) => x.paga === "seguro" && x.imp != null).reduce((a, x) => a + x.imp, 0);
+      const seguro = principal == null ? null : r2(principal + segExtra - fr);
+      const cliente = r2(fr + cli.reduce((a, x) => a + (x.imp || 0), 0));
+      const total = principal == null ? null : r2(principal + partes.reduce((a, x) => a + (x.imp || 0), 0));
+      const tieneCli = fr > 0 || cli.length > 0;
+      const cliPagado = (fr <= 0 || !!c.franquicia_pagada_at) && cli.every((x) => x.cobradaBC || x.pagado_at);
+      return { principal, partes, seguro, cliente, total, tieneCli, cliPagado, segPagado: !!c.seguro_pagado_at };
+    };
+    const guardarPago = (p, texto, quitando) => {
+      if (peri) { const R = reparto({ ...caso, ...p }, p.docs_extra || extras);
+        if (R.cliPagado && R.segPagado) { if (!caso.pagado_at) { p = { ...p, pagado_at: new Date().toISOString(), saldo_pagado: R.total }; texto += " Pago completado: cliente y seguro pagados."; } }
+        else if (quitando && caso.pagado_at) p = { ...p, pagado_at: null, saldo_pagado: null }; }
+      return guardar(p, texto);
+    };
+    const marcarParte = (quien, v) => {
+      const t = new Date().toISOString(), R = reparto(), p = {};
+      if (quien === "cliente") {
+        if (caso.franquicia != null && Number(caso.franquicia) > 0) p.franquicia_pagada_at = v ? caso.franquicia_pagada_at || t : null;
+        if (extras.some((x) => pagaDe(x) === "cliente")) p.docs_extra = extras.map((x) => { if (pagaDe(x) !== "cliente") return x; const n = { ...x }; if (v) n.pagado_at = n.pagado_at || t; else delete n.pagado_at; return n; });
+      } else p.seguro_pagado_at = v ? t : null;
+      return guardarPago(p, v ? (quien === "cliente" ? `El cliente ha pagado su parte (${eur(R.cliente)}).` : `El seguro ha pagado (${R.seguro != null ? eur(R.seguro) : "su parte"}).`) : (quien === "cliente" ? "Quitada la marca de pago del cliente." : "Quitada la marca de pago del seguro."), !v);
+    };
+    const marcarPagadoExtra = (i, v) => guardarPago({ docs_extra: extras.map((y, j) => { if (j !== i) return y; const n = { ...y }; if (v) n.pagado_at = new Date().toISOString(); else delete n.pagado_at; return n; }) }, v ? `${txtDoc(extras[i])}: pago apuntado.` : `${txtDoc(extras[i])}: marca de pago quitada.`, !v);
     const mono = (t) => h("span", { style: { fontFamily: "'JetBrains Mono', monospace", fontSize: "13px" } }, t);
     const extrasBox = () => !multi ? null : h("div", { "data-crm-docs-extra": String(extras.length) },
       extras.map((x, i) => { const of = bcDe("oferta", x.oferta), pe = bcDe("pedido", x.pedido), f = x.factura ? facsExtra[norm(x.factura)] : null, doc = pe || of;
         return h("div", { key: i, "data-crm-doc-extra": x.oferta || x.pedido || x.factura, style: { padding: "6px 0", borderTop: `1px solid ${T.border}` } },
-          h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center" } }, h("span", { style: { fontSize: "12px", fontWeight: 800, color: T.inkSoft } }, `Documento ${i + 2} del caso`),
+          h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center" } }, h("span", { style: { display: "inline-flex", gap: "6px", alignItems: "center", flexWrap: "wrap" } }, h("span", { style: { fontSize: "12px", fontWeight: 800, color: T.inkSoft } }, `Documento ${i + 2} del caso`),
+              x.aparte ? h("span", { "data-crm-doc-aparte": "1", title: "Pedido aparte de la oferta (la oferta seguía abierta en BC): algo vendido además de lo presupuestado" }, h(Chip, { c: "verde" }, "Venta añadida")) : null,
+              peri ? h("span", { "data-crm-doc-paga": pagaDe(x), style: { display: "inline-flex", gap: "3px", alignItems: "center", fontSize: "12px", color: T.inkSoft } }, "Paga:",
+                [["cliente", "Cliente"], ["seguro", "Seguro"]].map(([k, l]) => h("button", { key: k, "data-crm-doc-paga-set": k, disabled: guardando, onClick: () => pagaDe(x) !== k && cambiarPaga(i, k),
+                  style: { ...(pagaDe(x) === k ? btn(T, "p") : btn(T, "s")), padding: "1px 8px", fontSize: "12px" } }, l))) : null),
             h("button", { "data-crm-doc-quitar": String(i), disabled: guardando, onClick: () => quitarExtra(i), title: "Quitar este documento del caso", style: { ...btn(T, "s"), padding: "1px 9px" } }, "×")),
           x.oferta ? h(Row, { T, k: "Oferta de servicio" }, mono(x.oferta)) : null,
           x.pedido ? h(Row, { T, k: "Pedido de servicio" }, mono(x.pedido)) : null,
@@ -1418,7 +1679,7 @@
             : h("div", { style: { fontSize: "12px", color: T.warn, textAlign: "right" } }, "No encontrado en BC (se sincroniza cada 10 min)"));
       }),
       h("div", { "data-crm-total-caso": String(totalCaso), style: { marginTop: "6px", padding: "8px 12px", borderRadius: "10px", background: CH.azul.bg, border: `1px solid ${CH.azul.bd}`, fontSize: "13.5px", display: "flex", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" } },
-        h("span", null, h("b", null, `TOTAL DEL CASO · ${filasTotal.length} documentos`), h("span", { style: { fontSize: "12px", color: T.inkSoft, marginLeft: "6px" } }, "se cobra todo junto")),
+        h("span", null, h("b", null, `TOTAL DEL CASO · ${filasTotal.length} documentos`), h("span", { style: { fontSize: "12px", color: T.inkSoft, marginLeft: "6px" } }, peri && extras.some((x) => pagaDe(x) === "cliente") ? "el cliente y el seguro pagan cada uno su parte" : "se cobra todo junto")),
         h("b", null, totalCaso == null ? "—" : `${eur(totalCaso)} IVA incl.`)));
     // Vendido en la visita: lo pactado antes de la visita frente a lo facturado al final
     const [pactTxt, setPactTxt] = useState(""); const [nuevoItem, setNuevoItem] = useState({ descripcion: "", importe: "" });
@@ -1496,7 +1757,10 @@
                   h("button", { "data-crm-descartar": "1", onClick: () => setCerrando(true), style: { ...btn(T, "s"), color: T.inkSoft } }, "✕ Descartar o cerrar sin completar…"))),
           msg ? h("div", { style: { marginTop: "8px", fontSize: "12.5px", color: /^No se|no lo aceptó/.test(msg) ? T.danger : T.ok } }, msg) : null),
 
-        h(ExpedientesCaso, { T, caso, onPasar: pasar, pasando }),
+        esPeritaje(caso) ? (() => { const doc = pedido || oferta; const total = fac && fac.importe_iva != null ? Number(fac.importe_iva) : doc && doc.importe_iva != null ? Number(doc.importe_iva) : null;
+          const partes = reparto().partes;
+          return h(SeguroCaso, { T, caso, total, totalDe: fac ? "factura " + fac.no : doc ? (pedido ? "pedido " : "oferta ") + doc.no : "", partes, marcarPagadoExtra, guardarPago, guardar, guardando }); })() : null,
+        h(ExpedientesCaso, { T, caso, onPasar: pasar, pasando, onSaved }),
         h(CasoFotos, { T, caso }),
         h(Bitacora, { T, caso_id: caso.id, cliente_id: caso.cliente_id, recargar: caso.updated_at }),
 
@@ -1535,6 +1799,14 @@
           (() => { // Lo que falta: total del pedido de servicio (o de la oferta si aún no hay pedido) menos la señal que se está escribiendo
             const doc = pedido || oferta; const total = multi ? totalCaso : fac && fac.importe_iva != null ? Number(fac.importe_iva) : doc && doc.importe_iva != null ? Number(doc.importe_iva) : null;
             const txt = String(d.senal_importe ?? "").trim(); const senal = txt === "" ? null : Number(txt.replace(/\./g, (m, i, t) => (t.includes(",") ? "" : m)).replace(",", "."));
+            if (peri && !verSenal) { if (caso.pagado_at) return null; const R = reparto();
+              const parte = (k, l, imp, ok, extra) => h("div", { "data-crm-parte": k + ":" + (ok ? "pagado" : "pendiente"), style: { flex: "1 1 180px", padding: "9px 12px", borderRadius: "10px", textAlign: "center", fontWeight: 800, fontSize: "14.5px",
+                  background: ok ? "#DCFCE7" : "#FEF3C7", color: ok ? "#166534" : "#92400E", border: `1px solid ${ok ? "#4ADE80" : "#F59E0B"}` } },
+                `${ok ? "✓ " : ""}${l}: ${imp != null ? eur(imp) : "—"}`, h("div", { style: { fontSize: "11.5px", fontWeight: 600, marginTop: "2px" } }, ok ? "pagado" : extra || "pendiente"));
+              return h("div", { "data-crm-reparto": "1", style: { display: "flex", gap: "8px", flexWrap: "wrap", margin: "6px 0 2px" } },
+                R.tieneCli ? parte("cliente", "Cliente", R.cliente, R.cliPagado) : null,
+                parte("seguro", `Seguro${caso.seguro_aseguradora ? " · " + caso.seguro_aseguradora : ""}`, R.seguro, R.segPagado, "pendiente · al terminar la reparación"));
+            }
             if (total == null) return h("div", { "data-senal-resta": "sin", style: { fontSize: "12px", color: T.inkSoft, textAlign: "right", padding: "4px 0" } }, "Vincula el pedido de servicio para ver lo que falta por pagar.");
             const sn = senal == null || isNaN(senal) ? null : senal;
             const resta = sn == null && !favor ? null : Math.round((total - (sn || 0) - favor) * 100) / 100;
@@ -1560,6 +1832,16 @@
               h("div", { "data-crm-pagado-ok": "1", style: { margin: "6px 0 2px", padding: "9px 12px", borderRadius: "10px", background: "#DCFCE7", border: "1px solid #4ADE80", color: "#166534", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" } },
                 h("span", { style: { fontWeight: 800, fontSize: "15px" } }, "✓ PAGO COMPLETADO", total != null ? h("span", { style: { fontWeight: 600, fontSize: "12px", marginLeft: "8px" } }, `total ${eur(total)}`) : null),
                 h("button", { "data-crm-pagado-deshacer": "1", disabled: guardando, onClick: () => { if (window.confirm("¿Quitar la marca de pago completado? Queda en el historial.")) guardar({ pagado_at: null, saldo_pagado: null }, "Se quita la marca de pago completado."); }, style: { ...btn(T, "s"), padding: "3px 10px", fontSize: "12px" } }, "Deshacer")));
+            if (peri && !verSenal) { const R = reparto();
+              const boton = (k, l, ok) => ok ? h("button", { key: k, "data-crm-parte-quitar": k, disabled: guardando, title: "Pulsa para quitar la marca", onClick: () => { if (window.confirm(`¿Quitar la marca de pago ${k === "cliente" ? "del cliente" : "del seguro"}?`)) marcarParte(k, false); },
+                  style: { ...btn(T, "s"), flex: "1 1 200px", borderColor: "#4ADE80", color: "#166534", fontWeight: 800 } }, `✓ ${k === "cliente" ? "Cliente pagado" : "Seguro pagado"} · quitar`)
+                : h("button", { key: k, "data-crm-parte-pagar": k, disabled: guardando, onClick: () => { if (window.confirm(`¿Confirmas que ${l}?`)) marcarParte(k, true); },
+                  style: { ...btn(T, "s"), flex: "1 1 200px", borderColor: "#4ADE80", color: "#166534", fontWeight: 800 } }, `✓ ${l[0].toUpperCase() + l.slice(1)}`);
+              return h("div", { "data-crm-pago-partes": "1", style: { display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" } },
+                R.tieneCli ? boton("cliente", `el cliente ha pagado su parte (${eur(R.cliente)})`, R.cliPagado) : null,
+                boton("seguro", `el seguro ha pagado (${R.seguro != null ? eur(R.seguro) : "su parte"})`, R.segPagado),
+                R.tieneCli && R.cliPagado && !R.segPagado ? h("div", { style: { flexBasis: "100%", fontSize: "12.5px", color: T.inkSoft, textAlign: "center" } }, "Cliente pagado · falta el seguro") : null);
+            }
             const favorApl = total != null && favor ? Math.min(favor, Math.max(0, total - (senal || 0))) : 0;
             const saldo = total != null ? Math.max(0, Math.round((total - (senal || 0) - favorApl) * 100) / 100) : null;
             return h("button", { "data-crm-pago-completado": "1", disabled: guardando, onClick: () => {
@@ -1605,7 +1887,8 @@
               h(Field, { T, label: "Horas de trabajo estimadas" }, h("input", { type: "number", min: 0, step: 0.5, "data-crm-horas": "1", "aria-label": "Horas de trabajo estimadas", value: d.horas_estimadas, onChange: set("horas_estimadas"), placeholder: "p. ej. 3", style: I }))),
             h("div", { style: { fontSize: "12px", color: T.inkSoft } }, "Hasta 4 h: el mecánico puede hacer otra ese día · más de 4 h: ese día solo hace esta. Se copian a la cita del calendario."),
             h(CupoCaso, { T, caso, citaAt: fromLocalInput(d.cita_at), horas: d.horas_estimadas }),
-            h(MecanicoCita, { T, filtro: { caso_id: caso.id }, citaAt: caso.cita_at }),
+            h(TrabajosCaso, { T, caso, onChanged: () => setCuentaTrab((n) => n + 1) }),
+            h(MecanicoCita, { T, filtro: { caso_id: caso.id }, citaAt: caso.cita_at, cuenta: cuentaTrab }),
             h("div", { style: { display: "flex", gap: "8px", flexWrap: "wrap" } },
               caso.cita_at ? h("button", { "data-crm-vercal": "1", onClick: () => verCal(caso.cita_at), style: { ...btn(T, "s"), fontSize: "12.5px" } }, "📅 Ver la cita en el calendario") : null,
               h("button", { "data-crm-darcal": "1", onClick: () => darCitaCal({ caso_id: caso.id }, caso.cita_at), style: { ...btn(T, "s"), fontSize: "12.5px" } }, caso.cita_at ? "📅 Otra cita en el calendario" : "📅 Dar cita en el calendario")))),
@@ -1855,12 +2138,21 @@
     const setC = (f) => (e) => setCli((x) => ({ ...x, [f]: e.target.value }));
     const setKk = (f) => (e) => setK((x) => ({ ...x, [f]: e.target.value }));
     // Datos leídos de la foto del permiso o de la ficha técnica
-    const fotoDoc = useRef(null); const [docLeido, setDocLeido] = useState("");
+    const fotoDoc = useRef(null); const [docLeido, setDocLeido] = useState(""); const [docSug, setDocSug] = useState([]);
     const usarDoc = (d) => {
       fotoDoc.current = d.file || null;
       if (d.modelo || d.matricula || d.bastidor) { setVehSel(null); setVeh({ modelo: d.modelo || "", matricula: d.matricula || "", bastidor: d.bastidor || "" }); }
       if (!sel) { setCli((x) => ({ ...x, nombre: d.nombre || x.nombre, apellidos: d.apellidos || x.apellidos })); setQ(d.matricula || d.bastidor || [d.nombre, d.apellidos].filter(Boolean).join(" ")); }
-      setDocLeido(sel ? "Vehículo rellenado con lo leído (el cliente ya estaba elegido)." : "Rellenado con lo leído. Si ya es cliente, aparece arriba al buscar por la matrícula: elígelo. Si no, completa teléfono o email.");
+      setDocLeido(sel ? "Vehículo rellenado con lo leído (el cliente ya estaba elegido)." : "Rellenado con lo leído. Si ya es cliente, aparece abajo: elígelo. Si no, completa teléfono o email.");
+      // Clientes que encajan con el documento: por matrícula o bastidor exactos y por nombre (sin tildes, en cualquier orden)
+      setDocSug([]);
+      if (!sel) (async () => { try {
+        const r = await sb().rpc("buscar_cliente_doc", { p_nombre: [d.nombre, d.apellidos].filter(Boolean).join(" "), p_matricula: d.matricula || null, p_bastidor: d.bastidor || null });
+        const xs = (r.data || []).filter((x) => x && x.fila); if (!xs.length) return;
+        const top = Math.max(...xs.map((x) => x.puntos || 0));
+        setDocSug(xs.filter((x) => x.puntos >= Math.max(40, top - 15)).map((x) => ({ k: (x.tipo === "crm" ? "crm:" + x.fila.id : "bc:" + x.fila.no), tipo: x.tipo, ...(x.tipo === "crm" ? { c: x.fila } : { bc: x.fila }),
+          motivo: /vehiculo/.test(x.motivos || "") ? (/nombre/.test(x.motivos) ? "mismo vehículo y nombre" : "mismo vehículo") : x.puntos >= 55 ? "mismo nombre" : "nombre parecido" })));
+      } catch (e) {} })();
     };
     // La foto del documento se guarda en el caso (o en la garantía) al crearlo
     const guardarFotoDoc = async (caso, gid) => { const f = fotoDoc.current; if (!f) return; try {
@@ -1916,6 +2208,11 @@
           h("span", null, h("span", { style: { fontSize: "12px", color: T.inkSoft } }, "Cliente: "), h("b", null, sel.tipo === "crm" ? nombreCli(sel.c) : sel.bc.nombre), " ", (sel.tipo === "crm" ? sel.c.bc_no : sel.bc.no) ? h("span", { style: { fontFamily: "'JetBrains Mono', monospace", fontSize: "12px", color: T.inkSoft } }, sel.tipo === "crm" ? sel.c.bc_no : sel.bc.no) : h(Chip, { c: "ambar" }, "sin alta en BC")),
           h("button", { onClick: () => setSel(null), style: btn(T, "s") }, "Cambiar"))
           : h(React.Fragment, null,
+            docSug.length ? h("div", { "data-crm-doc-sug": String(docSug.length), style: { border: "2px solid #4ADE80", borderRadius: "10px", overflow: "hidden" } },
+              h("div", { style: { fontSize: "11px", fontWeight: 800, letterSpacing: ".08em", textTransform: "uppercase", color: "#166534", background: "#DCFCE7", padding: "6px 12px" } }, `📄 Según el documento leído, puede ser${docSug.length > 1 ? " uno de estos" : ""}`),
+              docSug.map((r) => h("div", { key: r.k, "data-crm-doc-sug-item": r.tipo === "crm" ? r.c.id : r.bc.no },
+                h("div", { style: { fontSize: "11.5px", color: "#166534", fontWeight: 700, padding: "4px 12px 0" } }, r.motivo),
+                h(ResultadoCliente, { T, r, cta: "Usar", onPick: (x) => setSel(x) })))) : null,
             h(Field, { T, label: "1 · Escribe el teléfono, el nombre o la matrícula: si ya es cliente, aparece aquí" }, h("input", { type: "search", value: q, onChange: (e) => setQ(e.target.value), autoFocus: true, style: { ...I, borderColor: T.rust } })),
             res.length ? h("div", { style: { border: `1px solid ${T.border}`, borderRadius: "10px", overflow: "hidden", marginTop: "-6px" } },
               h("div", { style: { fontSize: "11px", fontWeight: 800, letterSpacing: ".08em", textTransform: "uppercase", color: T.inkSoft, background: T.bg, padding: "6px 12px" } }, `Clientes que coinciden · ${res.length}`),

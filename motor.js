@@ -289,36 +289,49 @@ window.addEventListener('load', function () {
     return `PR-${ymd}-${acNum}-${padNum(seqNum, 2)}`;
   };
   // Paleta CLARA — papel cálido, tinta profunda, acento rust (la de siempre).
+  // Identidad corporativa AC·LLAR (manual de marca): naranja Pantone 144 C #E98300 (principal),
+  // gris pizarra Pantone 432 C #37424A (secundario), oliva Pantone 582 C #878800 (complementario), negro #1E1E1E.
+  // «rust» es el color de los botones y rellenos principales (texto blanco encima): pizarra, que se lee bien.
+  // El naranja («brand») marca lo activo y seleccionado; con texto encima, negro (blanco sobre naranja no se lee).
   const T_LIGHT = {
-    bg: "#F5F7FB",
-    bgAlt: "#EAEFF6",
+    bg: "#F4F5F6",
+    bgAlt: "#E9EBEC",
     surface: "#FFFFFF",
-    ink: "#0F1B2E",
-    inkSoft: "#5B6B82",
-    inkFaint: "#8B98AB",
-    rust: "#3B5BFF",
-    rustDark: "#2A44D6",
-    rustGlow: "#6E86F8",
-    border: "#E4E9F1",
-    borderHi: "#CBD5E6",
+    ink: "#1E1E1E",
+    inkSoft: "#5E6870",
+    inkFaint: "#8C949A",
+    rust: "#37424A",
+    rustDark: "#262E34",
+    rustGlow: "#7C8890",
+    brand: "#E98300",
+    brandInk: "#B35F00",
+    brandSoft: "#FDE9CF",
+    olive: "#878800",
+    bar: "#37424A",
+    border: "#DFE2E4",
+    borderHi: "#C3C8CC",
     warn: "#B45309",
     danger: "#DC2626",
     ok: "#2A5F2E"
   };
-  // Paleta OSCURA — carbón cálido, mismos roles, acento rust más brillante para
-  // que resalte sobre fondo oscuro. Solo afecta la pantalla, no lo que se imprime.
+  // Paleta OSCURA — pizarra profunda; mismos roles. Solo afecta la pantalla, no lo que se imprime.
   const T_DARK = {
-    bg: "#0E1420",
-    bgAlt: "#141C2B",
-    surface: "#18202F",
-    ink: "#E7ECF4",
-    inkSoft: "#93A2B8",
-    inkFaint: "#64748B",
-    rust: "#5C86FF",
-    rustDark: "#3B5BFF",
-    rustGlow: "#8DA9FF",
-    border: "#28344A",
-    borderHi: "#3A4A63",
+    bg: "#1A1F23",
+    bgAlt: "#20262B",
+    surface: "#262D33",
+    ink: "#ECEEEF",
+    inkSoft: "#A7B0B6",
+    inkFaint: "#77828A",
+    rust: "#5F6E79",
+    rustDark: "#4B5862",
+    rustGlow: "#8E9BA4",
+    brand: "#F29A2E",
+    brandInk: "#F6B262",
+    brandSoft: "#4A3412",
+    olive: "#B5B640",
+    bar: "#14181B",
+    border: "#343D44",
+    borderHi: "#46515A",
     warn: "#F5B455",
     danger: "#F87171",
     ok: "#4ADE80"
@@ -328,10 +341,10 @@ window.addEventListener('load', function () {
   // el cambio se propaga a toda la app sin perder estado (pestaña, scroll, modales).
   let T = T_LIGHT;
   const applyTheme = (mode) => { T = mode === "dark" ? T_DARK : T_LIGHT; };
+  // Tipografía: la corporativa (Trade Gothic) no está disponible en web; el manual indica Arial para la web.
   const F = {
-    display: "'Manrope', system-ui, sans-serif",
-    // serif display, distinctive
-    body: "'Manrope', system-ui, sans-serif",
+    display: "Arial, 'Helvetica Neue', Helvetica, sans-serif",
+    body: "Arial, 'Helvetica Neue', Helvetica, sans-serif",
     mono: "'JetBrains Mono', ui-monospace, monospace"
   };
   const nowIso = () => (/* @__PURE__ */ new Date()).toISOString();
@@ -2737,22 +2750,23 @@ const inicioOT =
   const GroupBar = ({ grupo, onChange }) => React.createElement("div", { style: { background: T.bg, padding: "0 28px" } },
     React.createElement("div", { role: "tablist", "aria-label": "Área", style: { maxWidth: "1280px", margin: "0 auto", display: "flex", gap: "6px", padding: "12px 0 10px" } },
       GRUPOS.map((g) => { const on = grupo === g.id; return React.createElement("button", { key: g.id, role: "tab", "aria-selected": on, onClick: () => onChange(g.id),
-        style: { cursor: "pointer", padding: "8px 18px", borderRadius: "10px", border: `1px solid ${on ? T.ink : T.border}`, background: on ? T.ink : T.surface, color: on ? T.bg : T.inkSoft, fontFamily: F.body, fontSize: "12.5px", fontWeight: 800, letterSpacing: "0.12em", textTransform: "uppercase", transition: "all 120ms" } }, g.label); })));
+        style: { cursor: "pointer", padding: "8px 18px", borderRadius: "10px", border: `1px solid ${on ? T.rust : T.border}`, background: on ? T.rust : T.surface, color: on ? "#FFFFFF" : T.inkSoft, boxShadow: on ? `inset 0 -3px 0 ${T.brand}` : "none", fontFamily: F.body, fontSize: "12.5px", fontWeight: 800, letterSpacing: "0.12em", textTransform: "uppercase", transition: "all 120ms" } }, g.label); })));
   // Pestañas del grupo TALLER. "Casos" (id clientes) = CRM de taller (taller-crm.js → window.AcllarCRM);
   // "Garantías" = expedientes de garantía/chasis (taller-garantias.js → window.AcllarGarantias).
-  const TALLER_TABS = [{ id: "clientes", label: "CASOS" }, { id: "calendario", label: "CALENDARIO" }, { id: "garantias", label: "GARANT\xCDAS" }, { id: "montajes", label: "VEH\xCDCULOS NUEVOS" }, { id: "fuera", label: "FUERA DE TALLER" }];
+  const TALLER_TABS = [{ id: "clientes", label: "CASOS" }, { id: "calendario", label: "CALENDARIO" }, { id: "garantias", label: "GARANT\xCDAS" }, { id: "montajes", label: "VEH\xCDCULOS NUEVOS" }, { id: "ocasion", label: "VEH\xCDCULOS DE OCASI\xD3N" }, { id: "fuera", label: "FUERA DE TALLER" }];
   const TallerView = ({ flota }) => {
     const rolT = window.acllarCloud && window.acllarCloud.rol ? window.acllarCloud.rol() : null;
     const TABS = TALLER_TABS.filter((t) => t.id !== "fuera" || rolT !== "comercial"); // comercial: sin FUERA DE TALLER
     const [tab, setTab] = useState(() => { try { const x = localStorage.getItem("acllar_taller_tab"); return TABS.some((t) => t.id === x) ? x : "clientes"; } catch (e) { return "clientes"; } });
     const ir = (id) => { if (!TABS.some((t) => t.id === id)) return; setTab(id); try { localStorage.setItem("acllar_taller_tab", id); } catch (e) {} };
     useEffect(() => { const f = (e) => { if (e && e.detail) ir(e.detail); }; window.addEventListener("acllar-taller-tab", f); return () => window.removeEventListener("acllar-taller-tab", f); }, []);
-    const Comp = tab === "garantias" ? window.AcllarGarantias : tab === "montajes" ? window.AcllarMontajes : tab === "fuera" ? window.AcllarFuera : tab === "calendario" ? window.AcllarCalendario : window.AcllarCRM;
+    const ancho = tab === "clientes" ? "1760px" : "1280px"; // CASOS: la lista tiene muchas columnas; se ensancha para verla entera sin desplazar
+    const Comp = tab === "garantias" ? window.AcllarGarantias : tab === "montajes" ? window.AcllarMontajes : tab === "ocasion" ? window.AcllarOcasion : tab === "fuera" ? window.AcllarFuera : tab === "calendario" ? window.AcllarCalendario : window.AcllarCRM;
     return React.createElement(React.Fragment, null,
       React.createElement("nav", { style: { background: T.surface, borderTop: `1px solid ${T.border}`, borderBottom: `1px solid ${T.border}`, padding: "0 28px", position: "sticky", top: 0, zIndex: 40 } },
-        React.createElement("div", { role: "tablist", style: { maxWidth: "1280px", margin: "0 auto", display: "flex", gap: "2px", minHeight: "44px", alignItems: "center" } },
-          TABS.map((t) => { const on = t.id === tab; return React.createElement("button", { key: t.id, role: "tab", "aria-selected": on, "data-taller-tab": t.id, onClick: () => ir(t.id), style: { display: "flex", alignItems: "center", padding: "12px 14px", border: "none", background: "transparent", color: on ? T.rust : T.inkSoft, fontSize: "14px", fontWeight: 700, fontFamily: F.body, borderBottom: `2.5px solid ${on ? T.rust : "transparent"}`, marginBottom: "-1px", cursor: "pointer" } }, t.label); }))),
-      React.createElement("main", { style: { maxWidth: "1280px", margin: "0 auto", padding: "24px 28px 60px" } },
+        React.createElement("div", { role: "tablist", style: { maxWidth: ancho, margin: "0 auto", display: "flex", gap: "2px", minHeight: "44px", alignItems: "center" } },
+          TABS.map((t) => { const on = t.id === tab; return React.createElement("button", { key: t.id, role: "tab", "aria-selected": on, "data-taller-tab": t.id, onClick: () => ir(t.id), style: { display: "flex", alignItems: "center", padding: "12px 14px", border: "none", background: "transparent", color: on ? T.ink : T.inkSoft, fontSize: "14px", fontWeight: 700, fontFamily: F.body, borderBottom: `3px solid ${on ? T.brand : "transparent"}`, marginBottom: "-1px", cursor: "pointer" } }, t.label); }))),
+      React.createElement("main", { style: { maxWidth: ancho, margin: "0 auto", padding: "24px 28px 60px" } },
         Comp ? React.createElement(Comp, { key: tab, T, F, flota: flota || [] })
           : React.createElement("div", { style: { background: T.surface, border: `1px dashed ${T.border}`, borderRadius: "14px", padding: "40px 28px", textAlign: "center", color: T.inkSoft } }, "No se pudo cargar esta pesta\xF1a. Recarga la p\xE1gina (F5).")));
   };
@@ -2766,7 +2780,7 @@ const inicioOT =
     return React.createElement("div", { style: { minHeight: "100vh", background: T.bg, color: T.ink, fontFamily: F.body } },
       React.createElement("header", { style: { background: T.surface, borderBottom: `1px solid ${T.border}`, padding: "14px 28px" } },
         React.createElement("div", { style: { maxWidth: "1280px", margin: "0 auto", display: "flex", alignItems: "center", gap: "14px", flexWrap: "wrap" } },
-          React.createElement("img", { src: theme === "dark" ? "logo-acllar-dark.png" : "logo-acllar.png", alt: "AC\xB7LLAR", style: { height: "38px", width: "auto", display: "block" } }),
+          React.createElement("img", { src: (theme === "dark" ? "logo-acllar-claim-dark" : "logo-acllar-claim") + (window.ACLLAR_NAVIDAD ? "-navidad" : "") + ".svg", alt: "AC\xB7LLAR", style: window.ACLLAR_NAVIDAD ? { height: "46.5px", marginTop: "-8.5px", width: "auto", display: "block" } : { height: "38px", width: "auto", display: "block" } }),
           React.createElement("div", { style: { fontFamily: F.display, fontWeight: 800, fontSize: "18px" } }, "Taller"),
           React.createElement("div", { style: { flex: 1 } }),
           React.createElement("span", { style: { fontSize: "12.5px", color: T.inkSoft } }, C.usuario ? C.usuario() : ""),
@@ -2805,12 +2819,12 @@ const inicioOT =
           padding: "12px 14px",
           border: "none",
           background: "transparent",
-          color: disabled ? T.inkFaint : isActive ? T.rust : T.inkSoft,
+          color: disabled ? T.inkFaint : isActive ? T.ink : T.inkSoft,
           cursor: disabled ? "not-allowed" : "pointer",
           fontSize: "14px",
           fontWeight: isActive ? 700 : 500,
           fontFamily: F.body,
-          borderBottom: `2.5px solid ${isActive ? T.rust : "transparent"}`,
+          borderBottom: `3px solid ${isActive ? T.brand : "transparent"}`,
           marginBottom: "-1px",
           opacity: disabled ? 0.5 : 1,
           whiteSpace: "nowrap",
@@ -2927,7 +2941,7 @@ const inicioOT =
     try {
       let el = document.getElementById("acllar-aviso-atajo");
       if (!el) { el = document.createElement("div"); el.id = "acllar-aviso-atajo"; el.setAttribute("role", "status"); document.body.appendChild(el); }
-      Object.assign(el.style, { position: "fixed", left: "50%", bottom: "26px", transform: "translateX(-50%)", zIndex: 9990, background: T.ink, color: T.bg, padding: "9px 16px", borderRadius: "999px", font: "700 13px Manrope, system-ui, sans-serif", boxShadow: "0 8px 24px rgba(15,27,46,.25)", transition: "opacity .2s", opacity: "1", pointerEvents: "none" });
+      Object.assign(el.style, { position: "fixed", left: "50%", bottom: "26px", transform: "translateX(-50%)", zIndex: 9990, background: T.ink, color: T.bg, padding: "9px 16px", borderRadius: "999px", font: "700 13px Arial, Helvetica, sans-serif", boxShadow: "0 8px 24px rgba(15,27,46,.25)", transition: "opacity .2s", opacity: "1", pointerEvents: "none" });
       el.textContent = "⌨ " + texto;
       clearTimeout(el._t); el._t = setTimeout(() => { el.style.opacity = "0"; }, 2200);
     } catch (e) {}
@@ -2976,6 +2990,68 @@ const inicioOT =
         React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "16px", gap: "10px" } },
           React.createElement("div", { style: { fontSize: "11.5px", color: T.inkFaint } }, "Se guardan en este ordenador. No funcionan mientras escribes en un campo de texto."),
           React.createElement("button", { onClick: () => { const n = JSON.parse(JSON.stringify(ATAJOS_DEF)); setA(n); setAtajos(n); setErr(""); setOk("Restablecidos."); }, style: { cursor: "pointer", padding: "7px 12px", borderRadius: "9px", border: `1px solid ${T.border}`, background: T.surface, color: T.ink, fontWeight: 700, fontSize: "12.5px", whiteSpace: "nowrap" } }, "Restablecer"))));
+  }
+  // ---- Reparar ahora (Alquiler → calendario de taller) ----
+  // Crea una cita de taller solo en el calendario (sin caso ni cliente) para cargar al mecánico con sus horas.
+  // Cuando en el calendario se marca la cita «Realizada», sus daños pasan a REPARADO aquí (lo hace la base de datos).
+  const MEC_REPARAR = ["Ali", "Carlos", "Hugo", "Nicolás"];
+  const descDano = (d) => d.description || [d.zona, d.tipoDano].filter(Boolean).join(" — ") || "Daño";
+  function RepararAhoraDialog({ vehicle, damages, danoId, enTaller, onDone }) {
+    const pad2 = (n) => String(n).padStart(2, "0");
+    const ahora = new Date(); const r15 = new Date(ahora); r15.setSeconds(0, 0); r15.setMinutes(Math.ceil(r15.getMinutes() / 15) * 15);
+    const [sel, setSel] = useState(() => new Set([danoId]));
+    const [mecs, setMecs] = useState([]);
+    const [horas, setHoras] = useState("1");
+    const [fecha, setFecha] = useState(`${r15.getFullYear()}-${pad2(r15.getMonth() + 1)}-${pad2(r15.getDate())}`);
+    const [hora, setHora] = useState(`${pad2(r15.getHours())}:${pad2(r15.getMinutes())}`);
+    const [err, setErr] = useState(""); const [trab, setTrab] = useState(false);
+    const pend = damages.filter((d) => damageRepair(d) !== "REPARADO" && d.state !== "ASUMIDO");
+    const crear = async () => {
+      setErr(""); const C = window.AcllarCalendario && window.AcllarCalendario.cupo; const sb = window.acllarCloud && window.acllarCloud.sb;
+      if (!C || !sb) { setErr("El calendario no está cargado. Recarga la página."); return; }
+      const hs = Number(String(horas).replace(",", ".")); const ds = pend.filter((d) => sel.has(d.id));
+      if (!ds.length) { setErr("Marca al menos un daño."); return; }
+      if (!mecs.length) { setErr("Elige el mecánico."); return; }
+      if (!(hs > 0)) { setErr("Indica las horas de trabajo."); return; }
+      const [y, mo, da] = fecha.split("-").map(Number), [hh, mm] = hora.split(":").map(Number);
+      const ini = new Date(y, mo - 1, da, hh || 0, mm || 0); const a = (hh || 0) * 60 + (mm || 0);
+      let e = C.finParaHoras(mecs[0], a, hs); if (!(e > a)) e = a + Math.round(hs * 60);
+      const fin = new Date(y, mo - 1, da, Math.floor(e / 60), e % 60);
+      const veh = `${vehicle.id}${vehicle.plate ? " · " + vehicle.plate : ""}`;
+      const cita = { tipo: "taller", estado: "programada", todo_dia: false, mecanico: mecs[0], mecanicos: mecs, inicio: ini.toISOString(), fin: fin.toISOString(), horas_estimadas: hs,
+        titulo: `🚐 Alquiler ${vehicle.id} · ${ds.map(descDano).join(" · ")}`.slice(0, 200), vehiculo: veh + (vehicle.model ? " · " + vehicle.model : ""),
+        notas: "Reparación de alquiler:\n" + ds.map((d) => "- " + descDano(d)).join("\n"),
+        alquiler: { vehiculo_id: vehicle.id, matricula: vehicle.plate || null, danos: ds.map((d) => ({ id: d.id, txt: descDano(d) })) } };
+      setTrab(true);
+      try {
+        const k = C.keyD(ini); const R = await C.cupoRango(k, k); const r = C.comprobarCupo(R.de(k), cita);
+        if (!r.ok) { const admin = window.acllarEsAdmin && window.acllarEsAdmin();
+          if (!admin) { setErr(r.txt + " Elige otro mecánico, otra hora o menos horas."); setTrab(false); return; }
+          const mot = window.prompt(r.txt + "\n\nPara crearla igualmente, escribe el motivo (queda anotado en la cita):", ""); if (!mot || !mot.trim()) { setTrab(false); return; } cita.forzada_motivo = mot.trim(); }
+        const { error } = await sb.from("citas").insert(cita); if (error) throw error;
+        onDone(ds.map((d) => d.id));
+      } catch (ex) { setErr("No se pudo crear la cita: " + (ex.message || ex)); setTrab(false); }
+    };
+    const chip = (on) => ({ cursor: "pointer", padding: "6px 12px", borderRadius: "999px", border: `1px solid ${on ? T.accent || "#2A44D6" : T.border}`, background: on ? (T.accent || "#2A44D6") : T.surface, color: on ? "#fff" : T.ink, fontWeight: 700, fontSize: "12.5px", fontFamily: F.body });
+    const inp = { padding: "8px 10px", borderRadius: "10px", border: `1px solid ${T.border}`, background: T.bg, color: T.ink, fontSize: "14px", fontFamily: F.body };
+    return React.createElement("div", { onMouseDown: (ev) => { if (ev.target === ev.currentTarget) onDone(null); }, style: { position: "fixed", inset: 0, zIndex: 9900, background: "rgba(15,27,46,.45)", display: "flex", alignItems: "center", justifyContent: "center", padding: "16px" } },
+      React.createElement("div", { role: "dialog", "aria-label": "Reparar ahora", "data-reparar-ahora": vehicle.id, style: { width: "100%", maxWidth: "520px", maxHeight: "90vh", overflowY: "auto", background: T.surface, border: `1px solid ${T.border}`, borderRadius: "16px", boxShadow: "0 20px 50px rgba(15,27,46,.3)", padding: "20px", display: "flex", flexDirection: "column", gap: "12px" } },
+        React.createElement("div", null, React.createElement("div", { style: { fontFamily: F.display, fontSize: "17px", fontWeight: 700 } }, `🔧 Reparar ahora · ${vehicle.id}${vehicle.plate ? " · " + vehicle.plate : ""}`),
+          React.createElement("div", { style: { fontSize: "12.5px", color: T.inkSoft, marginTop: "3px" } }, "Se crea un bloque de trabajo en el calendario de taller (sin cliente) que carga al mecánico con estas horas. Al marcarlo «Realizado» en el calendario te pregunta si quedó reparado: si dices que sí, los daños quedan REPARADOS aquí; si no, solo se registran las horas.")),
+        React.createElement("div", null, React.createElement("div", { style: { fontSize: "12px", fontWeight: 800, color: T.inkSoft, marginBottom: "5px" } }, "Daños que se reparan"),
+          pend.map((d) => { const ya = enTaller && enTaller[d.id]; return React.createElement("label", { key: d.id, style: { display: "flex", gap: "8px", alignItems: "center", padding: "4px 0", fontSize: "13.5px", opacity: ya ? 0.55 : 1, cursor: ya ? "default" : "pointer" } },
+            React.createElement("input", { type: "checkbox", "data-reparar-dano": d.id, disabled: !!ya, checked: sel.has(d.id), onChange: (ev) => setSel((x) => { const n = new Set(x); if (ev.target.checked) n.add(d.id); else n.delete(d.id); return n; }) }),
+            descDano(d), ya ? React.createElement("span", { style: { fontSize: "11.5px", color: T.inkSoft } }, " · ya en taller") : null); })),
+        React.createElement("div", null, React.createElement("div", { style: { fontSize: "12px", fontWeight: 800, color: T.inkSoft, marginBottom: "5px" } }, "Mecánico"),
+          React.createElement("div", { style: { display: "flex", gap: "6px", flexWrap: "wrap" } }, MEC_REPARAR.map((m) => React.createElement("button", { key: m, type: "button", "data-reparar-mec": m, onClick: () => setMecs((x) => (x.includes(m) ? x.filter((y) => y !== m) : [...x, m])), style: chip(mecs.includes(m)) }, m)))),
+        React.createElement("div", { style: { display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "flex-end" } },
+          React.createElement("label", { style: { display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px", fontWeight: 800, color: T.inkSoft } }, "Horas de trabajo", React.createElement("input", { type: "number", min: 0.25, step: 0.25, "aria-label": "Horas de trabajo", value: horas, onChange: (ev) => setHoras(ev.target.value), style: { ...inp, width: "90px" } })),
+          React.createElement("label", { style: { display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px", fontWeight: 800, color: T.inkSoft } }, "Día", React.createElement("input", { type: "date", "aria-label": "Día", value: fecha, onChange: (ev) => setFecha(ev.target.value), style: inp })),
+          React.createElement("label", { style: { display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px", fontWeight: 800, color: T.inkSoft } }, "Empieza", React.createElement("input", { type: "time", step: 900, "aria-label": "Empieza", value: hora, onChange: (ev) => setHora(ev.target.value), style: inp }))),
+        err ? React.createElement("div", { "data-reparar-err": "1", style: { color: T.danger, fontSize: "13px", fontWeight: 600 } }, err) : null,
+        React.createElement("div", { style: { display: "flex", justifyContent: "flex-end", gap: "8px" } },
+          React.createElement("button", { onClick: () => onDone(null), style: { cursor: "pointer", padding: "8px 14px", borderRadius: "10px", border: `1px solid ${T.border}`, background: T.surface, color: T.ink, fontWeight: 700, fontSize: "13px", fontFamily: F.body } }, "Cancelar"),
+          React.createElement("button", { "data-reparar-ok": "1", disabled: trab, onClick: crear, style: { cursor: trab ? "wait" : "pointer", padding: "8px 14px", borderRadius: "10px", border: `1px solid ${T.ok}`, background: T.ok, color: "#fff", fontWeight: 700, fontSize: "13px", fontFamily: F.body } }, trab ? "Guardando…" : "Guardar bloque de trabajo"))));
   }
   function MecanicoDialog({ damage, onDone }) {
     const [m, setM] = React.useState(damage && damage.mecanico || "");
@@ -3125,30 +3201,35 @@ const inicioOT =
       cuentas && React.createElement(CuentasModal, { onClose: () => setCuentas(false) }),
       atajos && React.createElement(AtajosModal, { onClose: () => setAtajosOpen(false) }));
   }
-  const Header = ({ onBackup, onImport, lastBackupAt, backupReminder, onDismissReminder, onToggleWatch, watchStatus, theme, onToggleTheme }) => /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("header", { style: { background: T.bg, padding: "20px 28px 18px" } }, /* @__PURE__ */ React.createElement("div", { style: {
+  // Barra superior en gris pizarra corporativo, con el logo naranja: se pinta con una paleta oscura propia
+  // (lo de dentro lee T al crearse; los componentes hijos, como la rueda de sesión, siguen con la paleta normal).
+  const T_BARRA = { ...T_DARK, bg: "#37424A", bgAlt: "#3F4B54", surface: "#46525B", border: "#56626B", borderHi: "#66727B", ink: "#FFFFFF", inkSoft: "#D3D8DB", inkFaint: "#AEB6BB" };
+  const Header = (props) => { const prev = T; T = T_BARRA; try { return HeaderBarra(props); } finally { T = prev; } };
+  const HeaderBarra = ({ onBackup, onImport, lastBackupAt, backupReminder, onDismissReminder, onToggleWatch, watchStatus, theme, onToggleTheme }) => /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("header", { style: { background: theme === "dark" ? "#14181B" : T.bg, padding: "12px 28px" } }, /* @__PURE__ */ React.createElement("div", { style: {
     maxWidth: "1280px",
     margin: "0 auto",
     display: "flex",
     alignItems: "center",
     justifyContent: "space-between",
     gap: "20px"
-  } }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "center", gap: "16px" } }, /* @__PURE__ */ React.createElement("img", { src: theme === "dark" ? "logo-acllar-dark.png" : "logo-acllar.png", alt: "AC\xB7LLAR", style: { height: "42px", width: "auto", display: "block", flexShrink: 0 } }), /* @__PURE__ */ React.createElement("div", { style: { width: "1px", alignSelf: "stretch", background: T.border, margin: "2px 0" } }), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("h1", { style: {
+  } }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "center", gap: "16px" } }, /* @__PURE__ */ React.createElement("img", { src: window.ACLLAR_NAVIDAD ? "logo-acllar-navidad.svg" : "logo-acllar.svg", alt: "AC\xB7LLAR", style: window.ACLLAR_NAVIDAD ? { height: "37.8px", marginTop: "-7.8px", width: "auto", display: "block", flexShrink: 0 } : { height: "30px", width: "auto", display: "block", flexShrink: 0 } }), /* @__PURE__ */ React.createElement("div", { style: { width: "1px", alignSelf: "stretch", background: T.border, margin: "2px 0" } }), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("h1", { style: {
     margin: 0,
     fontFamily: F.display,
-    fontSize: "22px",
+    fontSize: "15px",
     fontWeight: 700,
-    letterSpacing: "-0.025em",
+    letterSpacing: "0.08em",
+    textTransform: "uppercase",
     color: T.ink,
     lineHeight: 1
   } }, "Cockpit"), /* @__PURE__ */ React.createElement("div", { style: {
     fontSize: "10px",
     textTransform: "uppercase",
-    letterSpacing: "0.18em",
+    letterSpacing: "0.16em",
     color: T.inkFaint,
     fontWeight: 600,
     marginTop: "4px",
     fontFamily: F.body
-  } }, "Gesti\xF3n de flota"))), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "center", gap: "10px" } }, onToggleTheme && /* @__PURE__ */ React.createElement("button", { onClick: onToggleTheme, title: theme === "dark" ? "Cambiar a tema claro" : "Cambiar a tema oscuro", "aria-label": "Cambiar tema", style: { cursor: "pointer", fontSize: "15px", lineHeight: 1, color: T.inkSoft, background: T.surface, border: `1px solid ${T.border}`, borderRadius: "12px", padding: "7px 10px" } }, theme === "dark" ? "☀️" : "\u{1F319}"), React.createElement(HqStatus, null), false && React.createElement("div", { style: { fontSize: "11px", color: T.inkSoft, textAlign: "right", lineHeight: 1.3, marginRight: "4px" } }, /* @__PURE__ */ React.createElement("div", { style: {
+  } }, "Gesti\xF3n de flota y taller"))), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "center", gap: "10px" } }, onToggleTheme && /* @__PURE__ */ React.createElement("button", { onClick: onToggleTheme, title: theme === "dark" ? "Cambiar a tema claro" : "Cambiar a tema oscuro", "aria-label": "Cambiar tema", style: { cursor: "pointer", fontSize: "15px", lineHeight: 1, color: T.inkSoft, background: T.surface, border: `1px solid ${T.border}`, borderRadius: "12px", padding: "7px 10px" } }, theme === "dark" ? "☀️" : "\u{1F319}"), React.createElement(HqStatus, null), false && React.createElement("div", { style: { fontSize: "11px", color: T.inkSoft, textAlign: "right", lineHeight: 1.3, marginRight: "4px" } }, /* @__PURE__ */ React.createElement("div", { style: {
     fontSize: "9px",
     textTransform: "uppercase",
     letterSpacing: "0.12em",
@@ -3789,6 +3870,16 @@ Los da\xF1os no se eliminan ni se marcan como reparados \u2014 quedan registrado
     const [ordenDanos, setOrdenDanos] = useState(() => { try { return localStorage.getItem("acllar_orden_danos") || "gravedad"; } catch (e) { return "gravedad"; } });
     const cambiarOrden = (o) => { setOrdenDanos(o); try { localStorage.setItem("acllar_orden_danos", o); } catch (e) {} };
     const [activoId, setActivoId] = useState(null);
+    // Reparaciones en el calendario de taller (citas abiertas con estos daños)
+    const [enTaller, setEnTaller] = useState({}); const [reparar, setReparar] = useState(null);
+    const cargarTaller = React.useCallback(async () => { const sb = window.acllarCloud && window.acllarCloud.sb; if (!sb) return;
+      try { const { data } = await sb.from("citas").select("id,inicio,fin,mecanicos,mecanico,alquiler").eq("estado", "programada").eq("alquiler->>vehiculo_id", vehicle.id);
+        const hm = (x) => { const d = new Date(x); return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); };
+        const m = {}; (data || []).forEach((c) => { const d = new Date(c.inicio), hoy = new Date(); const dia = d.toDateString() === hoy.toDateString() ? "hoy" : d.getDate() + "/" + (d.getMonth() + 1);
+          const t = `${dia} ${hm(c.inicio)}–${hm(c.fin)} · ${(c.mecanicos && c.mecanicos.length ? c.mecanicos : [c.mecanico]).filter(Boolean).join(" y ")}`;
+          ((c.alquiler && c.alquiler.danos) || []).forEach((x) => { m[x.id] = t; }); });
+        setEnTaller(m); } catch (e) {} }, [vehicle.id]);
+    React.useEffect(() => { cargarTaller(); const t = setInterval(cargarTaller, 60000); return () => clearInterval(t); }, [cargarTaller]);
     const sal704 = proximaSalida704(vehicle);
     const dias704 = sal704 ? daysBetween(todayKey(), String(sal704.salida).slice(0, 10)) : null;
     React.useEffect(() => {
@@ -4127,9 +4218,12 @@ Los da\xF1os no se eliminan ni se marcan como reparados \u2014 quedan registrado
         onChangeRepair: (r) => onChangeDamageRepair(d.id, r),
         onDelete: () => onDeleteDamage(d.id),
         onMarkRepaired: () => onMarkRepaired(d.id),
+        onRepararAhora: (window.acllarCloud && window.acllarCloud.rol && window.acllarCloud.rol() === "alquiler") ? null : () => setReparar(d.id), // Alquiler: sin «Reparar ahora» (lo organiza el jefe de taller)
+        enTaller: enTaller[d.id] || null,
         onChangeMecanico: onChangeMecanico ? () => onChangeMecanico(d.id) : null
       }
-    ))))), /* @__PURE__ */ React.createElement(
+    ))))), reparar && React.createElement(RepararAhoraDialog, { vehicle, damages, danoId: reparar, enTaller, onDone: (ids) => { setReparar(null);
+      if (ids) { ids.forEach((id) => { const d = damages.find((x) => x.id === id); if (d && damageRepair(d) === "DETECTADO") onChangeDamageRepair(id, "EN_REPARACION"); }); cargarTaller(); } } }), /* @__PURE__ */ React.createElement(
       RepairOrderModal,
       {
         open: repairOrderOpen,
@@ -4148,9 +4242,9 @@ Los da\xF1os no se eliminan ni se marcan como reparados \u2014 quedan registrado
         onMouseEnter: () => setHover(true),
         onMouseLeave: () => setHover(false),
         style: {
-          background: active ? activeBg || T.ink : hover ? T.bgAlt : "transparent",
+          background: active ? activeBg || T.rust : hover ? T.bgAlt : "transparent",
           color: active ? "#FFFFFF" : T.inkSoft,
-          border: `1px solid ${active ? activeBg || T.ink : T.border}`,
+          border: `1px solid ${active ? activeBg || T.rust : T.border}`,
           padding: "4px 11px",
           borderRadius: "999px",
           fontSize: "11.5px",
@@ -4178,7 +4272,7 @@ Los da\xF1os no se eliminan ni se marcan como reparados \u2014 quedan registrado
     fontWeight: 600,
     fontFamily: mono ? F.mono : F.body
   } }, value));
-  const DamageRow = ({ damage, onEdit, onChangeState, onChangeCargo, onChangeRepair, onDelete, onMarkRepaired, onChangeMecanico }) => {
+  const DamageRow = ({ damage, onEdit, onChangeState, onChangeCargo, onChangeRepair, onDelete, onMarkRepaired, onChangeMecanico, onRepararAhora, enTaller }) => {
     const sm = DAMAGE_STATES[damage.state] || DAMAGE_STATES.DETECTADO;
     const grav = damage.gravedad ? GRAVEDAD_THEME[damage.gravedad] : null;
     const isResolved = damageRepair(damage) === "REPARADO";
@@ -4320,40 +4414,9 @@ Los da\xF1os no se eliminan ni se marcan como reparados \u2014 quedan registrado
         },
         Object.keys(REPAIR_STATES).map((k) => /* @__PURE__ */ React.createElement("option", { key: k, value: k }, REPAIR_STATES[k].label))
       );
-    })()), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: "2px", alignItems: "center" } }, damageRepair(damage) === "REPARADO" && onChangeMecanico && React.createElement("button", { onClick: onChangeMecanico, title: damage.mecanico ? "Reparado por " + damage.mecanico + " · clic para cambiar" : "Asignar el mecánico que lo reparó", style: { background: T.surface, color: damage.mecanico ? T.ok : T.inkSoft, border: `1px ${damage.mecanico ? "solid" : "dashed"} ${T.border}`, padding: "4px 9px", borderRadius: "10px", fontSize: "11px", fontWeight: 700, cursor: "pointer", fontFamily: F.body, whiteSpace: "nowrap" } }, damage.mecanico ? "🔧 " + damage.mecanico : "🔧 Asignar mecánico"), !isResolved && /* @__PURE__ */ React.createElement(
-      "button",
-      {
-        onClick: onMarkRepaired,
-        title: "Marcar reparado",
-        style: {
-          background: T.surface,
-          color: T.ok,
-          border: `1px solid #B8DBC0`,
-          padding: "5px 9px",
-          borderRadius: "10px",
-          fontSize: "11px",
-          fontWeight: 700,
-          cursor: "pointer",
-          fontFamily: F.body,
-          display: "inline-flex",
-          alignItems: "center",
-          gap: "4px",
-          letterSpacing: "0.01em",
-          transition: "all 120ms",
-          marginRight: "4px"
-        },
-        onMouseEnter: (e) => {
-          e.currentTarget.style.background = "#D7EFDA";
-          e.currentTarget.style.borderColor = T.ok;
-        },
-        onMouseLeave: (e) => {
-          e.currentTarget.style.background = T.surface;
-          e.currentTarget.style.borderColor = "#B8DBC0";
-        }
-      },
-      /* @__PURE__ */ React.createElement(CheckCircle, { size: 12 }),
-      "Reparado"
-    ), /* @__PURE__ */ React.createElement(IconButton, { icon: Edit2, onClick: onEdit, label: "Editar" }), /* @__PURE__ */ React.createElement(IconButton, { icon: Trash2, onClick: onDelete, label: "Eliminar" })));
+    })()), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: "2px", alignItems: "center" } }, damageRepair(damage) === "REPARADO" && onChangeMecanico && React.createElement("button", { onClick: onChangeMecanico, title: damage.mecanico ? "Reparado por " + damage.mecanico + " · clic para cambiar" : "Asignar el mecánico que lo reparó", style: { background: T.surface, color: damage.mecanico ? T.ok : T.inkSoft, border: `1px ${damage.mecanico ? "solid" : "dashed"} ${T.border}`, padding: "4px 9px", borderRadius: "10px", fontSize: "11px", fontWeight: 700, cursor: "pointer", fontFamily: F.body, whiteSpace: "nowrap" } }, damage.mecanico ? "🔧 " + damage.mecanico : "🔧 Asignar mecánico"), !isResolved && (enTaller ? React.createElement("span", { "data-en-taller": damage.id, title: "Bloque de trabajo en el calendario de taller", style: { background: "#F2E9FB", color: "#6D28D9", border: "1px solid #D8C7F5", padding: "4px 9px", borderRadius: "10px", fontSize: "11px", fontWeight: 700, whiteSpace: "nowrap", marginRight: "4px" } }, "🔧 En taller · " + enTaller)
+      : React.createElement("button", { onClick: onRepararAhora || onMarkRepaired, "data-reparar-ahora-btn": onRepararAhora ? damage.id : undefined, title: onRepararAhora ? "Crear un bloque de trabajo en el taller para repararlo (carga las horas al mecánico)" : "Marcar reparado", style: { background: T.surface, color: "#6D28D9", border: "1px solid #D8C7F5", padding: "5px 9px", borderRadius: "10px", fontSize: "11px", fontWeight: 700, cursor: "pointer", fontFamily: F.body, display: "inline-flex", alignItems: "center", gap: "4px", marginRight: "4px", whiteSpace: "nowrap" } },
+        React.createElement(onRepararAhora ? Wrench : CheckCircle, { size: 12 }), onRepararAhora ? "Reparar ahora" : "Reparado")), /* @__PURE__ */ React.createElement(IconButton, { icon: Edit2, onClick: onEdit, label: "Editar" }), /* @__PURE__ */ React.createElement(IconButton, { icon: Trash2, onClick: onDelete, label: "Eliminar" })));
   };
   const IconButton = ({ icon: Icon, onClick, label }) => {
     const [hover, setHover] = useState(false);
@@ -8902,7 +8965,7 @@ console.log("RESET PIEZA FORM");
       return /* @__PURE__ */ React.createElement("div", { key: h.id || i, style: { border: "1px solid #e5e7eb", borderRadius: 8, padding: "10px 14px", marginBottom: 8 } }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 } }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("div", { style: { fontWeight: 700, fontSize: 13 } }, "AC ", highlightMatch(h.vehicle?.ac || "\u2014", searchQuery), " \xB7 ", highlightMatch(h.vehicle?.matricula || "sin matr\xEDcula", searchQuery)), /* @__PURE__ */ React.createElement("div", { style: { fontSize: 11, color: "#6b7280", marginTop: 2 } }, highlightMatch(h.fecha, searchQuery), " \xB7 ", highlightMatch(h.vehicle?.marca || "", searchQuery), h.emittedAt ? " \xB7 Emitido: " + new Date(h.emittedAt).toLocaleDateString("es-ES") : "", h.id ? /* @__PURE__ */ React.createElement("span", { style: { marginLeft: 8, color: "#9ca3af" } }, "ID: ", h.id) : null), (matchedPiezas.length > 0 || matchedExtras.length > 0) && /* @__PURE__ */ React.createElement("div", { style: { marginTop: 5, display: "flex", flexWrap: "wrap", gap: 4 } }, matchedPiezas.map((r, j) => /* @__PURE__ */ React.createElement("span", { key: j, style: { background: "#dbeafe", color: "#1d4ed8", fontSize: 10, padding: "2px 7px", borderRadius: 6 } }, "\u{1F527} ", highlightMatch(r.pieza, searchQuery))), matchedExtras.map((x, j) => /* @__PURE__ */ React.createElement("span", { key: j, style: { background: "#f3e8ff", color: "#7c3aed", fontSize: 10, padding: "2px 7px", borderRadius: 6 } }, "\u{1F4E6} ", highlightMatch(x.descripcion, searchQuery))))), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 8, alignItems: "center" } }, /* @__PURE__ */ React.createElement("span", { style: { fontWeight: 800, color: "#0F1B2E", fontSize: 15 } }, fmt(docGrandTotal(h))), /* @__PURE__ */ React.createElement("button", { onClick: () => setHistorialView(sanitizeDoc(h)), style: { background: "#0F1B2E", color: "white", border: "none", padding: "6px 12px", borderRadius: 7, cursor: "pointer", fontSize: 11, fontWeight: 700 } }, "Ver"), /* @__PURE__ */ React.createElement("button", { onClick: () => setConfirmDeleteIdx(realIdx), style: { background: "none", border: "1px solid #fca5a5", color: "#dc2626", padding: "6px 10px", borderRadius: 7, cursor: "pointer", fontSize: 11 } }, "\u{1F5D1}\uFE0F"))), confirmDeleteIdx === realIdx && /* @__PURE__ */ React.createElement("div", { style: { marginTop: 8, background: "#fff1f2", border: "1px solid #fca5a5", borderRadius: 8, padding: "10px 12px" } }, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 12, color: "#991b1b", fontWeight: 600, marginBottom: 8 } }, "\u26A0\uFE0F \xBFEliminar este presupuesto del historial?"), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 8 } }, /* @__PURE__ */ React.createElement("button", { onClick: handleDeleteHistoryConfirm, style: { background: "#dc2626", color: "white", border: "none", padding: "7px 16px", borderRadius: 7, cursor: "pointer", fontSize: 12, fontWeight: 700 } }, "S\xED, eliminar"), /* @__PURE__ */ React.createElement("button", { onClick: () => setConfirmDeleteIdx(null), style: { background: "#f3f4f6", border: "none", padding: "7px 12px", borderRadius: 7, cursor: "pointer", fontSize: 12 } }, "Cancelar"))));
     })))));
   }
-  const STAT_PALETTE = ["#3B5BFF", "#1E4D2E", "#B45309", "#7c3aed", "#0891b2", "#475569", "#dc2626", "#0f766e", "#6b7280", "#854d0e"];
+  const STAT_PALETTE = ["#E98300", "#1E4D2E", "#B45309", "#7c3aed", "#0891b2", "#475569", "#dc2626", "#0f766e", "#6b7280", "#854d0e"];
   const StatPanel = ({ title, subtitle, children, span }) => /* @__PURE__ */ React.createElement("div", { style: {
     background: T.surface,
     border: `1px solid ${T.border}`,
@@ -10834,7 +10897,7 @@ const findHqReservaActual = async (vehicleId) => {
       <div>${legend}</div>
     </div>`;
     };
-    const barsSVG = (rows, color = "#3B5BFF") => {
+    const barsSVG = (rows, color = "#E98300") => {
       if (!rows.length) return '<div style="font-size:12px;color:#999;font-style:italic;padding:10px 0">Sin datos esta semana</div>';
       const max = Math.max(...rows.map((r) => r[1]));
       return '<div style="display:flex;flex-direction:column;gap:6px">' + rows.map(([label, val]) => {
@@ -10958,7 +11021,9 @@ const findHqReservaActual = async (vehicleId) => {
   @media print{body{background:#fff}.page{min-height:auto;background:#fff}}
 </style></head><body>${pageHtml}</body></html>`;
   }
-  function buildTotalReportHTML({ damages, vehicles, quantHistory, sedes, yoy, depositLog, reviewLog, leftUnreviewedLog }) {
+  function buildTotalReportHTML({ damages, vehicles, quantHistory: quantHistoryRaw, sedes, yoy, depositLog, reviewLog, leftUnreviewedLog }) {
+    // Un presupuesto rehecho (marcado con sustituidoPor) no cuenta: solo cuenta el que lo sustituye.
+    const quantHistory = (quantHistoryRaw || []).filter((b) => !b.sustituidoPor);
     const vehById = {};
     for (const v of vehicles) vehById[v.id] = v;
     const pieceTotal = (p) => {
@@ -11025,10 +11090,33 @@ const findHqReservaActual = async (vehicleId) => {
       return String(v.location || "").trim().toLowerCase() === "valencia";
     };
     const budgetDate = (b) => new Date(b.fecha || b.savedAt || 0);
+    // Sede de un presupuesto = sede de la última devolución de ese vehículo en HQ en la fecha del
+    // presupuesto o antes (la sede actual del vehículo cambia con el 704 y arrastraría su historial).
+    // Si HQ no tiene ninguna devolución previa, se usa la sede actual del vehículo (comportamiento anterior).
+    const ymdLocal = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const devPorAc = {};
+    (yoy?.reservas2026Rows || []).forEach((r) => {
+      const m = String(r.vehiculo || "").match(/^\s*((?:AC|CB)[-\s]?\w+)/i);
+      const fd = r.fechaDevolucion ? new Date(r.fechaDevolucion) : null;
+      if (!m || !fd || isNaN(fd)) return;
+      const k = matchKey(m[1]);
+      (devPorAc[k] = devPorAc[k] || []).push({ ymd: ymdLocal(fd), sede: String(r.sede || "").trim().toLowerCase(), numero: String(r.reservaId || "").trim() });
+    });
+    // Devolución de HQ que originó el presupuesto (la última del vehículo en la fecha del presupuesto o antes)
+    const reservaDeBudget = (b) => {
+      const ac = b.vehicle?.ac || "";
+      const ymdB = b.fecha ? String(b.fecha).slice(0, 10) : ymdLocal(budgetDate(b));
+      const prev = (devPorAc[matchKey(ac)] || []).filter((x) => x.ymd <= ymdB).sort((a, c) => a.ymd < c.ymd ? -1 : a.ymd > c.ymd ? 1 : 0);
+      return prev.length ? prev[prev.length - 1] : null;
+    };
+    const isValenciaBudget = (b) => {
+      const r = reservaDeBudget(b);
+      if (r) return r.sede === "valencia";
+      return isValenciaAc(b.vehicle?.ac || "");
+    };
     const semBudgets = (quantHistory || []).filter((b) => {
       const d = budgetDate(b);
-      const ac = b.vehicle?.ac || "";
-      return d >= semStart && d <= semEnd && isValenciaAc(ac);
+      return d >= semStart && d <= semEnd && isValenciaBudget(b);
     }).sort((a, b) => budgetDate(a) - budgetDate(b));
     const semCuant = semBudgets.reduce((s, b) => s + budgetTotal(b), 0);
     // Total semana en TODAS las sedes (cockpit): refleja todo el trabajo de Sebastián, no solo Valencia
@@ -11039,17 +11127,40 @@ const findHqReservaActual = async (vehicleId) => {
     const semCuantTotal = semBudgetsTotal.reduce((s, b) => s + budgetTotal(b), 0);
     // === Acumulado desde 18 mayo 2026 (Valencia) ===
     const startPuesto = new Date(2026, 4, 18);
-    const acumBudgets = (quantHistory || []).filter((b) => budgetDate(b) >= startPuesto && isValenciaAc(b.vehicle?.ac || ""));
+    // Nada anterior al sistema: fuera los presupuestos cuya devolución de HQ es anterior al 18/05/2026
+    const devDesdeInicio = (b) => { const r = reservaDeBudget(b); return !r || r.ymd >= "2026-05-18"; };
+    const acumBudgets = (quantHistory || []).filter((b) => budgetDate(b) >= startPuesto && budgetDate(b) <= semEnd && devDesdeInicio(b) && isValenciaBudget(b));
     const acumCuant = acumBudgets.reduce((s, b) => s + budgetTotal(b), 0);
     const acumPres = acumBudgets.length;
     // Total en TODAS las sedes (para dar contexto del volumen total del trabajo de Sebastián)
-    const acumBudgetsTotal = (quantHistory || []).filter((b) => budgetDate(b) >= startPuesto);
+    const acumBudgetsTotal = (quantHistory || []).filter((b) => budgetDate(b) >= startPuesto && budgetDate(b) <= semEnd && devDesdeInicio(b));
     const acumCuantTotal = acumBudgetsTotal.reduce((s, b) => s + budgetTotal(b), 0);
     const acumPresTotal = acumBudgetsTotal.length;
     // Recaudado desde 18/5 - de yoy ingresos 2026 Valencia
     const ingRows = yoy?.ingresos2026Rows || [];
-    const acumRecaudado = ingRows.filter((r) => new Date(r.fecha) >= startPuesto && (r.sede || "").toLowerCase() === "valencia").reduce((s, r) => s + (r.totalEntrante || 0), 0);
-    const acumRecaudCount = ingRows.filter((r) => new Date(r.fecha) >= startPuesto && (r.sede || "").toLowerCase() === "valencia").length;
+    // Recaudado: si hay datos de la API de HQ, cobros de daños (Cargo a Fianza + Fianza) de las reservas de Valencia
+    // devueltas desde el 18/05. Si no, como antes: informe de cargos a fianza por fecha del cargo.
+    const cobrosHQ = Array.isArray(yoy?.cobrosHQ) ? yoy.cobrosHQ.filter((c) => {
+      const d = c.devolucion_at ? ymdLocal(new Date(c.devolucion_at)) : "";
+      return d >= "2026-05-18" && d <= ymdLocal(semEnd) && String(c.sede || "").trim().toLowerCase() === "valencia";
+    }) : null;
+    let acumRecaudado, acumRecaudCount, acumOtrosPosibles = 0, recaudFuente;
+    if (cobrosHQ && cobrosHQ.length) {
+      acumRecaudado = cobrosHQ.reduce((s, c) => s + (Number(c.cobro_fianza) || 0), 0);
+      acumRecaudCount = cobrosHQ.reduce((s, c) => s + (Number(c.n_cobros_fianza) || 0), 0);
+      // Otros pagos tras la devolución (transferencia, tarjeta, caja) en reservas con presupuesto: posible daño cobrado por otra vía.
+      const cuantPorReserva = {};
+      acumBudgets.forEach((b) => { const r = reservaDeBudget(b); if (r && r.numero) cuantPorReserva[r.numero] = (cuantPorReserva[r.numero] || 0) + budgetTotal(b); });
+      cobrosHQ.forEach((c) => {
+        const q = cuantPorReserva[String(c.numero || "").trim()];
+        if (q) acumOtrosPosibles += Math.min(Number(c.otros_pagos_post) || 0, Math.max(0, q - (Number(c.cobro_fianza) || 0)));
+      });
+      recaudFuente = "api";
+    } else {
+      acumRecaudado = ingRows.filter((r) => new Date(r.fecha) >= startPuesto && new Date(r.fecha) <= semEnd && (r.sede || "").toLowerCase() === "valencia").reduce((s, r) => s + (r.totalEntrante || 0), 0);
+      acumRecaudCount = ingRows.filter((r) => new Date(r.fecha) >= startPuesto && new Date(r.fecha) <= semEnd && (r.sede || "").toLowerCase() === "valencia").length;
+      recaudFuente = "informe";
+    }
     const ratioRec = acumCuant > 0 ? (acumRecaudado / acumCuant) * 100 : null;
     // === Tiempos - Valencia (todo el flujo, promedio semana vs general) ===
     const stat = (arr, key) => {
@@ -11327,7 +11438,7 @@ const findHqReservaActual = async (vehicleId) => {
         <div style="background:#F7F2E9;border:1px solid #E5D9C8;border-left:4px solid #A8350F;border-radius:6px;padding:12px 14px">
           <div style="font-size:10px;font-weight:700;color:#8A7E6B;text-transform:uppercase;letter-spacing:.4px">\u20AC Recaudado \xB7 Valencia</div>
           <div style="font-size:19px;font-weight:800;color:#2B2420;margin-top:3px">${fmtMoney2(acumRecaudado)}</div>
-          <div style="font-size:10px;color:#8A7E6B">${acumRecaudCount} cargos (de HQ)</div>
+          <div style="font-size:10px;color:#8A7E6B">${acumRecaudCount} cobros de da\xF1os (${recaudFuente === "api" ? "HQ \xB7 pagos por reserva" : "HQ \xB7 informe de cargos"})</div>
         </div>
         <div style="background:#F7F2E9;border:1px solid #E5D9C8;border-left:4px solid #15803D;border-radius:6px;padding:12px 14px">
           <div style="font-size:10px;font-weight:700;color:#8A7E6B;text-transform:uppercase;letter-spacing:.4px">Ratio recaudo / cuantificado</div>
@@ -11335,7 +11446,8 @@ const findHqReservaActual = async (vehicleId) => {
           <div style="font-size:10px;color:#8A7E6B">solo Valencia \xB7 indicativo</div>
         </div>
       </div>
-      <div style="font-size:9.5px;color:#B0A48F;margin-top:6px;font-style:italic">Desde 18/05/2026 (inicio en el puesto) hasta hoy. Nota: el ratio se calcula solo sobre Valencia (donde se cruzan tu proceso interno y los cobros de HQ). El total "todas las sedes" es solo cuantificaci\xF3n \u2014 no incluye recaudado porque no hay datos de HQ para otras sedes en tu proceso.</div>
+      ${recaudFuente === "api" && acumOtrosPosibles > 0.5 ? `<div style="font-size:10px;color:#4A4038;margin-top:6px">Adem\xE1s, ${fmtMoney2(acumOtrosPosibles)} en otros pagos posteriores a la devoluci\xF3n (transferencia, tarjeta o caja) en reservas con presupuesto: pueden ser da\xF1os cobrados por otra v\xEDa. No entran en el ratio.</div>` : ""}
+      <div style="font-size:9.5px;color:#B0A48F;margin-top:6px;font-style:italic">Solo reservas devueltas desde el 18/05/2026 (inicio del sistema) hasta el cierre de la semana del informe. Cada presupuesto cuenta en la sede de la devoluci\xF3n de HQ que lo origin\xF3; los presupuestos rehechos solo cuentan una vez. ${recaudFuente === "api" ? "Recaudado = cobros de da\xF1os registrados en HQ en esas reservas (pagos \xABCargo a Fianza\xBB y \xABFianza\xBB)." : "Recaudado = informe de cargos a fianza de HQ (sin datos de la API en este momento)."} El ratio se calcula solo sobre Valencia; el total \"todas las sedes\" es solo cuantificaci\xF3n.</div>
     `;
     // === Bloque 7: Top 3 AC recaudadores + cargos destacados ===
     const topAcs = semVal.topAcs || [];
@@ -11846,7 +11958,16 @@ const findHqReservaActual = async (vehicleId) => {
       URL.revokeObjectURL(url);
       setReportOpen(false);
     };
-    const doExportTotalReport = (refDate) => {
+    const doExportTotalReport = async (refDate) => {
+      // Cobros de daños por reserva leídos de la API de HQ (vista hq_api_cobros_reserva). Si falla, el informe usa el informe de cargos.
+      let cobrosHQ = null;
+      try {
+        const sb = window.acllarCloud && window.acllarCloud.sb;
+        if (sb && typeof sb.from === "function") {
+          const r = await sb.from("hq_api_cobros_reserva").select("numero,codigo,sede,devolucion_at,cobro_fianza,n_cobros_fianza,otros_pagos_post").gte("devolucion_at", "2026-05-17").limit(5000);
+          if (r && !r.error && Array.isArray(r.data)) cobrosHQ = r.data;
+        }
+      } catch (e) { cobrosHQ = null; }
       try {
         // refDate: fecha de referencia ("hoy") con la que se calculan las ventanas.
         // Si no llega una Date válida (p.ej. el botón verde pasa el evento del click),
@@ -11898,6 +12019,8 @@ const findHqReservaActual = async (vehicleId) => {
             resultsPorSede,
             monthly,
             ingresos2026Rows: yoyIngresos2026?.rows || [],
+            reservas2026Rows: yoyReservas2026?.rows || [],
+            cobrosHQ,
             ingresos2025Rows: yoyIngresos2025?.rows || [],
             hasIngresos2025: !!yoyIngresos2025,
             hasIngresos2026: !!yoyIngresos2026,
@@ -12313,7 +12436,7 @@ const findHqReservaActual = async (vehicleId) => {
       fontWeight: 700,
       borderRadius: "12px",
       border: "none",
-      background: "#3B5BFF",
+      background: T.rust,
       color: "#fff",
       cursor: "pointer"
     }, title: "Informe semanal financiero: KPIs Valencia, comparativa 3 sedes, evoluci\xF3n mensual vs 2025, tiempos operativos, acumulado desde 18/05/2026" }, "\uD83D\uDCC4 Informe SEMANAL"), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: "10px" } }, /* @__PURE__ */ React.createElement("button", { onClick: () => setReportOpen(false), style: {
@@ -12588,7 +12711,7 @@ const parseOTDateTime = (value) => {
         padding: "2px 7px",
         borderRadius: "10px",
         color: "#fff",
-        background: enAlq ? "#0891b2" : "#3B5BFF"
+        background: enAlq ? "#0891b2" : T.rust
       } }, r.label || (enAlq ? "EN ALQUILER" : "SALIDAS DE LA SEMANA")), /* @__PURE__ */ React.createElement("span", { style: { color: T.ink, fontWeight: 600 } }, r.applied, " reservas", r.vehiculos ? ` \xB7 ${r.vehiculos} veh\xEDculos` : ""), /* @__PURE__ */ React.createElement("span", { style: { marginLeft: "auto", color: T.inkFaint, fontSize: "10.5px" } }, hora));
     }))))), stage === "preview" && parsed && /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: "10px", marginBottom: "16px", flexWrap: "wrap" } }, /* @__PURE__ */ React.createElement("div", { style: { background: "#D7EFDA", color: "#1F4D2E", borderRadius: "12px", padding: "8px 14px", fontSize: "14px", fontWeight: 700 } }, parsed.totalValid, " reservas v\xE1lidas"), /* @__PURE__ */ React.createElement("div", { style: { background: T.bgAlt, color: T.inkSoft, borderRadius: "12px", padding: "8px 14px", fontSize: "14px" } }, parsed.totalIgnored, " ignoradas"), /* @__PURE__ */ React.createElement("div", { style: { background: T.bgAlt, color: T.inkSoft, borderRadius: "12px", padding: "8px 14px", fontSize: "14px" } }, Object.keys(parsed.byVehicle).length, " veh\xEDculos")), parsed.unknownVehicles.length > 0 && /* @__PURE__ */ React.createElement("div", { style: { marginBottom: "14px", padding: "10px 14px", background: "#FEF3C7", color: "#92400E", borderRadius: "12px", fontSize: "13px" } }, "\u26A0 ", parsed.unknownVehicles.length, " veh\xEDculo(s) del Excel no est\xE1n en tu flota: ", parsed.unknownVehicles.join(", "), ". Se importar\xE1n igual pero revis\xE1 que el AC ID coincida."), /* @__PURE__ */ React.createElement("div", { style: { maxHeight: "380px", overflowY: "auto", border: `1px solid ${T.border}`, borderRadius: "12px" } }, /* @__PURE__ */ React.createElement("table", { style: { width: "100%", borderCollapse: "collapse", fontSize: "13px" } }, /* @__PURE__ */ React.createElement("thead", null, /* @__PURE__ */ React.createElement("tr", { style: { background: T.bgAlt, position: "sticky", top: 0 } }, /* @__PURE__ */ React.createElement("th", { style: { padding: "8px 10px", textAlign: "left", fontSize: "10px", textTransform: "uppercase", color: T.inkSoft } }, "Veh\xEDculo"), /* @__PURE__ */ React.createElement("th", { style: { padding: "8px 10px", textAlign: "left", fontSize: "10px", textTransform: "uppercase", color: T.inkSoft } }, "Estado"), /* @__PURE__ */ React.createElement("th", { style: { padding: "8px 10px", textAlign: "left", fontSize: "10px", textTransform: "uppercase", color: T.inkSoft } }, "Salida"), /* @__PURE__ */ React.createElement("th", { style: { padding: "8px 10px", textAlign: "left", fontSize: "10px", textTransform: "uppercase", color: T.inkSoft } }, "Devoluci\xF3n"))), /* @__PURE__ */ React.createElement("tbody", null, Object.entries(parsed.byVehicle).sort((a, b) => a[0].localeCompare(b[0], void 0, { numeric: true })).flatMap(
       ([ac, res]) => res.map((r, i) => /* @__PURE__ */ React.createElement("tr", { key: ac + i, style: { borderTop: `1px solid ${T.border}` } }, /* @__PURE__ */ React.createElement("td", { style: { padding: "7px 10px", fontFamily: F.mono, fontWeight: 700, color: T.rust } }, i === 0 ? ac : ""), /* @__PURE__ */ React.createElement("td", { style: { padding: "7px 10px" } }, /* @__PURE__ */ React.createElement("span", { style: {
@@ -14816,19 +14939,7 @@ const reviewStart = parseOTDateTime(
       });
     };
     const handleApplyReservations = (reservationsByVehicle) => {
-      try {
-        const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        const ts = (/* @__PURE__ */ new Date()).toISOString().slice(0, 19).replace(/[:T]/g, "-");
-        a.href = url;
-        a.download = `cockpit-backup-ANTES-reservas-${ts}.json`;
-        document.body.appendChild(a);
-        if (window.acllarEsAdmin && window.acllarEsAdmin()) a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-      } catch {
-      }
+      // (20/12/2026) Quitada la descarga del JSON de copia antes de importar: los datos viven en Supabase y hay copia automática de la base cada 2 días (copia-bd).
       setState((s) => {
         const today2 = todayKey();
         const vehicles = s.vehicles.map((v) => {
@@ -15043,26 +15154,7 @@ const base = {
       });
     };
     const handleApplyEnAlquiler = (reservationsByVehicle) => {
-  try {
-    const blob = new Blob([JSON.stringify(state, null, 2)], {
-      type: "application/json"
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    const ts = (/* @__PURE__ */ new Date())
-      .toISOString()
-      .slice(0, 19)
-      .replace(/[:T]/g, "-");
-
-    a.href = url;
-    a.download = `cockpit-backup-ANTES-enalquiler-${ts}.json`;
-    document.body.appendChild(a);
-    if (window.acllarEsAdmin && window.acllarEsAdmin()) a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-  } catch {
-  }
-
+  // (20/12/2026) Quitada la descarga del JSON de copia antes de importar: los datos viven en Supabase y hay copia automática de la base cada 2 días (copia-bd).
   setState((s) => {
     const vehicles = s.vehicles.map((v) => {
       const res = reservationsByVehicle[v.id];
@@ -15699,7 +15791,7 @@ Backup: ${(parsed.vehicles || []).length} veh\xEDculos, ${(parsed.damages || [])
         theme,
         onToggleTheme: toggleTheme
       }
-    ), !soloAlquiler && React.createElement(MantBanner, { vehicles: state.vehicles, onOpen: (id) => { setGrupo("alquiler"); setActiveTab("fleet"); setDetailOrigin("fleet"); setSelectedVehicleId(id); setView("detail"); } }),
+    ), !soloAlquiler && window.AcllarCalendario && window.AcllarCalendario.AvisoCierre && React.createElement(window.AcllarCalendario.AvisoCierre, { T, F }), !soloAlquiler && React.createElement(MantBanner, { vehicles: state.vehicles, onOpen: (id) => { setGrupo("alquiler"); setActiveTab("fleet"); setDetailOrigin("fleet"); setSelectedVehicleId(id); setView("detail"); } }),
       React.createElement(VozGlobal, { vehicles: state.vehicles, damages: state.damages, depositLog: state.depositLog,
         onAbrirOT: (id) => {
           const idn = (x) => String(x || "").toUpperCase().replace(/[A-Z]+$/, "").replace(/-0*/, "-");

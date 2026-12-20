@@ -62,7 +62,7 @@
 
   // ---------- formulario de contacto ----------
   function Contacto({ T, f, inicial, onGuardar, guardando, onChange }) {
-    const [c, setC] = useState({ via: "telefono", con: "", dicho: "", estado: inicial || "", cuando: toLocalInput ? toLocalInput(new Date()) : "" });
+    const [c, setC] = useState({ via: "telefono", con: "", dicho: "", cuando: toLocalInput ? toLocalInput(new Date()) : "" });
     const set = (k) => (e) => setC((x) => ({ ...x, [k]: e.target.value }));
     useEffect(() => { if (onChange) onChange(c); }, [c]);
     const I = inp(T);
@@ -71,17 +71,16 @@
       h("div", { style: { display: "grid", gridTemplateColumns: "1fr 210px", gap: "8px" } },
         h(Field, { T, label: "Con quién hablaste" }, h("input", { "aria-label": "Con quién", value: c.con, onChange: set("con"), placeholder: "p. ej. Juan, recepción", style: I })),
         h(Field, { T, label: "Cuándo" }, h("input", { type: "datetime-local", "aria-label": "Cuándo", value: c.cuando, onChange: set("cuando"), style: I }))),
-      h(Field, { T, label: "Qué te dijeron" }, h("textarea", { "aria-label": "Qué te dijeron", rows: 2, value: c.dicho, onChange: set("dicho"), style: { ...I, resize: "vertical" } })),
-      h(Field, { T, label: "Estado actual del vehículo" }, h("textarea", { "aria-label": "Estado actual", rows: 2, value: c.estado, onChange: set("estado"), placeholder: "p. ej. Esperando la pieza; desmontado; listo para recoger", style: { ...I, resize: "vertical" } })),
+      h(Field, { T, label: "Qué te dijeron (pasa a ser el estado actual del vehículo)" }, h("textarea", { "aria-label": "Qué te dijeron", rows: 2, value: c.dicho, onChange: set("dicho"), placeholder: "p. ej. Esperando la pieza; desmontado; listo para recoger el martes", style: { ...I, resize: "vertical" } })),
       onChange ? null : h("div", { style: { display: "flex", justifyContent: "flex-end" } },
-        h("button", { "data-fuera-contacto-ok": "1", disabled: guardando || !c.dicho.trim(), onClick: async () => { if (await onGuardar(c)) setC((x) => ({ ...x, con: "", dicho: "", estado: x.estado, cuando: toLocalInput ? toLocalInput(new Date()) : "" })); }, style: btn(T, "p") }, guardando ? "Guardando…" : "Apuntar contacto")));
+        h("button", { "data-fuera-contacto-ok": "1", disabled: guardando || !c.dicho.trim(), onClick: async () => { if (await onGuardar(c)) setC((x) => ({ ...x, con: "", dicho: "", cuando: toLocalInput ? toLocalInput(new Date()) : "" })); }, style: btn(T, "p") }, guardando ? "Guardando…" : "Apuntar contacto")));
   }
-  // Inserta el contacto: el trigger actualiza el «último contacto» y el estado actual del vehículo.
+  // Inserta el contacto: el trigger actualiza el «último contacto» y, si es el más reciente, el estado actual del vehículo.
   const apuntarContacto = (f, c) => {
     const cuando = c.cuando && fromLocalInput ? fromLocalInput(c.cuando) : null;
-    const texto = `${f.taller} · ${viaLbl(c.via)}${c.con.trim() ? " con " + c.con.trim() : ""}: ${c.dicho.trim()}` + (c.estado.trim() && c.estado.trim() !== (f.estado_actual || "") ? ` · Estado: ${c.estado.trim()}` : "");
+    const texto = `${f.taller} · ${viaLbl(c.via)}${c.con.trim() ? " con " + c.con.trim() : ""}: ${c.dicho.trim()}`;
     return sb().from("crm_eventos").insert({ fuera_id: f.id, cliente_id: f.cliente_id || null, caso_id: f.caso_id || null, garantia_id: f.garantia_id || null, tipo: "bitacora", texto,
-      detalle: { clase: "nota", contacto: true, via: c.via, con: c.con.trim(), dicho: c.dicho.trim(), estado: c.estado.trim(), cuando } });
+      detalle: { clase: "nota", contacto: true, via: c.via, con: c.con.trim(), dicho: c.dicho.trim(), estado: c.dicho.trim(), cuando } }); // lo que te dijeron es el estado actual
   };
 
   // =====================================================================
@@ -165,7 +164,7 @@
     const [q, setQ] = useState(""); const [res, setRes] = useState([]); const [sel, setSel] = useState(null);
     const [vi, setVi] = useState(-1);
     const [v, setV] = useState({ modelo: "", matricula: "", bastidor: "" });
-    const [d, setD] = useState({ taller: "", salida: hoyISO(), prevista: "", motivo: "", estado_actual: "" });
+    const [d, setD] = useState({ taller: "", salida: hoyISO(), prevista: "", motivo: "" });
     const [enl, setEnl] = useState({ caso_id: null, garantia_id: null });
     const [cont, setCont] = useState(null); // datos del primer contacto (opcional)
     const [err, setErr] = useState(""); const [guardando, setGuardando] = useState(false);
@@ -188,7 +187,7 @@
     const guardar = async () => {
       setErr("");
       if (!d.taller.trim()) { setErr("Elige el taller."); return; }
-      let row = { origen, taller: d.taller.trim(), salida: d.salida || hoyISO(), prevista: d.prevista || null, motivo: d.motivo.trim() || null, estado_actual: d.estado_actual.trim() || null, caso_id: enl.caso_id, garantia_id: enl.garantia_id };
+      let row = { origen, taller: d.taller.trim(), salida: d.salida || hoyISO(), prevista: d.prevista || null, motivo: d.motivo.trim() || null, caso_id: enl.caso_id, garantia_id: enl.garantia_id };
       setGuardando(true);
       try {
         if (origen === "flota") {
@@ -210,7 +209,7 @@
         }
         const r = await sb().from("vehiculos_fuera").insert(row).select("*").single();
         if (r.error) throw r.error;
-        if (cont && cont.dicho.trim()) { const c = await apuntarContacto(r.data, { ...cont, estado: cont.estado || d.estado_actual }); if (c.error) throw c.error; }
+        if (cont && cont.dicho.trim()) { const c = await apuntarContacto(r.data, cont); if (c.error) throw c.error; }
         onCreated(r.data);
       } catch (e) { setErr("No se pudo guardar: " + (e.message || e)); setGuardando(false); }
     };
@@ -245,11 +244,10 @@
           h(Field, { T, label: "Fecha en que salió" }, h("input", { type: "date", "aria-label": "Fecha en que salió", value: d.salida, onChange: setDd("salida"), style: I })),
           h(Field, { T, label: "Vuelta prevista (si te la han dicho)" }, h("input", { type: "date", "aria-label": "Vuelta prevista", value: d.prevista, onChange: setDd("prevista"), style: I }))),
         h(Field, { T, label: "Por qué fue" }, h("textarea", { "aria-label": "Por qué fue", rows: 3, value: d.motivo, onChange: setDd("motivo"), placeholder: "p. ej. Ruido en el embrague; revisión del motor; chapa del lateral", style: { ...I, resize: "vertical" } })),
-        h(Field, { T, label: "Estado actual" }, h("textarea", { "aria-label": "Estado actual", rows: 2, value: d.estado_actual, onChange: setDd("estado_actual"), placeholder: "p. ej. Pendiente de diagnóstico", style: { ...I, resize: "vertical" } })),
         cont ? h("div", { style: { border: `1px solid ${T.border}`, borderRadius: "12px", padding: "12px", display: "flex", flexDirection: "column", gap: "8px" } },
             h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center" } }, h(Lbl, { T }, "Último contacto"), h("button", { onClick: () => setCont(null), style: btn(T, "s") }, "Quitar")),
-            h(Contacto, { T, inicial: d.estado_actual, onChange: setCont }))
-          : h("button", { "data-fuera-con-contacto": "1", onClick: () => setCont({ via: "telefono", con: "", dicho: "", estado: "", cuando: "" }), style: { ...btn(T, "s"), alignSelf: "flex-start" } }, "+ Apuntar ya el último contacto con el taller"),
+            h(Contacto, { T, onChange: setCont }))
+          : h("button", { "data-fuera-con-contacto": "1", onClick: () => setCont({ via: "telefono", con: "", dicho: "", cuando: "" }), style: { ...btn(T, "s"), alignSelf: "flex-start" } }, "+ Apuntar ya el último contacto con el taller"),
         err ? h("div", { style: { color: T.danger, fontSize: "13px" } }, err) : null,
         h("div", { style: { display: "flex", justifyContent: "flex-end", gap: "10px" } }, h("button", { onClick: onClose, style: btn(T) }, "Cancelar"), h("button", { "data-fuera-crear": "1", onClick: guardar, disabled: guardando, style: btn(T, "p") }, guardando ? "Guardando…" : "Guardar"))));
   }
@@ -263,7 +261,7 @@
   }
   function FichaFuera({ T, F, id, onClose, onChanged, onCliente }) {
     const [f, setF] = useState(null); const [ev, setEv] = useState([]); const [msg, setMsg] = useState(""); const [trab, setTrab] = useState(false);
-    const [d, setD] = useState({}); const [panel, setPanel] = useState(null); const [cierre, setCierre] = useState({ fecha: hoyISO(), nota: "" });
+    const [d, setD] = useState({}); const [panel, setPanel] = useState(null); const [edita, setEdita] = useState(null); const [txt, setTxt] = useState(""); const [cierre, setCierre] = useState({ fecha: hoyISO(), nota: "" });
     const I = inp(T);
     const cargar = async () => {
       const [a, b] = await Promise.all([sb().from("vehiculos_fuera").select(SEL).eq("id", id).maybeSingle(), sb().from("crm_eventos").select("*").eq("fuera_id", id).order("at", { ascending: false }).limit(300)]);
@@ -277,10 +275,10 @@
       setTrab(true); setMsg("");
       const { error } = await sb().from("vehiculos_fuera").update(patch).eq("id", f.id); setTrab(false);
       if (error) { setMsg("No se pudo guardar: " + error.message); return false; }
-      setMsg(texto || "Guardado."); setPanel(null); await cargar(); onChanged && onChanged(); return true;
+      setMsg(texto || "Guardado."); setPanel(null); setEdita(null); await cargar(); onChanged && onChanged(); return true;
     };
     const guardarDatos = () => {
-      const p = {}; ["taller", "salida", "prevista", "motivo", "estado_actual"].forEach((k) => { const v = String(d[k] || "").trim() || null; if (v !== (f[k] || null)) p[k] = v; });
+      const p = {}; ["taller", "salida", "prevista"].forEach((k) => { const v = String(d[k] || "").trim() || null; if (v !== (f[k] || null)) p[k] = v; });
       if ((d.caso_id || null) !== (f.caso_id || null)) p.caso_id = d.caso_id || null;
       if ((d.garantia_id || null) !== (f.garantia_id || null)) p.garantia_id = d.garantia_id || null;
       if (!p.hasOwnProperty("taller") || p.taller) { if (!Object.keys(p).length) { setMsg("No hay cambios."); return; } upd(p, "Datos guardados."); } else setMsg("El taller no puede quedar vacío.");
@@ -289,6 +287,17 @@
       if (error) { setMsg("No se pudo apuntar: " + error.message); return false; } setMsg("Contacto apuntado."); await cargar(); onChanged && onChanged(); return true; };
     const set = (k) => (e) => setD((x) => ({ ...x, [k]: e.target.value }));
     const av = conAviso(f), sc = sinContacto(f);
+    const mismo = (x) => String(x || "").trim().replace(/\s+/g, " ").toUpperCase();
+    // Recuadro de arriba («Por qué fue» / «Estado actual»): se lee y, con «Editar», se cambia ahí mismo
+    const recuadro = (k, titulo, tone, pie) => h(Box, { T, tone },
+      h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" } }, h(Lbl, { T }, titulo),
+        edita === k ? null : h("button", { "data-fuera-editar": k, onClick: () => { setEdita(k); setTxt(f[k] || ""); }, style: btn(T, "s") }, "Editar")),
+      edita === k ? h("div", { style: { display: "flex", flexDirection: "column", gap: "6px" } },
+          h("textarea", { "aria-label": "Editar " + titulo.toLowerCase(), rows: 3, value: txt, onChange: (e) => setTxt(e.target.value), style: { ...I, resize: "vertical" } }),
+          h("div", { style: { display: "flex", gap: "6px", justifyContent: "flex-end" } }, h("button", { onClick: () => setEdita(null), style: btn(T, "s") }, "Cancelar"),
+            h("button", { "data-fuera-editar-ok": k, disabled: trab, onClick: () => { const v = txt.trim() || null; if (v === (f[k] || null)) { setEdita(null); return; } upd({ [k]: v }, titulo + " guardado."); }, style: btn(T, "p") }, "Guardar")))
+        : h("div", { [k === "motivo" ? "data-fuera-motivo" : "data-fuera-estado"]: "1", style: { fontSize: "14px", whiteSpace: "pre-wrap" } }, f[k] || "—"),
+      edita === k ? null : pie);
     const fuera = f.estado === "fuera";
     return h(Drawer, { T, onClose, width: 860, label: "Vehículo fuera del taller" },
       h("div", { style: { background: T.surface, padding: "18px 22px", borderBottom: `1px solid ${T.border}`, display: "flex", flexDirection: "column", gap: "6px" } },
@@ -307,18 +316,17 @@
       h("div", { style: { padding: "18px 22px", display: "flex", flexDirection: "column", gap: "14px" } },
         msg ? h("div", { "data-fuera-msg": "1", style: { fontSize: "13px", color: /No se pudo|no puede/.test(msg) ? T.danger : T.ok } }, msg) : null,
         h("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" } },
-          h(Box, { T }, h(Lbl, { T }, "Por qué fue"), h("div", { "data-fuera-motivo": "1", style: { fontSize: "14px", whiteSpace: "pre-wrap" } }, f.motivo || "—")),
-          h(Box, { T, tone: av ? "ambar" : null }, h(Lbl, { T }, "Estado actual"), h("div", { "data-fuera-estado": "1", style: { fontSize: "14px", whiteSpace: "pre-wrap" } }, f.estado_actual || "—"),
-            h("div", { style: { marginTop: "10px", fontSize: "12.5px", color: T.inkSoft } }, f.ultimo_contacto_at ? h(React.Fragment, null, h("b", { style: { color: T.ink } }, "Último contacto: "), `${fFechaHora(f.ultimo_contacto_at)} · ${viaLbl(f.ultimo_contacto_via)}${f.ultimo_contacto_con ? " con " + f.ultimo_contacto_con : ""}`, h("div", { "data-fuera-ultimo": "1", style: { color: T.ink, marginTop: "2px" } }, f.ultimo_contacto_txt || "")) : "Aún no hay contactos apuntados."))),
-        fuera ? h(Box, { T }, h(Lbl, { T }, "Nuevo contacto con el taller"), h(Contacto, { key: ev.length, T, f, inicial: f.estado_actual || "", onGuardar: contacto, guardando: trab })) : null,
+          recuadro("motivo", "Por qué fue", null, null),
+          recuadro("estado_actual", "Estado actual", av ? "ambar" : null,
+            h("div", { style: { marginTop: "10px", fontSize: "12.5px", color: T.inkSoft } }, f.ultimo_contacto_at ? h(React.Fragment, null, h("b", { style: { color: T.ink } }, "Último contacto: "), `${fFechaHora(f.ultimo_contacto_at)} · ${viaLbl(f.ultimo_contacto_via)}${f.ultimo_contacto_con ? " con " + f.ultimo_contacto_con : ""}`,
+              f.ultimo_contacto_txt && mismo(f.ultimo_contacto_txt) !== mismo(f.estado_actual) ? h("div", { "data-fuera-ultimo": "1", style: { color: T.ink, marginTop: "2px" } }, f.ultimo_contacto_txt) : null) : "Aún no hay contactos apuntados."))),
+        fuera ? h(Box, { T }, h(Lbl, { T }, "Nuevo contacto con el taller"), h(Contacto, { key: ev.length, T, f, onGuardar: contacto, guardando: trab })) : null,
         h(Box, { T }, h(Lbl, { T }, "Datos"),
           h("div", { style: { display: "flex", flexDirection: "column", gap: "10px" } },
             h(ElegirTaller, { T, value: d.taller, onChange: (x) => setD((y) => ({ ...y, taller: x })) }),
             h("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" } },
               h(Field, { T, label: "Fecha en que salió" }, h("input", { type: "date", value: d.salida || "", onChange: set("salida"), style: I })),
               h(Field, { T, label: "Vuelta prevista" }, h("input", { type: "date", value: d.prevista || "", onChange: set("prevista"), style: I }))),
-            h(Field, { T, label: "Por qué fue" }, h("textarea", { "aria-label": "Editar por qué fue", rows: 3, value: d.motivo || "", onChange: set("motivo"), style: { ...I, resize: "vertical" } })),
-            h(Field, { T, label: "Estado actual" }, h("textarea", { "aria-label": "Editar estado actual", rows: 2, value: d.estado_actual || "", onChange: set("estado_actual"), style: { ...I, resize: "vertical" } })),
             f.cliente_id ? h(ElegirEnlace, { T, ab: { casos: [...ab.casos, ...(f.caso && !ab.casos.some((c) => c.id === f.caso.id) ? [f.caso] : [])], gars: [...ab.gars, ...(f.garantia && !ab.gars.some((g) => g.id === f.garantia.id) ? [f.garantia] : [])] }, casoId: d.caso_id, garId: d.garantia_id, onChange: (c, g) => setD((x) => ({ ...x, caso_id: c, garantia_id: g })) }) : null,
             h("div", { style: { display: "flex", justifyContent: "flex-end" } }, h("button", { "data-fuera-guardar": "1", onClick: guardarDatos, disabled: trab, style: btn(T, "p") }, "Guardar datos")))),
         h(Box, { T }, h(Lbl, { T }, fuera ? "Cuando vuelva" : "Cierre"),

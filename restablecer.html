@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nueva contraseña · Cockpit AC-LLAR</title>
+<link rel="icon" href="favicon.svg">
+<style>
+  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f3f4f6;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#1f2937}
+  .card{background:#fff;border-radius:12px;border-top:4px solid #e8850c;box-shadow:0 4px 20px rgba(0,0,0,.08);padding:28px;width:340px}
+  h1{font-size:20px;margin:0 0 4px}
+  p{font-size:13px;color:#6b7280;margin:0 0 18px}
+  label{display:block;font-size:13px;font-weight:600;margin:12px 0 6px}
+  input{width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #d1d5db;border-radius:8px;font-size:14px}
+  button{margin-top:18px;width:100%;padding:11px;border:0;border-radius:8px;background:#374151;color:#fff;font-size:14px;font-weight:600;cursor:pointer}
+  button:disabled{opacity:.6;cursor:default}
+  .msg{margin-top:12px;font-size:13px}
+  .err{color:#b91c1c}.ok{color:#047857}
+  a{color:#374151}
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>Nueva contraseña</h1>
+  <p id="quien">Comprobando el enlace…</p>
+  <form id="f" style="display:none">
+    <label for="p1">Contraseña nueva</label>
+    <input id="p1" type="password" autocomplete="new-password" minlength="8" required>
+    <label for="p2">Repite la contraseña</label>
+    <input id="p2" type="password" autocomplete="new-password" minlength="8" required>
+    <button id="b" type="submit">Guardar contraseña</button>
+  </form>
+  <div id="m" class="msg"></div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+(function () {
+  var sb = window.supabase.createClient(
+    "https://mvpibmwvmluxstitecqc.supabase.co",
+    "sb_publishable_hfgeruPRIDzswATlpbi3ww_ohEzZap0"
+  );
+  var f = document.getElementById("f"), m = document.getElementById("m"), q = document.getElementById("quien");
+  function mostrar(user) {
+    if (!user) return;
+    q.textContent = "Cuenta: " + (user.email || "");
+    f.style.display = "block";
+  }
+  sb.auth.onAuthStateChange(function (_e, s) { if (s && s.user) mostrar(s.user); });
+  setTimeout(async function () {
+    var r = await sb.auth.getSession();
+    if (r.data.session) mostrar(r.data.session.user);
+    else if (f.style.display === "none") {
+      q.textContent = "El enlace no es válido o ha caducado. Pide uno nuevo.";
+    }
+  }, 1500);
+  f.addEventListener("submit", async function (ev) {
+    ev.preventDefault();
+    m.textContent = ""; m.className = "msg";
+    var p1 = document.getElementById("p1").value, p2 = document.getElementById("p2").value;
+    if (p1.length < 8) { m.textContent = "Mínimo 8 caracteres."; m.className = "msg err"; return; }
+    if (p1 !== p2) { m.textContent = "Las dos contraseñas no coinciden."; m.className = "msg err"; return; }
+    var b = document.getElementById("b"); b.disabled = true; b.textContent = "Guardando…";
+    var r = await sb.auth.updateUser({ password: p1 });
+    if (r.error) {
+      m.textContent = "No se pudo guardar: " + r.error.message; m.className = "msg err";
+      b.disabled = false; b.textContent = "Guardar contraseña"; return;
+    }
+    f.style.display = "none";
+    m.innerHTML = "Contraseña guardada. <a href=\"./\">Entrar al cockpit</a>"; m.className = "msg ok";
+  });
+})();
+</script>
+</body>
+</html>

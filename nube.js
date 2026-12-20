@@ -328,6 +328,8 @@
       .subscribe();
     document.addEventListener("visibilitychange", () => { if (!document.hidden) checkAll(); });
     setInterval(checkAll, 60000);
+    // Para que otros módulos (p. ej. el calendario de taller) pidan traer ya los cambios hechos en la base de datos
+    if (window.acllarCloud) window.acllarCloud.sincronizar = () => checkAll();
   }
 
   // ================= window.storage (misma API que antes) =================

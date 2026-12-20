@@ -91,7 +91,7 @@
   const est = (k) => EST[k] || { l: k || "—", c: "gris", sig: [] };
   const FASES = ["Consulta", "Análisis y respuesta", "Fabricante / empresa", "Cita o envío", "Cerrado"];
   const CAMPOS = { reclamaciones: "Nºs de gestión del fabricante", envio_agencia: "Agencia del envío", envio_seguimiento: "Nº de seguimiento", envio_direccion: "Dirección de envío", enviado_at: "Enviada", estado: "Estado", fabricante: "Fabricante", descripcion: "Descripción", reclamacion_no: "Nº de gestión del fabricante", motivo_cierre: "Motivo del cierre", resultado: "Resultado", concesionario: "Concesionario", cita_at: "Cita",
-    notas: "Notas", vehiculo: "Vehículo", tramitada_at: "Tramitada", resolucion_at: "Resolución", horas: "Horas", horas_aprobadas: "Horas aprobadas", mecanico: "Mecánico", fecha: "Fecha",
+    notas: "Notas", vehiculo: "Vehículo", tramitada_at: "Tramitada", resolucion_at: "Resolución", horas: "Horas", horas_aprobadas: "Horas aprobadas", mecanico: "Mecánico", fecha: "Fecha", hecho_at: "Resuelto", hecho_por: "Resuelto por",
     referencia: "Referencia", cantidad: "Cantidad", origen_pieza: "Origen", repuesto_recibido_at: "Recibida / repuesta", anulada: "Anulada", fecha_entrada: "Entrada", archivado: "Archivado",
     cobertura: "Cobertura", responde: "Quién responde", empresa: "Empresa", gestiones: "Nºs de gestión", info_pedida_at: "Información pedida", cliente_informado_at: "Cliente informado", presupuesto_caso_id: "Presupuesto en Casos", tipo: "Tipo", caso_id: "Caso" };
   const num = (v) => (v === "" || v == null ? null : Number(String(v).replace(",", ".")));
@@ -360,7 +360,7 @@
   // ---------- expediente ----------
   function Expediente({ T, F, id, onClose, onChanged }) {
     const [g, setG] = useState(null); const [ls, setLs] = useState([]); const [fotos, setFotos] = useState([]); const [fotosCaso, setFotosCaso] = useState([]); const [urls, setUrls] = useState({}); const [ev, setEv] = useState([]);
-    const [d, setD] = useState({}); const [msg, setMsg] = useState(""); const [trab, setTrab] = useState(false);
+    const [d, setD] = useState({}); const [msg, setMsg] = useState(""); const [trab, setTrab] = useState(false); const [hojaTaller, setHojaTaller] = useState(null);
     const [nuevoProb, setNuevoProb] = useState(""); const [nuevoH, setNuevoH] = useState(""); const [verFoto, setVerFoto] = useState(null); const [etG, setEtG] = useState("");
     const [pend, setPend] = useState(null); const [citaTmp, setCitaTmp] = useState(""); const [mecTmp, setMecTmp] = useState(null); const [codTmp, setCodTmp] = useState({}); const [envioPend, setEnvioPend] = useState(null);
     const [cerrando, setCerrando] = useState(false);
@@ -421,6 +421,7 @@
     };
     const problemas = ls.filter((l) => l.tipo === "problema" && !l.anulada);
     const sinResp = problemas.filter((p) => !p.responde).length;
+    const VistaPrevia = window.AcllarMontajes && window.AcllarMontajes.VistaPreviaHoja;
     const noCubre = problemas.filter((p) => p.responde === "no_cubre");
     const empresas = empresasDe(g, problemas), empresasProb = empresas.filter((e) => problemas.some((p) => empresaDe(p, g) === e));
     const decidido = problemas.length > 0 && !sinResp;
@@ -604,7 +605,10 @@
           h(SubirFotos, { T, trab, inicial: s.f != null && s.f <= 1 ? "cliente" : "antes", et: etG, setEt: setEtG, onFiles: (fs, et) => subirFotos(fs, null, et) }))),
 
         // ---- problemas
-        !chasis ? h(Box, { T }, h(Lbl, { T }, `Problemas (${problemas.length})`),
+        !chasis ? h(Box, { T }, h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" } }, h(Lbl, { T }, `Problemas (${problemas.length})`),
+            problemas.length ? h("button", { "data-g-hoja-taller": "1", title: "Hoja impresa para el mecánico: los problemas con casillas para marcar lo hecho, las horas y las piezas usadas", onClick: () => setHojaTaller(hojaTrabajoGarantia(g, problemas, ls, cli)), style: { ...btn(T), padding: "5px 12px" } }, "🖨 Hoja para el taller")
+              : g.descripcion ? h("span", { style: { fontSize: "12px", color: T.inkSoft } }, "Para imprimir la hoja del taller, añade antes los problemas.") : null,
+            hojaTaller && VistaPrevia ? h(VistaPrevia, { T, html: hojaTaller, titulo: `Hoja para el taller · ${g.numero}`, onClose: () => setHojaTaller(null) }) : null),
           h("div", { style: { fontSize: "12px", color: T.inkSoft, marginTop: "-4px", marginBottom: "8px" } }, "En cada problema: quién responde, las horas (y el mecánico) y las piezas usadas."),
           g.descripcion ? h(SepararProblemas, { T, g, problemas, trab, abiertoIni: !problemas.length && !s.fin, onAdd: async (rows) => {
             setTrab(true); const { error } = await sb().from("garantia_lineas").insert(rows.map((x, i) => ({ garantia_id: g.id, orden: ls.length + i, tipo: "problema", descripcion: x.t, responde: x.responde || null, empresa: x.responde === "empresa" ? x.empresa || null : null, mecanico: mecComun })));
@@ -723,7 +727,11 @@
         p.responde === "empresa" ? h(TextoCampo, { T, "data-g-empresa": n, valor: p.empresa, lista: "acllar-empresas-garantia", placeholder: "¿Qué empresa? (Thetford, Truma…)", onSave: (v) => updLinea(p.id, { empresa: v }), style: { width: "210px" } }) : null),
       h("div", { style: { display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap", marginTop: "8px" } }, h("span", { style: lbl }, "Horas"),
         h(HorasCampo, { T, valor: p.horas, onSave: (v) => updLinea(p.id, { horas: v }) }),
-        ElegirMecanico ? h(ElegirMecanico, { T, value: p.mecanico || null, onChange: (m) => updLinea(p.id, { mecanico: m || null }), compacto: true }) : null),
+        ElegirMecanico && !p.hecho_at ? h(ElegirMecanico, { T, value: p.mecanico || null, onChange: (m) => updLinea(p.id, { mecanico: m || null }), compacto: true }) : null,
+        p.hecho_at ? h("span", { "data-g-resuelto-ok": n, title: "Pulsa para desmarcar", onClick: () => { if (window.confirm("¿Desmarcar este problema como resuelto?")) updLinea(p.id, { hecho_at: null, hecho_por: null }); }, style: { cursor: "pointer" } },
+            h(Chip, { c: "verde" }, `✓ Resuelto · ${(p.hecho_por || []).join(" y ") || p.mecanico || "—"} · ${fFecha(String(p.hecho_at).slice(0, 10))}`))
+          : h("button", { "data-g-resuelto": n, title: p.mecanico ? `Marcar resuelto por ${p.mecanico}` : "Elige antes el mecánico que lo resolvió", onClick: () => { if (!p.mecanico) { window.alert("Elige antes el mecánico que lo resolvió."); return; } updLinea(p.id, { hecho_at: new Date().toISOString(), hecho_por: [p.mecanico] }); },
+              style: { ...btn(T, "p"), fontSize: "11.5px", padding: "4px 10px", background: CH.verde.fg, borderColor: CH.verde.fg, opacity: p.mecanico ? 1 : 0.5 } }, "✓ RESUELTO")),
       pz.length ? h("table", { style: { width: "100%", borderCollapse: "collapse", marginTop: "8px" } }, h("tbody", null, pz.map((l) => h("tr", { key: l.id, style: { opacity: l.anulada ? 0.45 : 1, textDecoration: l.anulada ? "line-through" : "none" } },
         h("td", { style: { ...td, fontFamily: "'JetBrains Mono', monospace", fontSize: "12px", width: "110px" } }, l.referencia || "—"), h("td", { style: td }, l.descripcion), h("td", { style: { ...td, fontWeight: 700, width: "50px" } }, `× ${Number(l.cantidad || 1)}`),
         h("td", { style: { ...td, width: "150px" } }, h("select", { "aria-label": "Origen de la pieza", value: l.origen_pieza || "fabricante", disabled: l.anulada, onChange: (e) => updLinea(l.id, { origen_pieza: e.target.value }), style: { ...inp(T), padding: "3px 6px", fontSize: "12px" } },
@@ -810,7 +818,41 @@
     if (w) { w.document.open(); w.document.write(html); w.document.close(); }
   }
 
+  // Hoja impresa para el mecánico: los problemas del expediente con casillas para marcar lo hecho, horas, mecánico y piezas usadas
+  function hojaTrabajoGarantia(g, problemas, ls, cli) {
+    const e = (x) => String(x == null ? "" : x).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    const v = g.vehiculo || {};
+    const quien = (p) => (p.responde === "nosotros" ? "Garantía AC·LLAR" : p.responde === "no_cubre" ? "Taller · se cobra" : p.responde ? "Garantía " + (empresaDe(p, g) || "") : "Sin decidir");
+    const pzDe = (p) => ls.filter((l) => l.problema_id === p.id && l.tipo === "pieza" && !l.anulada);
+    const box = `<span class="b"></span>`;
+    const mecs = [...new Set(problemas.map((p) => p.mecanico).filter(Boolean))];
+    const cita = g.cita_at ? new Date(g.cita_at) : null, p2 = (n) => String(n).padStart(2, "0");
+    const citaTxt = cita ? `${["dom", "lun", "mar", "mié", "jue", "vie", "sáb"][cita.getDay()]} ${p2(cita.getDate())}/${p2(cita.getMonth() + 1)} · ${p2(cita.getHours())}:${p2(cita.getMinutes())}` : "—";
+    const fila = (p, i) => { const pz = pzDe(p);
+      return `<tr><td class="n">${i + 1}</td><td><b>${e(p.descripcion || "(sin descripción)")}</b><div class="q">${e(quien(p))}${p.horas ? " · previstas " + e(fmtH(p.horas)) : ""}${p.mecanico ? " · " + e(p.mecanico) : ""}</div>
+        ${pz.length ? `<div class="pz">Piezas previstas: ${pz.map((l) => e(`${Number(l.cantidad || 1) !== 1 ? Number(l.cantidad) + " × " : ""}${l.descripcion || ""}${l.referencia ? " (" + l.referencia + ")" : ""}`)).join(" · ")}</div>` : ""}</td>
+        <td class="c">${box} Hecho<br>${box} No se pudo</td><td class="h"></td><td class="m"></td><td class="o"></td></tr>`; };
+    const html = `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Hoja de trabajo ${e(g.numero)}</title><style>
+      @page { size: A4; margin: 12mm 10mm; } * { box-sizing: border-box; } body { font-family: Arial, Helvetica, sans-serif; font-size: 11px; color: #111; margin: 0; }
+      .cab { display: flex; align-items: flex-end; gap: 14px; border-bottom: 2px solid #111; padding-bottom: 6px; margin-bottom: 6px; } .cab .logo { height: 34px; align-self: center; } .cab > div:nth-of-type(1) { flex: 1; }
+      .cab h1 { font-size: 17px; margin: 0; } .dat { font-size: 11px; line-height: 1.5; } .fir { display: flex; gap: 24px; margin: 6px 0 8px; font-size: 11px; } .fir span { flex: 1; border-bottom: 1px solid #555; padding-bottom: 12px; }
+      table { width: 100%; border-collapse: collapse; } th, td { border: 1px solid #999; padding: 4px 5px; vertical-align: top; } th { background: #eee; font-size: 9.5px; text-align: left; text-transform: uppercase; }
+      tr { break-inside: avoid; } td.n { width: 22px; text-align: center; font-weight: 700; } td.c { width: 78px; font-size: 10px; line-height: 1.9; white-space: nowrap; } td.h { width: 52px; } td.m { width: 70px; } td.o { width: 30%; height: 46px; }
+      .q { font-size: 9.5px; color: #444; margin-top: 2px; } .pz { font-size: 9.5px; margin-top: 2px; } .b { display: inline-block; width: 11px; height: 11px; border: 1.3px solid #111; vertical-align: -1px; margin-right: 3px; }
+      h2 { font-size: 12px; margin: 12px 0 3px; text-transform: uppercase; letter-spacing: .04em; } .pie { margin-top: 10px; font-size: 9.5px; color: #555; } @media screen { body { padding: 12mm 10mm; } }
+    </style></head><body>
+      <div class="cab"><img class="logo" src="${e(new URL("logo-acllar-claim.svg", location.href).href)}" alt="AC·LLAR"><div><h1>Hoja de trabajo · ${e(g.numero)}</h1>
+        <div class="dat">${e(v.modelo || "")} · Matrícula <b>${e(v.matricula || "—")}</b>${v.bastidor ? " · Bastidor " + e(v.bastidor) : ""}<br>${g.origen === "flota" ? "Flota " + e(v.ac || "") : "Cliente: <b>" + e(cli ? nombreCli(cli) : "—") + "</b>"} · Cita: <b>${e(citaTxt)}</b>${mecs.length ? " · Mecánico: <b>" + e(mecs.join(", ")) + "</b>" : ""}</div></div>
+        <div class="dat" style="text-align:right">Impreso el ${e(fFecha(new Date().toISOString()))}<br>${problemas.length} problema${problemas.length > 1 ? "s" : ""}</div></div>
+      <div class="fir"><span>Mecánico:</span><span>Fecha:</span><span>Firma:</span></div>
+      <div style="font-size:10px;margin-bottom:4px">En cada problema marca si está hecho, apunta las horas que te ha llevado, quién lo hizo y las piezas que has usado (referencia y cantidad). Lo que encuentres de más, apúntalo abajo.</div>
+      <table><thead><tr><th>Nº</th><th>Problema</th><th>Estado</th><th>Horas</th><th>Mecánico</th><th>Piezas usadas / observaciones</th></tr></thead><tbody>${problemas.map(fila).join("")}</tbody></table>
+      <h2>Otros problemas encontrados</h2><table><tbody>${[1, 2, 3, 4].map(() => `<tr><td class="n"></td><td style="height:28px"></td><td class="h"></td><td class="m"></td><td class="o" style="height:28px"></td></tr>`).join("")}</tbody></table>
+      <div class="pie">AC·LLAR · ${e(g.numero)} · al terminar, entrega la hoja al jefe de taller para apuntarlo en el cockpit.</div></body></html>`;
+    return html;
+  }
+
   window.AcllarGarantias = GarantiasView;
   window.AcllarGarantias.FichaCliente = FichaCliente;
-  window.AcllarGarantias._test = { EST, totales, aviso, textoEventoG, MSG, partirProblemas, detectarEmpresa, gestionesDe, conNums };
+  window.AcllarGarantias._test = { hojaTrabajoGarantia, EST, totales, aviso, textoEventoG, MSG, partirProblemas, detectarEmpresa, gestionesDe, conNums };
 })();
