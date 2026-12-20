@@ -404,6 +404,7 @@
     const [filtro, setFiltro] = useState({ resp: "", centro: "", fase: "" }); // se lee por usuario al entrar (Jose 14/12/2026)
     const [personas, setPersonas] = useState([]);
     const [fijaObj, setFijaObj] = useState(false);
+    const [verCom, setVerCom] = useState(true); // comisiones visibles (Jose 20/12/2026, script 52: interruptor de Dirección)
     const [texto, setTexto] = useState("");
     const [alta, setAlta] = useState(false);
     const [abierta, setAbierta] = useState(null);
@@ -436,8 +437,9 @@
           const c = await cargarCatalogos();
           let fo = false; try { fo = !!(await q(sb().rpc("ventas_fija_objetivos"))); } catch (e) { fo = false; } // script 29
           let pe = []; try { pe = (await q(sb().rpc("ventas_responsables"))) || []; } catch (e) { pe = []; } // script 28
+          let vc = true; try { const x = await q(sb().rpc("ventas_comisiones_visibles")); vc = x !== false; } catch (e) { vc = true; } // script 52
           if (!vivo) return;
-          setYo(email); setRol(r); setGestor(g); setCat(c); setPersonas(pe); setFijaObj(fo);
+          setYo(email); setRol(r); setGestor(g); setCat(c); setPersonas(pe); setFijaObj(fo); setVerCom(vc || fo);
           verRevisarRef.current = r === "admin" || g;
           setFiltro(lsGet("filtro:" + email, { resp: "", centro: "", fase: "" }));
           await recargar();
@@ -450,7 +452,7 @@
     useEffect(() => { if (yo) lsSet("filtro:" + yo, filtro); }, [filtro, yo]);
 
     const recargarCat = async () => setCat(await cargarCatalogos());
-    const ctx = { T, F, cat, yo, rol, gestor, fijaObj, ops, personas, recargar, st, stErr, recargarStock, recargarCat };
+    const ctx = { T, F, cat, yo, rol, gestor, fijaObj, verCom, setVerCom, ops, personas, recargar, st, stErr, recargarStock, recargarCat };
     const responsables = useMemo(() => [...new Set([yo, ...personas.map((p) => p.email), ...ops.map((o) => o.responsable_email)].filter(Boolean))].sort(), [ops, yo, personas]);
     const filtradas = useMemo(() => ops.filter((o) =>
       (!filtro.resp || (filtro.resp === "__yo" ? o.responsable_email === yo : o.responsable_email === filtro.resp)) &&
@@ -1145,7 +1147,7 @@
         fila(P("Total, IVA incl."), (m) => h("b", null, eur(m[t].total))),
         fila(P("Neto Liberty"), (m) => eur(m[t].neto), { estilo: () => ({ color: T.inkSoft }) }),
         // Comisión estimada del comercial si vende ese mes al precio del cuadro (A + B, sin mejora ni extra; script 43)
-        ...(meses.length && meses[0][t].comision !== undefined ? [fila(P("Comisión comercial estimada"), (m) => m[t].comision == null ? "—" : h("span", { style: { color: MARCA.principal, fontWeight: 700 } }, eur(m[t].comision)))] : []),
+        ...(ctx.verCom && meses.length && meses[0][t].comision !== undefined ? [fila(P("Comisión comercial estimada"), (m) => m[t].comision == null ? "—" : h("span", { style: { color: MARCA.principal, fontWeight: 700 } }, eur(m[t].comision)))] : []),
       ];
       if (detalle) res.push(fila(P("Neto − compra original"), (m) => m[t].dif_compra == null ? "—" : eur(m[t].dif_compra), { sub: true, estilo: () => ({ color: T.inkFaint }) }));
       if (onUsarPrecio) res.push(fila(pref ? "Usar " + pref.toLowerCase() : "", (m) => usar(m, t)));
@@ -1233,7 +1235,14 @@
   const MODALIDAD_COM = { nuevo_pedido: "Nuevo bajo pedido", nuevo_stock: "Nuevo en stock", ocasion: "Ocasión", gestion: "Gestión de venta", alquiler: "Alquiler" };
   function ComisionOp({ ctx, o, nv }) {
     const { T } = ctx;
-    const ve = ctx.rol === "admin" || ctx.gestor || (ctx.rol === "comercial" && String(o.responsable_email || "").toLowerCase() === String(ctx.yo || "").toLowerCase());
+    const ve = ctx.verCom && (ctx.rol === "admin" || ctx.gestor || (ctx.rol === "comercial" && String(o.responsable_email || "").toLowerCase() === String(ctx.yo || "").toLowerCase()));
+    const [recalc, setRecalc] = useState(false);
+    // «Recalcular» una comisión congelada (Jose 20/12/2026; solo Dirección): vuelve a poner el importe de la factura
+    async function recalcular() {
+      setErr(""); setRecalc(true);
+      try { await q(sb().rpc("ventas_comision_recalcular", { p_op: o.id })); await calcular(sim); } catch (e) { setErr(errTxt(e)); }
+      setRecalc(false);
+    }
     const [abierto, setAbierto] = useState(() => lsGet("comision_abierta", false));
     const [sim, setSim] = useState("");        // precio a simular, IVA incl.
     const [r, setR] = useState(null);
@@ -1259,7 +1268,8 @@
       h("div", { style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" } },
         h("button", { type: "button", "data-ventas-comision-ver": "1", onClick: () => setAbierto(!abierto), style: { background: "none", border: "none", padding: 0, cursor: "pointer", fontWeight: 800, color: T.ink, fontFamily: "inherit", fontSize: "12.5px" } }, (abierto ? "▾ " : "▸ ") + "Comisión comercial"),
         x && x.aplica ? h("b", { style: { color: MARCA.principal } }, eur2(x.comision_total)) : null,
-        cong ? h(Chip, { c: "verde" }, "Congelada al facturar " + fFecha(cong.calculada_at)) : null),
+        cong ? h(Chip, { c: "verde" }, "Congelada al facturar " + fFecha(cong.calculada_at)) : null,
+        cong && ctx.fijaObj ? h("button", { type: "button", "data-ventas-comision-recalcular": "1", disabled: recalc, onClick: recalcular, title: "Vuelve a calcularla con la factura y los parámetros de hoy (solo Dirección)", style: { ...btn(T), padding: "1px 10px", fontSize: "12px" } }, recalc ? "Recalculando…" : "Recalcular") : null),
       abierto ? h("div", { style: { marginTop: "6px" } },
         h("div", { style: { display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap", marginBottom: "6px", color: T.inkSoft } },
           "Simular precio IVA incl. (€):",
@@ -1894,7 +1904,7 @@
   }
 
   function Direccion({ ctx }) {
-    const { T, fijaObj, personas } = ctx;
+    const { T, fijaObj, personas, verCom } = ctx;
     const [par, setPar] = useState(null); const [tramos, setTramos] = useState([]); const [coefs, setCoefs] = useState([]);
     const [comis, setComis] = useState([]); const [hist, setHist] = useState([]);
     const [tramosOc, setTramosOc] = useState([]); const [especiales, setEspeciales] = useState([]); const [vencs, setVencs] = useState([]); const [prio, setPrio] = useState([]);
@@ -2000,7 +2010,7 @@
     if (err && !par) return h(Aviso, { T, tipo: "error" }, err);
     if (!par) return h("div", { style: { color: T.inkSoft, padding: "20px" } }, "Cargando Dirección…");
     const pIdx = Object.fromEntries(par.map((p) => [p.clave, p]));
-    const sinOrden = par.filter((p) => !PARAM_ORDEN.some(([, ks]) => ks.includes(p.clave)));
+    const sinOrden = par.filter((p) => p.clave !== "comisiones_visibles" && !PARAM_ORDEN.some(([, ks]) => ks.includes(p.clave)));
     // Comisiones congeladas en el periodo
     const enPer = comis.filter((c) => { const m = String(c.fecha || c.calculada_at || "").slice(0, 7); return m >= desde && m <= hasta; });
     const det = (c, k) => Number((c.detalle || {})[k] || 0);
@@ -2050,7 +2060,22 @@
         fijaObj && nCambios ? h("button", { type: "button", onClick: () => setBor({}), style: btn(T) }, "Descartar") : null),
       err ? h("div", { style: { marginBottom: "8px" } }, h(Aviso, { T, tipo: "error" }, err)) : null,
       msg ? h("div", { style: { marginBottom: "8px" } }, h(Aviso, { T, tipo: "ok" }, msg)) : null,
-      bloque("Comisiones de alquiler congeladas al facturar",
+      // Interruptor temporal de comisiones (Jose 20/12/2026, script 52)
+      (() => {
+        const pv = (par || []).find((x) => x.clave === "comisiones_visibles");
+        if (!pv) return null;
+        const vis = Number(pv.valor) === 1;
+        return h("div", { "data-ventas-dir-comvis": vis ? "1" : "0", style: { display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap", marginBottom: "10px", padding: "8px 10px", borderRadius: "10px", border: `1px solid ${vis ? T.border : CH.ambar.bd}`, background: vis ? T.surface : CH.ambar.bg, fontSize: "13px", color: "#1E1E1E" } },
+          h("b", null, vis ? "Comisiones visibles para comerciales y jefe de ventas" : "Comisiones ocultas: solo las ve Dirección"),
+          fijaObj ? h("button", { type: "button", "data-ventas-dir-comvis-cambiar": "1", disabled: ocupado, onClick: async () => {
+            setErr(""); setOcupado(true);
+            try { await q(sb().from("ventas_parametro").update({ valor: vis ? 0 : 1 }).eq("clave", "comisiones_visibles")); await cargar(); setMsg(vis ? "Comisiones ocultas para comerciales y jefe de ventas." : "Comisiones visibles para todos."); }
+            catch (e) { setErr(errTxt(e)); }
+            setOcupado(false);
+          }, style: btn(T) }, vis ? "Ocultarlas" : "Mostrarlas") : null);
+      })(),
+      !verCom ? h("div", { style: { fontSize: "12.5px", color: T.inkFaint, marginBottom: "10px" } }, "Las comisiones están en revisión: de momento solo las ve Dirección.") : null,
+      !verCom ? null : bloque("Comisiones de alquiler congeladas al facturar",
         h("div", { style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap", marginBottom: "6px", fontSize: "12.5px", color: T.inkSoft } },
           "Desde", h(MesAnoSel, { T, valor: desde, onCambio: setDesde, dataKey: "desde" }),
           "hasta", h(MesAnoSel, { T, valor: hasta, onCambio: setHasta, dataKey: "hasta" }),
@@ -2063,7 +2088,7 @@
               td(nomPersona(personas, e)), td(x.n, "right"), td(eur2(x.alquiler), "right"), td(eur2(x.nuevo), "right"), td(eur2(x.ocasion), "right"), td(eur2(x.gestion), "right"), td(eur2(x.x), "right"), td(h("b", null, eur2(x.t)), "right"))),
               h("tr", null, td(h("b", null, "Total")), td(h("b", null, tot.n), "right"), td(eur2(tot.alquiler), "right"), td(eur2(tot.nuevo), "right"), td(eur2(tot.ocasion), "right"), td(eur2(tot.gestion), "right"), td(eur2(tot.x), "right"),
                 td(h("b", { style: { color: MARCA.principal } }, eur2(tot.t)), "right")))))),
-      bloque("Nuevos en stock · prioridad de venta (simulación al PVP, hoy)",
+      !verCom ? null : bloque("Nuevos en stock · prioridad de venta (simulación al PVP, hoy)",
         h("div", { style: { fontSize: "12px", color: T.inkSoft, marginBottom: "6px" } }, "Unidades equivalentes = misma marca, modelo y distribución. Comisión ordinaria A (8 % del margen) + B compensación + C ahorro + D tesorería. B, C y D aún no se pagan."),
         !prio.length ? h("div", { style: { fontSize: "12.5px", color: T.inkFaint } }, "No hay grupos de nuevos equivalentes en stock.")
           : h("div", { style: { overflowX: "auto" } }, h("table", { "data-ventas-dir-prio": "1", style: { borderCollapse: "collapse", width: "100%" } },
@@ -2187,7 +2212,7 @@
                   style: { ...btn(T, "p"), padding: "0 8px", fontSize: "12px" } }, "Añadir"),
                 h("button", { type: "button", onClick: () => setNuevoE(null), style: { ...btn(T), padding: "0 8px", fontSize: "12px", marginLeft: "4px" } }, "✕")))) : null))) : null,
         fijaObj && !nuevoE ? h("button", { type: "button", "data-ventas-dir-esp-nueva": "1", onClick: () => setNuevoE({ veh: "", tipo: "", pct: "", imp: "", obj: "", desde: hoyISO(), hasta: "", plazo: "", motivo: "", pctStd: null, dias: null }), style: { ...btn(T), padding: "1px 10px", fontSize: "12px", marginTop: "4px" } }, "+ Liquidación especial") : null),
-      h(ComparadorComisiones, { ctx, cmp, setCmp, desde: cmpDesde, setDesde: setCmpDesde, hasta: cmpHasta, setHasta: setCmpHasta, bloque, th, td, setErr }),
+      !verCom ? null : h(ComparadorComisiones, { ctx, cmp, setCmp, desde: cmpDesde, setDesde: setCmpDesde, hasta: cmpHasta, setHasta: setCmpHasta, bloque, th, td, setErr }),
       bloque("Historial de cambios",
         !hist.length ? h("div", { style: { fontSize: "12.5px", color: T.inkFaint } }, "Sin cambios todavía.")
           : h("div", { style: { maxHeight: "260px", overflowY: "auto" } }, h("table", { style: { borderCollapse: "collapse", width: "100%" } },
