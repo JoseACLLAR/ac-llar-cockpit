@@ -775,6 +775,17 @@
   const eur2 = (n) => (n == null || n === "" ? "—" : numES(n, 2) + " €");
   const diasEntre = (a, b) => Math.round((new Date(b + "T12:00:00") - new Date(a + "T12:00:00")) / 86400000);
   // Empresa de BC donde está la unidad (script 31): nombre corto para la lista
+  // Ubicación = ciudad del cockpit (Jose 20/12/2026): BC trae la dirección completa de la base; Quart de Poblet = Valencia
+  const ciudadDe = (u) => {
+    const t = String(u || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    if (!t.trim()) return null;
+    if (/castell/.test(t)) return "Castellón";
+    if (/\bonil\b/.test(t)) return "Onil";
+    if (/alicante|alacant/.test(t)) return "Alicante";
+    if (/valencia|quart de poblet/.test(t)) return "Valencia";
+    return null;
+  };
+  const ubicTxt = (u) => { const c = ciudadDe(u); return c || (u ? u + " (ciudad sin reconocer)" : null); };
   const empCorta = (e) => (!e ? "" : /costa\s*blanca/i.test(e) ? "Costa Blanca" : /producci/i.test(e) ? "Liberty Road" : e); // Jose 20/12/2026: la empresa se llama Liberty Road, SL
   // Lecturas que pueden fallar si aún no está ejecutado su script: no bloquean la pantalla
   const leerSuave = async (pr) => { try { return await q(pr); } catch (e) { return null; } };
@@ -1477,7 +1488,7 @@
           bloque("Vehículo",
             fila(esManual(x.no) ? "Código (alta manual)" : "Código BC", x.no, true), fila("Código HQ / matrícula", [x.codigo_ac || x.hq_codigo, x.matricula].filter(Boolean).join(" · "), true), fila("Bastidor", x.bastidor, true),
             fila("Tipo", x.tipo), fila("Carrocería", x.carroceria), fila("Distribución", x.distribucion), fila("Chasis", x.chasis),
-            fila("1.ª matriculación", x.fecha_matriculacion ? fFecha(x.fecha_matriculacion) : null), fila("Kilómetros", km), fila("Ubicación", x.ubicacion),
+            fila("1.ª matriculación", x.fecha_matriculacion ? fFecha(x.fecha_matriculacion) : null), fila("Kilómetros", km), fila("Ubicación", ubicTxt(x.ubicacion)),
             fila("Empresa (BC)", empCorta(x.empresa) || null),
             fila("Precio de venta (BC)", x.precio_venta != null ? eur(x.precio_venta) : null),
             fila("Pedidos (BC)", x.cant_pedido_venta != null || x.cant_pedido_compra != null ? "de venta " + Number(x.cant_pedido_venta || 0) + " · de compra " + Number(x.cant_pedido_compra || 0) : null),
@@ -1486,6 +1497,10 @@
           bloque("Coste",
             fila("Coste unitario (BC)", x.coste_unitario != null && Number(x.coste_unitario) ? eur(x.coste_unitario) : null),
             fila("Último coste directo", x.ultimo_coste_directo != null && Number(x.ultimo_coste_directo) ? eur(x.ultimo_coste_directo) : null),
+            // Margen teórico (Jose 20/12/2026): PVP de BC sin IVA − coste unitario; % sobre el PVP (= «% beneficio» de BC)
+            tipoV !== "alquiler" && Number(x.precio_venta) && Number(x.coste_unitario)
+              ? fila("Margen teórico", eur2(Number(x.precio_venta) - Number(x.coste_unitario)) + " · " + (Math.round((Number(x.precio_venta) - Number(x.coste_unitario)) / Number(x.precio_venta) * 1000) / 10).toLocaleString("es-ES") + " % sobre el PVP")
+              : null,
             fila("Factura de compra", x.factura_compra_no ? x.factura_compra_no + " · " + fFecha(x.factura_compra_fecha) : null, true),
             fila("Vencimiento factura", x.factura_compra_vencimiento ? fFecha(x.factura_compra_vencimiento) : null),
             fila("Entrada en stock", actual.fecha_stock ? fFecha(actual.fecha_stock) : null),
