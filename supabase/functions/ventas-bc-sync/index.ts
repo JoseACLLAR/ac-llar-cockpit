@@ -129,12 +129,17 @@ async function sincronizarVentas(sb: any, tk: string, empresas: string[], carava
     if (!cia) throw new Error(`No encuentro la empresa ${e} en BC`);
     const facturas = await leerTodo(`${api}/companies(${cia.id})/salesInvoices?$filter=${encodeURIComponent(filtro)}` +
       `&$select=number,postingDate,dueDate,customerNumber,orderNumber,salesperson,totalAmountExcludingTax,totalAmountIncludingTax,remainingAmount` +
-      `&$expand=salesInvoiceLines($select=lineType,lineObjectNumber)`, tk);
+      `&$expand=salesInvoiceLines($select=lineType,lineObjectNumber,netAmount,amountExcludingTax)`, tk);
     for (const f of facturas) {
       const l = (f.salesInvoiceLines ?? []).find((x: any) => x.lineType === "Item" && esAutocaravana(caravanas, x.lineObjectNumber));
       if (!l) continue;
       const { salesInvoiceLines: _, ...cab } = f;
-      filas.push({ Empresa: e, ...cab, lineObjectNumber: l.lineObjectNumber });
+      // Importe sin IVA de la(s) línea(s) del vehículo (Jose 20/12/2026: el precio de venta es el del vehículo; los
+      // accesorios de la factura no cuentan hasta que las ofertas los lleven). netAmount = tras el descuento de factura.
+      const vehiculoImporte = (f.salesInvoiceLines ?? [])
+        .filter((x: any) => x.lineType === "Item" && x.lineObjectNumber === l.lineObjectNumber)
+        .reduce((t: number, x: any) => t + Number(x.netAmount ?? x.amountExcludingTax ?? 0), 0);
+      filas.push({ Empresa: e, ...cab, lineObjectNumber: l.lineObjectNumber, vehiculoImporte });
     }
   }
   const { data, error } = await sb.rpc("ventas_bc_sync_ventas", { p_filas: filas });
