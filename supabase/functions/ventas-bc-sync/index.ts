@@ -267,8 +267,12 @@ async function sincronizarLiquidaciones(sb: any, tk: string, empresas: string[])
           const exacta = conProv.find((g) => g.Posting_Date === a.Posting_Date && mismoImporte(g))
             ?? conProv.find((g) => g.Posting_Date === a.Posting_Date)
             ?? banco.find((g) => g.Posting_Date === a.Posting_Date && mismoImporte(g) && Number(g.Amount) < 0)
-            ?? conProv[0];
-          return { documento: a.Document_No, fecha: a.Posting_Date, importe: Math.abs(Number(a.Amount)), banco: exacta?.Source_No ?? null, cuenta: exacta?.G_L_Account_No ?? null };
+            ?? conProv[0]
+            // Sin banco: la deuda pasa directamente a otra cuenta (p. ej. 5200006, póliza Trigano): la línea con la misma
+            // fecha e importe que no sea la del propio proveedor (400…)
+            ?? lineas.find((g) => g.Posting_Date === a.Posting_Date && mismoImporte(g) && Number(g.Amount) < 0 && !String(g.G_L_Account_No ?? "").startsWith("400"));
+          return { documento: a.Document_No, fecha: a.Posting_Date, importe: Math.abs(Number(a.Amount)),
+            banco: exacta?.Source_Type === "Bank Account" ? exacta.Source_No : null, cuenta: exacta?.G_L_Account_No ?? null };
         });
         filas.push({ empresa: e, factura_no: num, abierta: false, pendiente: 0, pagos, abonos });
       }
