@@ -1386,6 +1386,77 @@
         h("button", { type: "button", onClick: () => setEd(null), style: { ...btn(T), padding: "1px 10px", fontSize: "12px" } }, "Cancelar")) : null);
   }
 
+  // Bloque «Venta» en la ficha del vehículo (Jose 20/12/2026): a quién se ha comprometido o vendido, importes, fechas,
+  // comercial, margen y comisión (esta solo si las comisiones están visibles para quien mira), y si ya se entregó.
+  // Sale de las oportunidades en Compromiso, Facturada o Ganada con este vehículo, y de las facturas de venta de BC.
+  function VentaVeh({ ctx, no, coste, intereses, tipo }) {
+    const { T } = ctx;
+    const cat = ctx.cat;
+    const ops = (ctx.ops || []).filter((o) => o.vehiculo_bc_no === no && !o.anulada).filter((o) => {
+      const f = cat.fase[o.fase_id] || {}; return f.compromiso || f.clave === "facturada" || f.tipo === "ganada"; });
+    const [facts, setFacts] = useState([]);
+    const [com, setCom] = useState({});
+    useEffect(() => { (async () => {
+      const fs = await leerSuave(sb().from("ventas_bc_factura").select("*").eq("vehiculo_bc_no", no).order("fecha", { ascending: false }).limit(20));
+      const nums = ops.map((o) => o.factura_bc_no).filter(Boolean).filter((n) => !(fs || []).some((f) => f.no === n));
+      const extra = nums.length ? await leerSuave(sb().from("ventas_bc_factura").select("*").in("no", nums)) : [];
+      setFacts([...(fs || []), ...(extra || [])]);
+      if (!ctx.verCom) return setCom({});
+      const c = {};
+      for (const o of ops) {
+        const ve = ctx.rol === "admin" || ctx.gestor || String(o.responsable_email || "").toLowerCase() === String(ctx.yo || "").toLowerCase();
+        if (!ve) continue;
+        const cg = await leerSuave(sb().from("ventas_comision").select("comision_total, calculada_at").eq("oportunidad_id", o.id).maybeSingle());
+        if (cg) { c[o.id] = { total: cg.comision_total, cong: cg.calculada_at }; continue; }
+        try { const r = await q(sb().rpc("ventas_comision_simular", { p_op: o.id, p_precio_sin_iva: null, p_vehiculo: null })); if (r && r.aplica) c[o.id] = { total: r.comision_total }; } catch (e) { /* sin comisión */ }
+      }
+      setCom(c);
+    })(); }, [no, ops.map((o) => o.id + o.updated_at).join()]);
+    const usadas = new Set(ops.map((o) => o.factura_bc_no).filter(Boolean));
+    const sueltas = facts.filter((f) => !usadas.has(f.no) && f.vehiculo_bc_no === no);
+    if (!ops.length && !sueltas.length) return h("div", { "data-ventas-veh-venta": "no", style: { fontSize: "12.5px", color: T.inkFaint } }, "Venta: sin compromiso ni factura de venta.");
+    const fila = (l, v) => h("div", { style: { display: "grid", gridTemplateColumns: "150px 1fr", gap: "8px", padding: "3px 0", borderBottom: `1px solid ${T.border}`, fontSize: "12.5px" } },
+      h("span", { style: { color: T.inkSoft } }, l), h("span", { style: { color: v == null || v === "" ? T.inkFaint : T.ink } }, v == null || v === "" ? "—" : v));
+    const tit = (t) => h("div", { style: { fontSize: "11px", fontWeight: 800, color: T.inkSoft, textTransform: "uppercase", margin: "4px 0 4px" } }, t);
+    const pct = (a, b) => (Math.round(a / b * 1000) / 10).toLocaleString("es-ES") + " %";
+    const esAlq = String(tipo || "").toLowerCase() === "alquiler";
+    return h("div", { "data-ventas-veh-venta": "si", style: { display: "flex", flexDirection: "column", gap: "8px" } },
+      ops.map((o) => {
+        const f = cat.fase[o.fase_id] || {};
+        const fac = o.factura_bc_no ? facts.find((x) => x.no === o.factura_bc_no) : null;
+        const conIva = o.importe_final != null ? Number(o.importe_final) : o.importe_compromiso != null ? Number(o.importe_compromiso) : null;
+        const sinIva = fac && fac.importe_vehiculo_sin_iva != null ? Number(fac.importe_vehiculo_sin_iva) : conIva != null ? Math.round(conIva / (1 + IVA) * 100) / 100 : null;
+        const iedmt = esAlq && Number(o.iedmt_liberty) ? Number(o.iedmt_liberty) : 0;
+        const mg = sinIva != null && coste != null ? sinIva - Number(coste || 0) - Number(intereses || 0) - iedmt : null;
+        const c = com[o.id];
+        const ganada = f.tipo === "ganada";
+        return h("div", { key: o.id, "data-ventas-veh-venta-op": o.numero, style: { border: `1px solid ${T.border}`, borderRadius: "10px", padding: "6px 10px" } },
+          h(Grid, { min: 320 },
+            h("div", { style: { minWidth: 0 } }, tit("Venta · oportunidad #" + o.numero + " · " + (f.nombre || "")),
+              fila("Cliente", nombreCli(o._ficha, o._bc)),
+              fila("Comercial", nomPersona(ctx.personas, o.responsable_email)),
+              fila("Señal", o.fecha_compromiso ? fFecha(o.fecha_compromiso) + (o.importe_senal != null ? " · " + eur2(o.importe_senal) : "") : null),
+              fila("Factura de venta", o.factura_bc_no ? o.factura_bc_no + (o.fecha_real_factura ? " · " + fFecha(o.fecha_real_factura) : "") : o.fecha_prevista_factura ? "Prevista el " + fFecha(o.fecha_prevista_factura) : null),
+              fila("Entregada (Ganada)", ganada ? "✔ Sí" + (o.fecha_entrega ? ", el " + fFecha(o.fecha_entrega) : "") : "No")),
+            h("div", { style: { minWidth: 0 } }, tit("Importes"),
+              fila(o.importe_final != null ? "Precio (factura), IVA incl." : "Precio pactado, IVA incl.", conIva != null ? eur2(conIva) : null),
+              fila("Precio sin IVA", sinIva != null ? numES(sinIva, 2) : null),
+              fac && Number(fac.importe_con_iva) && Math.abs(Number(fac.importe_con_iva) - Number(conIva || 0)) > 0.5 ? fila("Total de la factura", eur2(fac.importe_con_iva) + " (con accesorios u otras líneas)") : null,
+              fila("Coste unitario", coste != null ? numES(coste, 2) : null),
+              Number(intereses) ? fila("Intereses Cetelem", numES(intereses, 2)) : null,
+              iedmt ? fila("IEDMT (Liberty)", numES(iedmt, 2)) : null,
+              fila("Margen de la venta", mg != null ? eur2(mg) : null),
+              mg != null && sinIva ? fila("% beneficio", pct(mg, sinIva) + " sobre el precio de venta") : null,
+              c ? fila("Comisión comercial", h("span", null, h("b", null, eur2(c.total)), c.cong ? " · congelada el " + fFecha(c.cong) : " · estimada")) : null)));
+      }),
+      sueltas.map((fc) => h("div", { key: fc.no, "data-ventas-veh-venta-factura": fc.no, style: { border: `1px dashed ${T.border}`, borderRadius: "10px", padding: "6px 10px" } },
+        tit("Factura de venta en BC sin oportunidad en el CRM"),
+        fila("Factura", fc.no + " · " + fFecha(fc.fecha)),
+        fila("Cliente", fc.cliente_no ? "Cliente BC " + fc.cliente_no : null),
+        fila("Importe vehículo sin IVA", fc.importe_vehiculo_sin_iva != null ? numES(fc.importe_vehiculo_sin_iva, 2) : null),
+        fila("Total factura", eur2(fc.importe_con_iva)))));
+  }
+
   function VehiculoDetalle({ ctx, s, onClose, onNueva, onUsarPrecio, tipoComprador, onTipoComprador }) {
     const { T, F } = ctx;
     const puede = ctx.rol === "admin" || ctx.gestor;
@@ -1511,6 +1582,7 @@
             x.en_cetelem ? fila("Abono total", x.fecha_abono_total ? fFecha(x.fecha_abono_total) : "Todavía no") : null,
             x.fecha_limite_pago ? fila("Último día para pagar", fFecha(x.fecha_limite_pago) + " (factura de compra + 1 año)") : null),
           /nuevo/i.test(String(x.tipo || "")) ? h(VencimientoVeh, { ctx, no: s.no }) : null),
+        h(VentaVeh, { ctx, no: s.no, coste: x.coste_unitario != null ? Number(x.coste_unitario) : null, intereses: Number(x.intereses_cetelem || 0), tipo: actual.tipo || x.tipo }),
         // Jose 20/12/2026: sin bloque «Entrada en stock y pagado» (nada se mete a mano; todo sale de BC, HQ y Cetelem)
         err ? h(Aviso, { T, tipo: "error" }, err) : null,
         nota ? h("div", { style: { fontSize: "12.5px", color: T.inkSoft } }, h("b", null, "Nota: "), nota) : null,
@@ -2732,6 +2804,15 @@
     const [pest, setPest] = useState("actividad");
     const [nuevaAct, setNuevaAct] = useState(false);
     const [cambioVeh, setCambioVeh] = useState(null); // { no, motivo, donde }: cambio del vehículo comprometido pendiente de motivo
+    // Aviso de cambios sin guardar (Jose 20/12/2026; sin autoguardado): al salir de la ficha o registrar una actividad
+    const [avisoSalir, setAvisoSalir] = useState(null);       // { accion, txt }
+    const hayCambiosRef = useRef(false);
+    const pedirRef = useRef(null);
+    const cerrar = () => (pedirRef.current ? pedirRef.current(onClose, "salir de la ficha") : onClose());
+    useEffect(() => {
+      const f = (e) => { if (hayCambiosRef.current) { e.preventDefault(); e.returnValue = ""; } };
+      window.addEventListener("beforeunload", f); return () => window.removeEventListener("beforeunload", f);
+    }, []);
 
     async function cargar() {
       try {
@@ -2764,7 +2845,7 @@
     }
     useEffect(() => { cargar(); if (ctx.recargarStock) ctx.recargarStock().catch(() => {}); }, [id]);   // stock al día al abrir (Jose 15/12/2026)
 
-    if (!d) return h(Panel, { T, onClose }, err ? h(Aviso, { T, tipo: "error" }, err) : h("div", { style: { padding: "40px", color: T.inkSoft } }, "Cargando…"));
+    if (!d) return h(Panel, { T, onClose: cerrar }, err ? h(Aviso, { T, tipo: "error" }, err) : h("div", { style: { padding: "40px", color: T.inkSoft } }, "Cargando…"));
     const o = d.o;
     const editable = puedeEditar(ctx, o);
     const so = (k) => (v) => { setOk(""); setOp((x) => ({ ...x, [k]: v == null ? "" : v })); };
@@ -2772,6 +2853,9 @@
     const cambiosOp = Object.fromEntries(CAMPOS_OP.filter((k) => !igual(aBD(k, op[k]), o[k] == null ? null : (TS.includes(k) ? fromLocalInput(toLocalInput(o[k])) : o[k]))).map((k) => [k, aBD(k, op[k])]));
     const cambiosFi = Object.fromEntries(CAMPOS_FICHA.filter((k) => !igual(aBD(k, fi[k]), d.ficha ? d.ficha[k] : (k === "tipo_cliente" ? "particular" : k === "cliente_anterior" || k === "preferencia_contacto" ? "desconocido" : null))).map((k) => [k, aBD(k, fi[k])]));
     const hayCambios = Object.keys(cambiosOp).length + Object.keys(cambiosFi).length > 0 || !!precioDet;
+    hayCambiosRef.current = hayCambios;
+    const pedir = (accion, txt) => { if (hayCambiosRef.current) setAvisoSalir({ accion, txt }); else { setAvisoSalir(null); accion(); } };
+    pedirRef.current = pedir;
     const bcManda = !!(d.ficha && d.ficha.bc_no);
 
     async function guardar() {
@@ -2793,8 +2877,9 @@
           if (!r || !r.length) throw new Error("No tienes permiso para editar esta oportunidad (solo su responsable o un administrador).");
         }
         setPrecioDet(null); await cargar(); setOk("Cambios guardados.");
+        setGuardando(false); return true;
       } catch (e) { setErr(errTxt(e)); }
-      setGuardando(false);
+      setGuardando(false); return false;
     }
 
     // Vehículos concretos: se añaden, se descartan o recuperan, y se elige uno (nunca se quitan; Jose 11/12/2026)
@@ -2850,14 +2935,24 @@
     const hayCompromiso = o.fecha_compromiso || o.vehiculo_bc_no || o.importe_compromiso != null;
     const conFactura = fa.clave === "facturada" || fa.tipo === "ganada";
 
-    return h(Panel, { T, onClose },
+    const barraAviso = avisoSalir ? h("div", { "data-ventas-aviso-sin-guardar": "1", style: { border: `1px solid ${CH.ambar.bd}`, background: CH.ambar.bg, color: CH.ambar.fg, borderRadius: "10px", padding: "8px 12px", flex: "1 1 100%", display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap", fontSize: "13px" } },
+      h("b", null, "Tienes cambios sin guardar."), h("span", null, "¿Qué hago antes de " + avisoSalir.txt + "?"), h("span", { style: { flex: 1 } }),
+      h("button", { type: "button", "data-ventas-aviso-guardar": "1", disabled: guardando, onClick: async () => { const a = avisoSalir.accion; if (await guardar()) { setAvisoSalir(null); hayCambiosRef.current = false; a(); } else setAvisoSalir(null); }, style: btn(T, "p") }, "Guardar y seguir"),
+      h("button", { type: "button", "data-ventas-aviso-descartar": "1", onClick: () => { const a = avisoSalir.accion; setAvisoSalir(null); hayCambiosRef.current = false; setPrecioDet(null);
+        setOp(Object.fromEntries(CAMPOS_OP.map((k) => [k, aForm(k, o[k])])));
+        setFi(Object.fromEntries(CAMPOS_FICHA.map((k) => [k, aForm(k, d.ficha ? d.ficha[k] : (k === "tipo_cliente" ? "particular" : k === "cliente_anterior" || k === "preferencia_contacto" ? "desconocido" : null))])));
+        a(); }, style: btn(T) }, "Descartar cambios"),
+      h("button", { type: "button", "data-ventas-aviso-cancelar": "1", onClick: () => setAvisoSalir(null), style: btn(T) }, "Seguir editando")) : null;
+    return h(Panel, { T, onClose: cerrar },
       // Cabecera
       h("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "10px", marginBottom: "10px", position: "sticky", top: "-18px", background: T.bg, padding: "8px 0", zIndex: 2 } },
-        h("button", { onClick: onClose, style: btn(T), "aria-label": "Volver" }, "← Volver"),
+        h("button", { onClick: cerrar, style: btn(T), "aria-label": "Volver" }, "← Volver"),
         h("div", { style: { fontSize: "20px", fontWeight: 800 } }, h("span", { style: { color: T.inkFaint, fontFamily: F.mono, fontSize: "15px", marginRight: "8px" } }, "#" + o.numero), nombreCli(d.ficha, d.bc)),
+        hayCambios ? h(Chip, { c: "ambar" }, "Cambios sin guardar") : null,
         h("div", { style: { flex: 1 } }),
         !editable ? h("span", { style: { fontSize: "12px", color: T.warn, fontWeight: 600 } }, "Solo lectura: no eres el responsable (puedes registrar actividades)") : null,
-        h("button", { "data-ventas-guardar-ficha": "1", disabled: !hayCambios || guardando, onClick: guardar, style: { ...btn(T, "p"), opacity: hayCambios ? 1 : 0.5 } }, guardando ? "Guardando…" : "Guardar cambios")),
+        h("button", { "data-ventas-guardar-ficha": "1", disabled: !hayCambios || guardando, onClick: guardar, style: { ...btn(T, "p"), opacity: hayCambios ? 1 : 0.5 } }, guardando ? "Guardando…" : "Guardar cambios"),
+        barraAviso),
       // Fase en grande (solo se cambia registrando una actividad)
       h("div", { "data-ventas-fase-banner": "1", style: { ...caja(T), padding: "12px 16px", marginBottom: "12px", display: "flex", flexWrap: "wrap", alignItems: "center", gap: "18px", borderLeft: `8px solid ${ck.bd}` } },
         h("div", { style: { minWidth: "220px" } }, h(Lbl, { T }, "Fase"),
@@ -2870,7 +2965,7 @@
         o.valor_ponderado != null ? h("div", { style: { textAlign: "right" } }, h(Lbl, { T }, "Ponderado"),
           h("div", { style: { fontSize: "22px", fontWeight: 800, color: MARCA.principal } }, eur(o.valor_ponderado)),
           h("div", { style: { fontSize: "12px", color: T.inkSoft } }, o.importe_compromiso != null ? "precio pactado " + eur(o.importe_compromiso) : "importe previsto " + eur(o.importe_previsto))) : null,
-        h("button", { "data-ventas-banner-act": "1", onClick: () => { setPest("actividad"); setNuevaAct(true); }, style: btn(T, "p") }, "+ Registrar actividad")),
+        h("button", { "data-ventas-banner-act": "1", onClick: () => pedir(() => { setPest("actividad"); setNuevaAct(true); }, "registrar la actividad"), style: btn(T, "p") }, "+ Registrar actividad")),
       err ? h("div", { style: { marginBottom: "10px" } }, h(Aviso, { T, tipo: "error" }, err)) : null,
       ok ? h("div", { style: { marginBottom: "10px" } }, h(Aviso, { T, tipo: "ok" }, ok)) : null,
       vendida ? h("div", { "data-ventas-vendida": "1", style: { marginBottom: "10px" } }, h(Aviso, { T },
@@ -3011,7 +3106,7 @@
         h("div", { role: "tablist", style: { display: "flex", gap: "6px", marginBottom: "12px", flexWrap: "wrap" } },
           [["actividad", "Actividades (" + d.acts.length + ")"], ["ofertas", "Ofertas (" + d.ofs.length + ")"], ["historial", "Historial (" + d.hist.length + ")"]].map(([k, l]) =>
             h("button", { key: k, role: "tab", "aria-selected": pest === k, onClick: () => setPest(k), style: btn(T, pest === k ? "p" : null) }, l))),
-        pest === "actividad" ? h(BloqueActividades, { ctx, o: { ...o, _intC: d.intC, _intM: d.intM, _intV: d.intV, _ficha: d.ficha }, acts: d.acts, nueva: nuevaAct, setNueva: setNuevaAct, onHecho: cargar })
+        pest === "actividad" ? h(BloqueActividades, { ctx, o: { ...o, _intC: d.intC, _intM: d.intM, _intV: d.intV, _ficha: d.ficha }, acts: d.acts, nueva: nuevaAct, setNueva: (v) => (v ? pedir(() => setNuevaAct(true), "registrar la actividad") : setNuevaAct(false)), onHecho: cargar })
           : pest === "ofertas" ? h(BloqueOfertas, { ctx, o: { ...o, _intV: d.intV, _ficha: d.ficha }, ofs: d.ofs, onHecho: cargar })
             : h(BloqueHistorial, { ctx, hist: d.hist })));
   }
