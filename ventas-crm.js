@@ -511,7 +511,7 @@
           filtradas.length > 300 ? h("div", { style: { padding: "6px 10px", fontSize: "12px", color: T.inkSoft } }, "Hay más resultados: afina la búsqueda.") : null),
       alta ? h(AltaRapida, { ctx, vehiculoInicial: alta.veh || null, onClose: () => setAlta(false), onCreada: async (id) => { setAlta(false); await recargar(); setAbierta(id); } }) : null,
       actDe ? h(Modal, { T, titulo: "Actividad · #" + actDe.numero + " " + nombreCli(actDe._ficha, actDe._bc), onClose: () => setActDe(null) },
-        h(ActividadForm, { ctx, op: actDe, onHecho: async () => { setActDe(null); await recargar(); }, onCambioVeh: () => recargar(), onIrFicha: () => { const id = actDe.id; setActDe(null); setAbierta(id); } })) : null,
+        h(ActividadForm, { ctx, op: actDe, onHecho: async () => { setActDe(null); await recargar(); }, onCambioVeh: () => recargar(), onIrFicha: async () => { const id = actDe.id; setActDe(null); await recargar(); setAbierta(id); } })) : null,
       abierta ? h(Ficha, { ctx, id: abierta, onClose: () => { setAbierta(null); recargar(); } }) : null);
   }
 
@@ -2490,6 +2490,15 @@
     const vehPrecio = fresco ? (fresco.precio_vehiculo_bc_no || fresco.vehiculo_bc_no || null) : null;
     const precioFijado = fresco && fresco.importe_previsto != null ? Number(fresco.importe_previsto) : null;
     const otroVeh = pideVeh && !pideFactura && vehPrecio && dat.vehiculo_bc_no && dat.vehiculo_bc_no !== vehPrecio;
+    // Jose 20/12/2026: el vehículo elegido en la actividad pasa a la ficha como elegido y allí se fija su precio
+    async function irFichaConVeh() {
+      setErr("");
+      try {
+        if (!yaComprometido && dat.vehiculo_bc_no) await q(sb().from("ventas_oportunidad").update({ vehiculo_bc_no: dat.vehiculo_bc_no }).eq("id", op.id));
+        if (ctx.recargarStock) ctx.recargarStock().catch(() => {});
+        onIrFicha();
+      } catch (e) { setErr(errTxt(e)); }
+    }
 
     function datosFase() {
       const d = {}, n = (v) => (v === "" || v == null ? null : Number(String(v).replace(",", ".")));
@@ -2568,7 +2577,7 @@
           h(VehiculoSelector, { ctx, value: dat.vehiculo_bc_no, onChange: sd("vehiculo_bc_no"), opNumero: op.numero, interes: op._intV }),
           otroVeh ? h("div", { "data-ventas-otro-veh": "1", style: { marginTop: "6px", fontSize: "12.5px", border: `1px solid ${CH.ambar.bd}`, background: CH.ambar.bg, borderRadius: "8px", padding: "6px 8px", display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" } },
             "El precio está fijado para " + vehPrecio + ". Para cambiar de vehículo, elígelo en la ficha y fija allí su precio.",
-            onIrFicha ? h("button", { type: "button", "data-ventas-ir-ficha": "1", onClick: onIrFicha, style: { ...btn(T), padding: "1px 10px", fontSize: "12px" } }, "Ir a la ficha") : null) : null,
+            onIrFicha ? h("button", { type: "button", "data-ventas-ir-ficha": "1", onClick: irFichaConVeh, style: { ...btn(T), padding: "1px 10px", fontSize: "12px" } }, "Elegirlo y fijar su precio en la ficha") : null) : null,
           nota("De BC, HQ o alta manual. Marca, modelo, tipo y características salen del vehículo.")) : null,
         pideVeh || pideSenal ? h(Grid, { min: 160 },
           pideVeh ? h(Field, { T, label: "Precio de venta pactado, IVA incluido (€)", req: true }, h("span", { "data-ventas-precio": "1" },
@@ -3065,7 +3074,7 @@
     return h("div", null,
       h("button", { "data-ventas-nueva-act": "1", onClick: () => { setNueva(true); setEditando(null); }, style: { ...btn(T, "p"), marginBottom: "12px" } }, "+ Registrar actividad"),
       nueva ? h(Modal, { T, titulo: "Nueva actividad · #" + o.numero, onClose: () => setNueva(false) },
-        h(ActividadForm, { ctx, op: o, onHecho: () => { setNueva(false); onHecho(); }, onCancelar: () => setNueva(false), onCambioVeh: onHecho, onIrFicha: () => setNueva(false) })) : null,
+        h(ActividadForm, { ctx, op: o, onHecho: () => { setNueva(false); onHecho(); }, onCancelar: () => setNueva(false), onCambioVeh: onHecho, onIrFicha: () => { setNueva(false); onHecho(); } })) : null,
       actEd ? h(Modal, { T, titulo: "Editar actividad · #" + o.numero, onClose: () => setEditando(null) },
         h("div", { style: { fontSize: "12px", color: T.inkSoft, marginBottom: "8px" } }, "Actividad de " + corto(actEd.autor_email) + " · registrada el " + fFechaHora(actEd.created_at)),
         h(ActividadForm, { ctx, op: o, act: actEd, onHecho: () => { setEditando(null); onHecho(); }, onCancelar: () => setEditando(null), onCambioVeh: onHecho })) : null,
