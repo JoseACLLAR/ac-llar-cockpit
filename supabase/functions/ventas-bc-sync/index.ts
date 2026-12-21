@@ -81,6 +81,11 @@ async function leerTodo(url: string, tk: string): Promise<any[]> {
   return filas;
 }
 
+// Como leerTodo, pero si BC rechaza un campo opcional (p. ej. taxCode en las líneas, REBU 21/12/2026) repite sin él.
+async function leerConOpcional(url: string, sinOpcional: string, tk: string): Promise<any[]> {
+  try { return await leerTodo(url, tk); } catch (_) { return await leerTodo(sinOpcional, tk); }
+}
+
 const lit = (s: string) => `'${String(s).replace(/'/g, "''")}'`;
 
 const num = (v: unknown) => Number(v ?? 0) || 0;
@@ -113,6 +118,15 @@ async function sincronizarClientes(sb: any, tk: string, empresas: string[], odat
   return { ok: true, ...data };
 }
 
+// Régimen de IVA de las líneas (script 55). Si la base aún no tiene la función (script 55 sin ejecutar), no falla la
+// carga: solo lo avisa en la respuesta.
+async function guardarRegimen(sb: any, filas: any[]) {
+  if (!filas.length) return { regimen_leidos: 0 };
+  const { data, error } = await sb.rpc("ventas_bc_sync_regimen", { p_filas: filas });
+  if (error) return { regimen_leidos: filas.length, regimen_error: error.message };
+  return { regimen_leidos: filas.length, ...data };
+}
+
 // Facturas de venta registradas (API v2.0 salesInvoices) de todas las empresas que llevan una línea de autocaravana.
 // Primera vez: desde «ventas_desde» (cuerpo) o el 01/01/2024; después, las modificadas desde la última carga correcta.
 async function sincronizarVentas(sb: any, tk: string, empresas: string[], caravanas: Set<string>, cuerpo: any) {
@@ -124,12 +138,14 @@ async function sincronizarVentas(sb: any, tk: string, empresas: string[], carava
   else if (est?.ultimo_ok) filtro = `lastModifiedDateTime gt ${new Date(new Date(est.ultimo_ok).getTime() - 2 * 864e5).toISOString()}`;
   else filtro = "postingDate ge 2024-01-01";
   const filas: any[] = [];
+  const regimenes: any[] = [];
   for (const e of empresas) {
     const cia = cias.find((c) => c.name === e);
     if (!cia) throw new Error(`No encuentro la empresa ${e} en BC`);
-    const facturas = await leerTodo(`${api}/companies(${cia.id})/salesInvoices?$filter=${encodeURIComponent(filtro)}` +
-      `&$select=number,postingDate,dueDate,customerNumber,orderNumber,salesperson,totalAmountExcludingTax,totalAmountIncludingTax,remainingAmount` +
-      `&$expand=salesInvoiceLines($select=lineType,lineObjectNumber,netAmount,amountExcludingTax)`, tk);
+    const base = `${api}/companies(${cia.id})/salesInvoices?$filter=${encodeURIComponent(filtro)}` +
+      `&$select=number,postingDate,dueDate,customerNumber,orderNumber,salesperson,totalAmountExcludingTax,totalAmountIncludingTax,remainingAmount`;
+    const facturas = await leerConOpcional(`${base}&$expand=salesInvoiceLines($select=lineType,lineObjectNumber,netAmount,amountExcludingTax,taxCode)`,
+      `${base}&$expand=salesInvoiceLines($select=lineType,lineObjectNumber,netAmount,amountExcludingTax)`, tk);
     for (const f of facturas) {
       const l = (f.salesInvoiceLines ?? []).find((x: any) => x.lineType === "Item" && esAutocaravana(caravanas, x.lineObjectNumber));
       if (!l) continue;
@@ -140,11 +156,16 @@ async function sincronizarVentas(sb: any, tk: string, empresas: string[], carava
         .filter((x: any) => x.lineType === "Item" && x.lineObjectNumber === l.lineObjectNumber)
         .reduce((t: number, x: any) => t + Number(x.netAmount ?? x.amountExcludingTax ?? 0), 0);
       filas.push({ Empresa: e, ...cab, lineObjectNumber: l.lineObjectNumber, vehiculoImporte });
+      // Régimen de IVA (REBU, Jose 21/12/2026): código de IVA de cualquier línea; si alguna dice REBU, manda esa.
+      const codigos = (f.salesInvoiceLines ?? []).map((x: any) => String(x.taxCode ?? "").trim()).filter(Boolean);
+      const regimen = codigos.find((c: string) => /REBU/i.test(c)) ?? l.taxCode ?? codigos[0];
+      if (regimen) regimenes.push({ tabla: "venta", no: `${e}/${f.number}`, regimen });
     }
   }
   const { data, error } = await sb.rpc("ventas_bc_sync_ventas", { p_filas: filas });
   if (error) throw new Error(`Base de datos (ventas): ${error.message}`);
-  return { ok: true, filtro, ...data };
+  const reg = await guardarRegimen(sb, regimenes);
+  return { ok: true, filtro, ...data, ...reg };
 }
 
 // Ofertas y pedidos de venta ABIERTOS (API v2.0 salesQuotes / salesOrders) con línea de autocaravana, de todas las
@@ -190,12 +211,14 @@ async function sincronizarCompras(sb: any, tk: string, empresas: string[], carav
   else if (est?.ultimo_ok) filtro = `lastModifiedDateTime gt ${new Date(new Date(est.ultimo_ok).getTime() - 2 * 864e5).toISOString()}`;
   else filtro = "postingDate ge 2024-01-01";
   const filas: any[] = [];
+  const regimenes: any[] = [];
   for (const e of empresas) {
     const cia = cias.find((c) => c.name === e);
     if (!cia) throw new Error(`No encuentro la empresa ${e} en BC`);
-    const facturas = await leerTodo(`${api}/companies(${cia.id})/purchaseInvoices?$filter=${encodeURIComponent(filtro)}` +
+    const base = `${api}/companies(${cia.id})/purchaseInvoices?$filter=${encodeURIComponent(filtro)}` +
       `&$select=number,postingDate,dueDate,vendorInvoiceNumber,vendorNumber,vendorName` +
-      `&$expand=purchaseInvoiceLines($select=lineType,lineObjectNumber,quantity,unitCost,netAmount,netAmountIncludingTax,amountExcludingTax,amountIncludingTax)`, tk);
+      `&$expand=purchaseInvoiceLines($select=lineType,lineObjectNumber,quantity,unitCost,netAmount,netAmountIncludingTax,amountExcludingTax,amountIncludingTax`;
+    const facturas = await leerConOpcional(`${base},taxCode)`, `${base})`, tk);
     for (const f of facturas) {
       for (const l of f.purchaseInvoiceLines ?? []) {
         if (l.lineType !== "Item" || !caravanas.has(l.lineObjectNumber)) continue;
@@ -206,12 +229,16 @@ async function sincronizarCompras(sb: any, tk: string, empresas: string[], carav
           // se usa el primer importe que no sea 0: netAmount, amountExcludingTax o unitCost × quantity.
           amountExcludingTax: primerImporte(l.netAmount, l.amountExcludingTax, Number(l.unitCost ?? 0) * Number(l.quantity ?? 0)),
           amountIncludingTax: primerImporte(l.netAmountIncludingTax, l.amountIncludingTax) });
+        // Régimen de IVA de la línea del vehículo (REBU, Jose 21/12/2026). Misma clave que ventas_bc_sync_compras.
+        const regimen = String(l.taxCode ?? "").trim();
+        if (regimen) regimenes.push({ tabla: "compra", no: `${e}/${f.number}/${l.lineObjectNumber}`, regimen });
       }
     }
   }
   const { data, error } = await sb.rpc("ventas_bc_sync_compras", { p_filas: filas });
   if (error) throw new Error(`Base de datos (compras): ${error.message}`);
-  return { ok: true, filtro, ...data };
+  const reg = await guardarRegimen(sb, regimenes);
+  return { ok: true, filtro, ...data, ...reg };
 }
 
 // «Pagado» automático de los nuevos (Jose 19-20/12/2026, script 49). Solo GET. Para cada factura de compra de

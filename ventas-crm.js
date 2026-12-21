@@ -1113,6 +1113,9 @@
     for (const r of prio || []) { const x = stock.find((y) => y.no === r.no); if (x) x.prio = r; }
     const vencPor = Object.fromEntries((venc || []).map((r) => [r.no, r]));
     for (const x of stock) if (vencPor[x.no]) x.venc = vencPor[x.no];
+    const rebu = await leerSuave(sb().from("ventas_vehiculo_rebu").select("*").limit(2000));           // script 55
+    const rebuPor = Object.fromEntries((rebu || []).map((r) => [r.no, r]));
+    for (const x of stock) if (rebuPor[x.no]) x.rebu = rebuPor[x.no];
     // Precio de lista de los de alquiler (particular, mes actual), calculado en la base de datos (script 43)
     const alqNos = stock.filter(esAlquiler).map((x) => x.no);
     const plAlq = alqNos.length ? await leerSuave(sb().rpc("ventas_precio_lista_alquiler", { p_nos: alqNos })) : null;
@@ -1396,10 +1399,22 @@
   const TIPO_COMPRADOR = { particular: "Particular", exento: "Comprador exento" };
   const mesCorto = (iso) => (iso ? new Date(String(iso).slice(0, 10) + "T12:00:00").toLocaleDateString("es-ES", { month: "short", year: "2-digit" }) : "");
   const mesISOhoy = () => hoyISO().slice(0, 8) + "01";
+  // REBU (Jose 21/12/2026): ocasión comprada a un particular. El IVA solo grava el margen (precio − compra) y va
+  // incluido en el precio; el PVP de BC de un REBU ya es el precio final. rb = fila de ventas_vehiculo_rebu (script 55).
+  const esRebu = (rb) => !!(rb && rb.rebu && rb.compra != null);
+  function desgloseIva(rb, conIva) {
+    if (conIva == null || conIva === "" || !isFinite(Number(conIva))) return null;
+    const p = Number(conIva);
+    if (!esRebu(rb)) { const sin = r2(p / (1 + IVA)); return { rebu: false, precio_con_iva: p, precio_sin_iva: sin, iva: r2(p - sin) }; }
+    const c = Number(rb.compra), mg = Math.max(p - c, 0), sin = r2(Math.min(p, c) + mg / (1 + IVA));
+    return { rebu: true, compra: c, precio_con_iva: p, margen_con_iva: r2(mg), margen_sin_iva: r2(mg / (1 + IVA)), iva: r2(p - sin), precio_sin_iva: sin };
+  }
+  const REBU_ORIGEN = { bc: "régimen de IVA de la factura de compra en BC", compra_sin_iva: "factura de compra sin IVA (particular)", manual: "puesto a mano" };
   function precioLista(x) {
     if (!x || x.precio_venta == null || !Number(x.precio_venta)) return null;
     if (esAlquiler(x)) return x.alq ? { precio: Number(x.alq.total), txt: "particular, mes " + x.alq.n + " (" + mesCorto(mesISOhoy()) + ")", iedmt: Number(x.alq.iedmt_efectivo), mes: mesISOhoy(), n: x.alq.n } : null;
-    return { precio: Number(x.precio_venta) * (1 + IVA), txt: "PVP + IVA (" + NOTA_PVP + ")" };
+    if (esRebu(x.rebu)) return { precio: Number(x.precio_venta), txt: "PVP de BC, ya es el precio final (REBU: IVA solo del margen; " + NOTA_PVP + ")", etq: "PVP (REBU)", rebu: true };
+    return { precio: Number(x.precio_venta) * (1 + IVA), txt: "PVP + IVA (" + NOTA_PVP + ")", etq: "PVP + IVA" };
   }
   // Etiqueta del momento de venta de un alquiler (Stock y cuadro): objetivo 24, salida prioritaria 28-29, límite 30
   function chipMesAlquiler(n, par) {
@@ -1569,14 +1584,22 @@
     const [sim, setSim] = useState("");        // precio a simular, IVA incl.
     const [r, setR] = useState(null);
     const [cong, setCong] = useState(null);
+    const [des, setDes] = useState(null);      // desglose del IVA de un REBU
     const [err, setErr] = useState("");
     useEffect(() => lsSet("comision_abierta", abierto), [abierto]);
     async function calcular(precioIva) {
       setErr("");
       try {
         const iva = (r && r.parametros && Number(r.parametros.iva)) || IVA;
-        const p = precioIva ? Math.round(Number(String(precioIva).replace(",", ".")) / (1 + iva) * 100) / 100 : null;
-        setR(await q(sb().rpc("ventas_comision_simular", { p_op: o.id, p_precio_sin_iva: p, p_vehiculo: nv || null })));
+        const conIva = precioIva ? Number(String(precioIva).replace(",", ".")) : null;
+        let p = conIva ? Math.round(conIva / (1 + iva) * 100) / 100 : null;
+        const veh = nv || o.vehiculo_bc_no;
+        // REBU (script 55): el precio sin IVA lo da la base (IVA solo del margen)
+        if (conIva && veh) { const ps = await leerSuave(sb().rpc("ventas_precio_sin_iva", { p_no: veh, p_precio_con_iva: conIva })); if (ps != null) p = Number(ps); }
+        const res = await q(sb().rpc("ventas_comision_simular", { p_op: o.id, p_precio_sin_iva: p, p_vehiculo: nv || null }));
+        setR(res);
+        const conRef = conIva || (o.importe_final != null ? Number(o.importe_final) : o.importe_compromiso != null ? Number(o.importe_compromiso) : o.importe_previsto != null ? Number(o.importe_previsto) : null);
+        setDes(res && res.rebu && veh && conRef ? await leerSuave(sb().rpc("ventas_iva_desglose", { p_no: veh, p_precio_con_iva: conRef })) : null);
         const c = await leerSuave(sb().from("ventas_comision").select("*").eq("oportunidad_id", o.id).maybeSingle());
         setCong(c || null);
       } catch (e) { setErr(errTxt(e)); }
@@ -1604,12 +1627,15 @@
           : x.modalidad && x.modalidad !== "alquiler" ? h("div", { style: { maxWidth: "460px" } },
             x.vehiculo_candidato ? h("div", { style: { color: CH.ambar.fg, marginBottom: "4px" } }, "Simulada con " + (nv || "el vehículo de interés") + ": aún no está elegido en la oportunidad.") : null,
             linea("Tipo de venta", MODALIDAD_COM[x.modalidad] || x.modalidad),
+            x.rebu ? linea("Régimen de IVA", "REBU: IVA solo del margen") : null,
+            x.rebu && des && des.rebu && !(cong && !sim) ? linea("Precio IVA incl. · compra", eur2(des.precio_con_iva) + " · " + eur2(des.compra)) : null,
+            x.rebu && des && des.rebu && !(cong && !sim) ? linea("IVA del margen (" + eur2(des.margen_con_iva) + " ÷ 1,21)", eur2(des.iva)) : null,
             linea("Precio sin IVA" + (sim ? " (simulado)" : x.precio_real_origen === "pvp" ? " (PVP de BC, sin precio todavía)" : ""), eur2(x.precio_real)),
             x.modalidad === "gestion" ? linea("Liquidación al propietario", eur2(x.liquidacion)) : linea("Coste unitario en BC", eur2(x.coste)),
             x.modalidad === "gestion" ? linea("Gastos directos", eur2(x.gastos)) : Number(x.intereses) ? linea("Intereses de Cetelem acumulados", eur2(x.intereses)) : null,
             linea(x.modalidad === "gestion" ? "Margen de intermediación" : "Margen actualizado", eur2(x.margen)),
             x.modalidad === "ocasion" ? linea("Días desde la compra (" + fFecha(x.fecha_compra) + ")", String(x.dias)) : null,
-            x.modalidad === "ocasion" ? linea("PVP de BC (objetivo)", eur2(x.precio_objetivo)) : null,
+            x.modalidad === "ocasion" ? linea("PVP de BC (objetivo" + (x.rebu ? ", sin IVA del margen" : "") + ")", eur2(x.precio_objetivo)) : null,
             linea("Porcentaje" + (x.porcentaje_origen === "especial" ? " (liquidación especial)" : x.porcentaje_origen === "tope" ? " (limitado por vender bajo el PVP; tramo " + pct(x.porcentaje_tramo) + ")" : ""), pct(x.porcentaje)),
             linea("Comisión estimada", eurT(x.comision_total), true),
             linea("Rendimiento después de comisión", eur2(x.rendimiento)),
@@ -1700,7 +1726,7 @@
   // Bloque «Venta» en la ficha del vehículo (Jose 20/12/2026): a quién se ha comprometido o vendido, importes, fechas,
   // comercial, margen y comisión (esta solo si las comisiones están visibles para quien mira), y si ya se entregó.
   // Sale de las oportunidades en Compromiso, Facturada o Ganada con este vehículo, y de las facturas de venta de BC.
-  function VentaVeh({ ctx, no, coste, intereses, tipo }) {
+  function VentaVeh({ ctx, no, coste, intereses, tipo, rb }) {
     const { T } = ctx;
     const cat = ctx.cat;
     // Se leen de la base al abrir (la lista cargada al entrar en el CRM puede estar atrasada si la fase cambió en la ficha)
@@ -1746,7 +1772,9 @@
         const f = cat.fase[o.fase_id] || {};
         const fac = o.factura_bc_no ? facts.find((x) => x.no === o.factura_bc_no) : null;
         const conIva = o.importe_final != null ? Number(o.importe_final) : o.importe_compromiso != null ? Number(o.importe_compromiso) : null;
-        const sinIva = fac && fac.importe_vehiculo_sin_iva != null ? Number(fac.importe_vehiculo_sin_iva) : conIva != null ? Math.round(conIva / (1 + IVA) * 100) / 100 : null;
+        // REBU: la línea del vehículo de la factura es el precio de compra; el precio sin IVA sale del desglose
+        const dg = esRebu(rb) && conIva != null ? desgloseIva(rb, conIva) : null;
+        const sinIva = dg ? dg.precio_sin_iva : fac && fac.importe_vehiculo_sin_iva != null ? Number(fac.importe_vehiculo_sin_iva) : conIva != null ? Math.round(conIva / (1 + IVA) * 100) / 100 : null;
         const iedmt = esAlq && Number(o.iedmt_liberty) ? Number(o.iedmt_liberty) : 0;
         const mg = sinIva != null && coste != null ? sinIva - Number(coste || 0) - Number(intereses || 0) - iedmt : null;
         const c = com[o.id];
@@ -1761,8 +1789,11 @@
               fila("Entregada (Ganada)", ganada ? "✔ Sí" + (o.fecha_entrega ? ", el " + fFecha(o.fecha_entrega) : "") : "No")),
             h("div", { style: { minWidth: 0 } }, tit("Importes"),
               fila(o.importe_final != null ? "Precio (factura), IVA incl." : "Precio pactado, IVA incl.", conIva != null ? eurT(conIva) : null),
+              dg ? fila("Régimen de IVA", "REBU: IVA solo del margen") : null,
+              dg ? fila("Margen IVA incl.", numES(dg.margen_con_iva, 2) + " (precio − compra " + numES(dg.compra, 2) + ")") : null,
+              dg ? fila("IVA del margen", numES(dg.iva, 2)) : null,
               fila("Precio sin IVA", sinIva != null ? numES(sinIva, 2) : null),
-              fac && Number(fac.importe_con_iva) && Math.abs(Number(fac.importe_con_iva) - Number(conIva || 0)) > 0.5 ? fila("Total de la factura", eurT(fac.importe_con_iva) + " (con accesorios u otras líneas)") : null,
+              !dg && fac && Number(fac.importe_con_iva) && Math.abs(Number(fac.importe_con_iva) - Number(conIva || 0)) > 0.5 ? fila("Total de la factura", eurT(fac.importe_con_iva) + " (con accesorios u otras líneas)") : null,
               fila("Coste unitario", coste != null ? numES(coste, 2) : null),
               Number(intereses) ? fila("Intereses Cetelem", numES(intereses, 2)) : null,
               iedmt ? fila("IEDMT (Liberty)", numES(iedmt, 2)) : null,
@@ -1774,7 +1805,9 @@
         tit("Factura de venta en BC sin oportunidad en el CRM"),
         fila("Factura", fc.no + " · " + fFecha(fc.fecha)),
         fila("Cliente", fc.cliente_no ? "Cliente BC " + fc.cliente_no : null),
-        fila("Importe vehículo sin IVA", fc.importe_vehiculo_sin_iva != null ? numES(fc.importe_vehiculo_sin_iva, 2) : null),
+        esRebu(rb) ? (() => { const d = desgloseIva(rb, Number(fc.importe_con_iva)); return d ? h(React.Fragment, null,
+          fila("Régimen de IVA", "REBU: IVA solo del margen"), fila("IVA del margen", numES(d.iva, 2)), fila("Precio sin IVA", numES(d.precio_sin_iva, 2))) : null; })()
+          : fila("Importe vehículo sin IVA", fc.importe_vehiculo_sin_iva != null ? numES(fc.importe_vehiculo_sin_iva, 2) : null),
         fila("Total factura", eurT(fc.importe_con_iva)))));
   }
 
@@ -1792,6 +1825,17 @@
     const [editarMan, setEditarMan] = useState(false);
     const [baja, setBaja] = useState(null);    // motivo de baja en curso
     const [liq, setLiq] = useState(null);      // liquidación de la factura de compra en BC (script 49)
+    const [rb, setRb] = useState(s.rebu || null);  // REBU (script 55)
+    const leerRebu = async () => { const r = await leerSuave(sb().from("ventas_vehiculo_rebu").select("*").eq("no", s.no).limit(1)); setRb(r && r[0] ? r[0] : null); };
+    useEffect(() => { leerRebu(); }, [s.no]);
+    async function cambiarRegimen(v) {
+      setErr(""); setOk("");
+      try {
+        if (!v) await q(sb().from("ventas_vehiculo_iva").delete().eq("vehiculo_bc_no", s.no).select("vehiculo_bc_no"));
+        else { const r = await q(sb().from("ventas_vehiculo_iva").upsert({ vehiculo_bc_no: s.no, regimen: v, motivo: "Puesto a mano en la ficha del vehículo" }, { onConflict: "vehiculo_bc_no" }).select("vehiculo_bc_no")); if (!r || !r.length) throw new Error("No tienes permiso para cambiarlo."); }
+        await leerRebu(); await ctx.recargarStock(); setOk("Régimen de IVA guardado.");
+      } catch (e) { setErr(errTxt(e)); }
+    }
     useEffect(() => { (async () => { const r = await leerSuave(sb().from("ventas_vehiculo_datos")
       .select("factura_compra_liquidacion, factura_compra_fecha_liquidacion, factura_compra_banco_liquidacion, factura_compra_pendiente").eq("no", s.no).limit(1));
       setLiq(r && r[0] ? r[0] : null); })(); }, [s.no]);
@@ -1871,10 +1915,10 @@
           ? h(CuadroAlquiler, { ctx, no: s.no, tipo: tipoComprador, onTipo: onTipoComprador,
               onUsarPrecio: onUsarPrecio ? (precio, txt, ex) => { onUsarPrecio(precio, txt, ex); onClose(); } : null })
           : (() => {
-            const pl = precioLista(x);
+            const pl = precioLista({ ...x, rebu: rb });
             return pl && onUsarPrecio ? h("div", { style: { border: `1px solid ${T.border}`, borderRadius: "10px", padding: "8px 10px", fontSize: "12.5px", display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" } },
-              "Precio de lista, IVA incl.: ", h("b", null, eurT(pl.precio)), h("span", { style: { color: T.inkSoft } }, "(" + NOTA_PVP + ")"),
-              h("button", { type: "button", "data-ventas-veh-usar": "PVP + IVA", onClick: () => { onUsarPrecio(r2(pl.precio), "PVP + IVA", null); onClose(); }, style: { ...btn(T), padding: "1px 8px", fontSize: "11.5px" } }, "Usar")) : null;
+              "Precio de lista, IVA incl.: ", h("b", null, eurT(pl.precio)), h("span", { style: { color: T.inkSoft } }, "(" + (pl.rebu ? "REBU, PVP de BC = precio final; " : "") + NOTA_PVP + ")"),
+              h("button", { type: "button", "data-ventas-veh-usar": pl.etq, onClick: () => { onUsarPrecio(r2(pl.precio), pl.etq, null); onClose(); }, style: { ...btn(T), padding: "1px 8px", fontSize: "11.5px" } }, "Usar")) : null;
           })(),
         h(Grid, { min: 320 },
           bloque("Vehículo",
@@ -1882,7 +1926,7 @@
             fila("Tipo", x.tipo), fila("Carrocería", x.carroceria), fila("Distribución", x.distribucion), fila("Chasis", x.chasis),
             fila("1.ª matriculación", x.fecha_matriculacion ? fFecha(x.fecha_matriculacion) : null), fila("Kilómetros", km), fila("Ubicación", ubicTxt(x.ubicacion)),
             fila("Empresa (BC)", empCorta(x.empresa) || null),
-            fila("Precio de venta (BC)", x.precio_venta != null ? eur(x.precio_venta) : null),
+            fila(esRebu(rb) ? "PVP (BC), precio final" : "Precio de venta (BC)", x.precio_venta != null ? eur(x.precio_venta) : null),
             fila("Pedidos (BC)", x.cant_pedido_venta != null || x.cant_pedido_compra != null ? "de venta " + Number(x.cant_pedido_venta || 0) + " · de compra " + Number(x.cant_pedido_compra || 0) : null),
             x.url_hq ? fila("HQ", h("a", { href: x.url_hq, target: "_blank", rel: "noopener" }, "Abrir en HQ")) : null,
             x.hq_fecha_entrada ? fila("Alquiler: entrada en HQ", fFecha(x.hq_fecha_entrada) + " · óptimo " + fFecha(x.alquiler_optimo) + " · límite " + fFecha(x.alquiler_limite)) : null),
@@ -1891,9 +1935,17 @@
             // Jose 20/12/2026: coste unitario + intereses de Cetelem acumulados; margen = PVP de BC sin IVA − los dos costes;
             // % de beneficio sobre el precio de venta
             Number(x.intereses_cetelem) ? fila("Intereses acumulados", eur2(x.intereses_cetelem) + (x.primer_interes ? " · del " + fFecha(x.primer_interes) + " al " + fFecha(x.ultimo_interes) : "")) : null,
+            rb ? fila("Régimen de IVA", h("span", { style: { display: "inline-flex", gap: "6px", alignItems: "center", flexWrap: "wrap" } },
+              h("b", null, esRebu(rb) ? "REBU (IVA solo del margen)" : rb.rebu ? "REBU, sin factura de compra: se calcula como general" : "General (IVA de todo el precio)"),
+              h("span", { style: { color: T.inkFaint } }, rb.origen === "sin_compra" ? "sin factura de compra" : REBU_ORIGEN[rb.origen] || ""),
+              puede ? h("div", { "data-ventas-veh-regimen": s.no, style: { width: "150px" } }, h(Sel, { T, value: rb.origen === "manual" ? (rb.rebu ? "rebu" : "general") : null, vacioTxt: "Automático", onChange: cambiarRegimen, options: [["rebu", "REBU"], ["general", "General"]] })) : null)) : null,
             tipoV !== "alquiler" && Number(x.precio_venta) && x.coste_unitario != null ? (() => {
-              const pv = Number(x.precio_venta), mg = pv - Number(x.coste_unitario || 0) - Number(x.intereses_cetelem || 0);
-              return h(React.Fragment, null, fila("Margen", eur2(mg)), fila("% beneficio", (Math.round(mg / pv * 1000) / 10).toLocaleString("es-ES") + " % sobre el precio de venta"));
+              // REBU: el PVP de BC ya lleva el IVA del margen; se quita antes de calcular el margen (Jose 21/12/2026)
+              const dg = esRebu(rb) ? desgloseIva(rb, Number(x.precio_venta)) : null;
+              const pv = dg ? dg.precio_sin_iva : Number(x.precio_venta), mg = pv - Number(x.coste_unitario || 0) - Number(x.intereses_cetelem || 0);
+              return h(React.Fragment, null,
+                dg ? fila("IVA del margen", eur2(dg.iva) + " (margen IVA incl. " + eur2(dg.margen_con_iva) + " ÷ 1,21) · PVP sin IVA " + eur2(pv)) : null,
+                fila("Margen", eur2(mg)), fila("% beneficio", (Math.round(mg / pv * 1000) / 10).toLocaleString("es-ES") + " % sobre el precio de venta"));
             })() : null,
             fila("Factura de compra", x.factura_compra_no ? x.factura_compra_no + " · " + fFecha(x.factura_compra_fecha) : null, true),
             fila("Vencimiento factura", x.factura_compra_vencimiento ? fFecha(x.factura_compra_vencimiento) : null),
@@ -1903,7 +1955,7 @@
             x.en_cetelem ? fila("Abono total", x.fecha_abono_total ? fFecha(x.fecha_abono_total) : "Todavía no") : null,
             x.fecha_limite_pago ? fila("Último día para pagar", fFecha(x.fecha_limite_pago) + " (factura de compra + 1 año)") : null),
           /nuevo/i.test(String(x.tipo || "")) ? h(VencimientoVeh, { ctx, no: s.no }) : null),
-        h(VentaVeh, { ctx, no: s.no, coste: x.coste_unitario != null ? Number(x.coste_unitario) : null, intereses: Number(x.intereses_cetelem || 0), tipo: actual.tipo || x.tipo }),
+        h(VentaVeh, { ctx, no: s.no, coste: x.coste_unitario != null ? Number(x.coste_unitario) : null, intereses: Number(x.intereses_cetelem || 0), tipo: actual.tipo || x.tipo, rb }),
         // Jose 20/12/2026: sin bloque «Entrada en stock y pagado» (nada se mete a mano; todo sale de BC, HQ y Cetelem)
         err ? h(Aviso, { T, tipo: "error" }, err) : null,
         nota ? h("div", { style: { fontSize: "12.5px", color: T.inkSoft } }, h("b", null, "Nota: "), nota) : null,
