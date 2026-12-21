@@ -1976,6 +1976,20 @@
     const [fTipo, setFTipo] = useState("");
     const [verOps, setVerOps] = useState(null);
     const [verVeh, setVerVeh] = useState(null); // vehículo abierto en su ventana (Jose 13/12/2026)
+    // Fila de títulos fija al bajar (Jose 21/12/2026): se calcula a mano con la posición en pantalla, sin depender de «sticky»
+    const cabRef = useRef(null), listaRef = useRef(null);
+    const [fija, setFija] = useState(null); // { left, width } mientras la fila de títulos ha salido por arriba
+    useEffect(() => {
+      const f = () => {
+        const c = cabRef.current, l = listaRef.current;
+        if (!c || !l) { setFija(null); return; }
+        const rc = c.getBoundingClientRect(), rl = l.getBoundingClientRect();
+        const nueva = rc.top < 0 && rl.bottom > rc.height + 20 ? { left: Math.round(rc.left), width: Math.round(rc.width) } : null;
+        setFija((x) => (!x && !nueva) || (x && nueva && x.left === nueva.left && x.width === nueva.width) ? x : nueva);
+      };
+      window.addEventListener("scroll", f, true); window.addEventListener("resize", f); f();
+      return () => { window.removeEventListener("scroll", f, true); window.removeEventListener("resize", f); };
+    }, []);
     useEffect(() => lsSet("ver_stock", abierto), [abierto]);
     if (ctx.stErr) return h("section", { style: { ...caja(T), padding: "8px 12px", marginBottom: "10px" } }, h(Aviso, { T, tipo: "error" }, "Stock a vender: " + ctx.stErr));
     if (!ctx.st) return null;
@@ -2038,10 +2052,12 @@
             pill(fNivel === n, ctx.st.stock.some((x) => x._grado) ? GRADO[n] : n === "0" ? "Sin nivel" : n, () => setFNivel(n)))),
           h("span", { style: { fontSize: "12px", color: T.inkSoft, marginLeft: "8px" } }, "Tipo"),
           pill(!fTipo, "Todos", () => setFTipo("")), tipos.map((t) => h(React.Fragment, { key: t }, pill(fTipo === t, t, () => setFTipo(t))))) : null),
-      abierto ? h("div", null,
+      abierto ? h("div", { ref: listaRef },
         // Una sola cabecera de columnas; cada grupo de prioridad es una sección como en la Agenda (rediseño parte 4)
         // Fila de títulos fija arriba al bajar por la página (Jose 21/12/2026: «bloquea esa fila»)
-        lista.length ? h("div", { "data-ventas-stock-cabecera": "1", style: { position: "sticky", top: 0, zIndex: 3, background: R.fila, boxShadow: "0 2px 6px rgba(30,30,30,.06)" } }, h("table", { style: { width: "100%", borderCollapse: "collapse", fontSize: "12.5px", tableLayout: "fixed", borderTop: `1px solid ${R.borde}` } }, colg,
+        lista.length ? h("div", { ref: cabRef, style: { visibility: fija ? "hidden" : "visible" } }, h("table", { style: { width: "100%", borderCollapse: "collapse", fontSize: "12.5px", tableLayout: "fixed", borderTop: `1px solid ${R.borde}` } }, colg,
+          cabecera())) : null,
+        lista.length && fija ? h("div", { "data-ventas-stock-cabecera": "1", style: { position: "fixed", top: 0, left: fija.left + "px", width: fija.width + "px", zIndex: 50, background: R.fila, boxShadow: "0 3px 8px rgba(30,30,30,.12)" } }, h("table", { style: { width: "100%", borderCollapse: "collapse", fontSize: "12.5px", tableLayout: "fixed", borderTop: `1px solid ${R.borde}` } }, colg,
           cabecera())) : null,
         lista.length ? grupos.map((gr) => h("div", { key: gr.g, "data-ventas-stock-grupo": gr.g },
           h("div", { style: { padding: "12px 16px 6px", fontSize: "11.5px", fontWeight: 800, textTransform: "uppercase", letterSpacing: ".5px", color: gr.niv === 1 || gr.niv === 2 ? R.rojo : gr.niv === 3 ? R.ambarTxt : R.suave, display: "flex", gap: "8px", alignItems: "baseline" } },
