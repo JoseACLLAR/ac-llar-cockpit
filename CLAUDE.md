@@ -9,7 +9,7 @@ Fuente de las normas: PDF «CRM de ventas — Accesos, estructura y normas» (En
 1. **Nunca contra producción.** Todo se prueba en el sandbox Supabase propio («AC-LLAR Sandbox CRM») y en esta rama `crm-ventas`.
 2. **Nunca push, merge ni force-push a `main`**, ni PR al repo de la empresa. Cada push a `main` se publica al instante con GitHub Pages.
 3. **No modificar, renombrar ni borrar nada existente**: tablas, columnas, funciones, policies, triggers, buckets, Edge Functions ni archivos. Solo se añade lo nuevo con prefijo `ventas_` / `ventas-*`.
-4. **No escribir en Business Central, HQ Rentals ni tablas `bc_*`.** Clientes: enlazar con `bc_clientes` / `crm_clientes` por su identificador; no duplicar clientes.
+4. **No escribir en HQ Rentals ni en tablas `bc_*`. En Business Central solo se escribe por la Edge Function propia `ventas-bc-escribe`** (Jose, 21/12/2026): ofertas, pedidos y alta o modificación de clientes; nunca facturas ni nada contable. Con una app de Entra solo para escribir, distinta de la de lectura; primero y hasta su OK, contra un entorno sandbox de BC; cada envío queda registrado. Clientes: enlazar con `bc_clientes` / `crm_clientes` por su identificador; no duplicar clientes.
 5. **Ningún secreto en el código** (el repo es público): ni `service_role`, contraseñas, tokens de BC/HQ, secreto de Entra ni `.env`. Un secreto subido queda en el historial aunque se borre.
 6. **Datos de prueba siempre inventados.** Nunca datos reales de clientes (RGPD), ni en el sandbox ni en prompts.
 
@@ -55,7 +55,7 @@ Excepción solo para pruebas locales en esta rama: apuntar la URL y la clave pú
 - [ ] Sin contraseñas, tokens ni `service_role` en archivos ni en el historial.
 - [ ] Tablas `ventas_*` con RLS y policies con `mi_rol()`.
 - [ ] SQL solo crea objetos nuevos.
-- [ ] No escribe en BC, HQ ni `bc_*`.
+- [ ] No escribe en HQ ni `bc_*`; en BC solo vía `ventas-bc-escribe` (ofertas, pedidos, clientes), probado en el sandbox de BC.
 - [ ] Probado en el sandbox con al menos dos roles.
 - [ ] No depende de nada que solo exista en el sandbox.
 
