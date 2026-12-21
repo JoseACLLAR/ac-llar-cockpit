@@ -3827,6 +3827,50 @@
         : h("div", { style: { color: T.inkFaint, fontSize: "13px" } }, "Sin actividades todavía."));
   }
 
+  // Oferta (o pedido) de BC leída al momento con la Edge Function ventas-bc-escribe (acción «leer», solo lectura):
+  // cabecera y todas las líneas, para verla desde el CRM (Jose 22/12/2026). «Todos los campos» = lo que da la API.
+  function VerDocBC({ T, numero, empresa, tipo, onClose }) {
+    const [d, setD] = useState(null), [err, setErr] = useState("");
+    useEffect(() => { (async () => {
+      try {
+        const { data, error } = await sb().functions.invoke("ventas-bc-escribe", { body: { accion: "leer", numero, empresa: empresa || undefined, tipo: tipo || "oferta" } });
+        if (error) throw new Error(errTxt(error));
+        if (!data || !data.ok) throw new Error((data && data.error) || "BC no contestó");
+        setD(data);
+      } catch (e) { setErr(errTxt(e)); }
+    })(); }, [numero, empresa, tipo]);
+    const c = (d && d.cabecera) || {};
+    const fila = (k, v) => v == null || v === "" ? null : h("div", { key: k, style: { display: "flex", gap: "8px", fontSize: "13px", padding: "2px 0" } }, h("span", { style: { color: R.suave, minWidth: "150px" } }, k), h("b", { style: { color: R.tit, overflowWrap: "anywhere" } }, String(v)));
+    const n2 = (v) => v == null || v === "" ? "" : numES(v, 2);
+    const td = { padding: "5px 6px", borderBottom: "1px solid " + R.linea, fontSize: "12.5px", verticalAlign: "top" };
+    const th = { ...td, fontWeight: 800, color: R.suave, textAlign: "left", fontSize: "11px", textTransform: "uppercase" };
+    const num = { textAlign: "right", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" };
+    return h(PanelLat, { T, ancho: 1040, titulo: (tipo === "pedido" ? "Pedido " : "Oferta ") + numero + " en BC", sub: d ? d.entorno + " · " + empCorta(d.empresa) : "Leyendo de BC…", onClose },
+      h(Aviso, { T, tipo: "error" }, err),
+      !d && !err ? h("div", { style: { color: R.suave, fontSize: "13px", padding: "10px 0" } }, "Leyendo la oferta de Business Central…") : null,
+      d ? h("div", { "data-ventas-doc-bc": numero, style: { display: "flex", flexDirection: "column", gap: "14px", paddingBottom: "18px" } },
+        h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: "0 24px" } },
+          [fila("Cliente", [c.customerNumber, c.customerName].filter(Boolean).join(" · ")), fila("Fecha", c.documentDate ? fFecha(c.documentDate) : null), fila("Válida hasta", c.validUntilDate && c.validUntilDate !== "0001-01-01" ? fFecha(c.validUntilDate) : null),
+           fila("Nº documento externo", c.externalDocumentNumber), fila("Vendedor", c.salesperson), fila("Estado", c.status), fila("Precios con IVA", c.pricesIncludeTax == null ? null : c.pricesIncludeTax ? "Sí" : "No"),
+           fila("Forma / términos de pago", [c.paymentTermsCode, c.paymentMethodCode].filter(Boolean).join(" · ")), fila("Envío a", [c.shipToName, c.shipToCity].filter(Boolean).join(" · ")),
+           fila("Descuento factura", c.discountAmount ? eurT(c.discountAmount) : null), fila("Total sin IVA", c.totalAmountExcludingTax != null ? eurT(c.totalAmountExcludingTax) : null),
+           fila("IVA", c.totalTaxAmount != null ? eurT(c.totalTaxAmount) : null), fila("Total con IVA", c.totalAmountIncludingTax != null ? eurT(c.totalAmountIncludingTax) : null)]),
+        h("div", { style: { overflowX: "auto" } }, h("table", { style: { width: "100%", borderCollapse: "collapse", color: R.tx } },
+          h("thead", null, h("tr", null, ["Tipo", "Nº", "Descripción", "Cant.", "Precio unidad", "Dto. %", "Importe sin IVA", "IVA", "Importe con IVA"].map((x, i) => h("th", { key: x, style: { ...th, ...(i >= 3 ? { textAlign: "right" } : {}) } }, x)))),
+          h("tbody", null, (d.lineas || []).map((l, i) => h("tr", { key: l.id || i, style: l.lineType === "Comment" ? { color: R.suave } : null },
+            h("td", { style: td }, ({ Item: "Producto", Comment: "Comentario", Account: "Cuenta", Resource: "Recurso", "Fixed Asset": "Inmovilizado", Charge: "Cargo" })[l.lineType] || l.lineType || ""),
+            h("td", { style: td }, l.lineObjectNumber || ""),
+            h("td", { style: td }, [l.description, l.description2].filter(Boolean).join(" ")),
+            h("td", { style: { ...td, ...num } }, l.lineType === "Comment" ? "" : n2(l.quantity)),
+            h("td", { style: { ...td, ...num } }, l.lineType === "Comment" ? "" : n2(l.unitPrice)),
+            h("td", { style: { ...td, ...num } }, l.discountPercent ? n2(l.discountPercent) : ""),
+            h("td", { style: { ...td, ...num } }, l.lineType === "Comment" ? "" : n2(l.amountExcludingTax != null ? l.amountExcludingTax : l.netAmount)),
+            h("td", { style: { ...td, ...num } }, l.lineType === "Comment" ? "" : [l.taxCode, l.taxPercent != null ? n2(l.taxPercent) + " %" : null].filter(Boolean).join(" · ")),
+            h("td", { style: { ...td, ...num } }, l.lineType === "Comment" ? "" : n2(l.amountIncludingTax != null ? l.amountIncludingTax : l.netAmountIncludingTax))))))),
+        h("details", null, h("summary", { style: { cursor: "pointer", fontSize: "12.5px", color: R.suave } }, "Todos los campos que da BC (técnico)"),
+          h("pre", { style: { fontSize: "11px", background: R.fondo, color: R.tx, padding: "10px", borderRadius: "8px", overflowX: "auto", maxHeight: "360px" } }, JSON.stringify({ cabecera: d.cabecera, lineas: d.lineas }, null, 2)))) : null);
+  }
+
   function BloqueOfertas({ ctx, o, ofs, onHecho }) {
     const { T, cat } = ctx;
     const vacia = { fecha: hoyISO(), vehiculo_bc_no: o.vehiculo_bc_no || null, presupuesto_bc: "", importe: "", condiciones: "", estado: "presentada" };
@@ -3859,6 +3903,8 @@
     const [envios, setEnvios] = useState(null);   // null = cargando o sin script 57
     const [okBC, setOkBC] = useState("");
     const [enviando, setEnviando] = useState("");
+    const [verDoc, setVerDoc] = useState(null);   // { numero, empresa, tipo }
+    const [numVer, setNumVer] = useState("");
     async function cargarEnvios() {
       try { setEnvios(await q(sb().from("ventas_bc_envio").select("id,accion,entorno,empresa,documento_tipo,documento_no,ok,error,created_by,created_at,peticion").eq("oportunidad_id", o.id).order("created_at", { ascending: false }).limit(30))); }
       catch (e) { setEnvios(null); }
@@ -3918,6 +3964,7 @@
       try { await q(sb().from("ventas_oferta").update({ estado }).eq("id", of.id)); onHecho(); } catch (e) { setErr(errTxt(e)); }
     }
     return h("div", null,
+      verDoc ? h(VerDocBC, { T, ...verDoc, onClose: () => setVerDoc(null) }) : null,
       h(Aviso, { T, tipo: "error" }, err),
       okBC ? h("div", { style: { marginBottom: "10px" } }, h(Aviso, { T, tipo: "ok" }, okBC)) : null,
       f ? h("div", { style: { ...caja(T), background: T.bgAlt, marginBottom: "12px", display: "flex", flexDirection: "column", gap: "10px" } },
@@ -3952,6 +3999,7 @@
         h("div", { style: { flex: 1, minWidth: "180px" } }, h("b", null, of.marca + " " + of.modelo), of.vehiculo_bc_no ? " · " + of.vehiculo_bc_no : "", of.estado_vehiculo_id ? " · " + cat.nom(of.estado_vehiculo_id) : "", of.presupuesto_bc ? " · Presup. " + of.presupuesto_bc : "",
           of.condiciones ? h("div", { style: { color: T.inkSoft, fontSize: "12px" } }, of.condiciones) : null),
         h("div", { style: { fontWeight: 700 } }, eurT(of.importe)),
+        (of.oferta_bc_no || of.presupuesto_bc) && envios != null ? h("button", { type: "button", "data-ventas-ver-bc": "1", onClick: () => setVerDoc({ numero: of.oferta_bc_no || of.presupuesto_bc, tipo: "oferta", empresa: ((envios || []).find((x) => x.accion === "oferta" && x.ok && x.documento_no === (of.oferta_bc_no || of.presupuesto_bc)) || {}).empresa }), style: { ...btn(T), padding: "3px 10px", fontSize: "12px" } }, "Ver en BC") : null,
         of.oferta_bc_no && puedeBC && envios != null ? (pedidoDe(of.oferta_bc_no)
           ? h(Chip, { c: "verde" }, "Pedido BC " + (pedidoDe(of.oferta_bc_no).documento_no || ""))
           : h("button", { "data-ventas-pedido-bc": "1", disabled: !!enviando, onClick: () => pasarAPedido(of), style: { ...btn(T), padding: "3px 10px", fontSize: "12px", opacity: enviando ? 0.6 : 1 } }, enviando === of.id ? "Pasando…" : "Pasar a pedido en BC")) : null,
@@ -3964,7 +4012,12 @@
           h("span", { style: { color: T.inkSoft } }, fFechaHora(x.created_at)),
           h("b", null, (x.accion === "pedido" ? "Pedido" : x.accion === "oferta" ? "Oferta" : x.accion) + (x.documento_no ? " " + x.documento_no : "")),
           h("span", { style: { color: T.inkSoft } }, [x.entorno, x.empresa ? empCorta(x.empresa) : null, corto(x.created_by)].filter(Boolean).join(" · ")),
-          x.error ? h("span", { style: { color: T.danger, flex: "1 1 100%" } }, x.error) : null))) : null);
+          x.ok && x.documento_no && (x.accion === "oferta" || x.accion === "pedido") ? h("button", { type: "button", onClick: () => setVerDoc({ numero: x.documento_no, empresa: x.empresa, tipo: x.accion }), style: { ...btn(T), padding: "1px 8px", fontSize: "12px" } }, "Ver") : null,
+          x.error ? h("span", { style: { color: T.danger, flex: "1 1 100%" } }, x.error) : null))) : null,
+      envios != null ? h("form", { "data-ventas-ver-num-bc": "1", onSubmit: (e) => { e.preventDefault(); if (numVer.trim()) setVerDoc({ numero: numVer.trim(), tipo: "oferta" }); }, style: { display: "flex", gap: "8px", alignItems: "center", marginTop: "10px", fontSize: "12.5px", color: T.inkSoft, flexWrap: "wrap" } },
+        "Ver una oferta de BC (entorno de pruebas) por su nº:",
+        h("input", { value: numVer, onChange: (e) => setNumVer(e.target.value), placeholder: "nº oferta", style: { ...inp(T), width: "140px", padding: "4px 8px" } }),
+        h("button", { type: "submit", style: { ...btn(T), padding: "3px 10px", fontSize: "12px" } }, "Ver")) : null);
   }
 
   function BloqueHistorial({ ctx, hist }) {

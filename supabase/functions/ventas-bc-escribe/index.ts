@@ -11,6 +11,8 @@
 //   {"accion":"oferta","oportunidad_id","vehiculo_bc_no","precio_con_iva","condiciones"?}
 //        crea en BC una oferta de venta al cliente de BC de la ficha, con «Nº documento externo» = CRM-<nº oportunidad>
 //        (así la reconoce la copia diaria, script 39) y una línea con la autocaravana. Si falla la línea, la borra.
+//   {"accion":"leer","numero","tipo"?:"oferta"|"pedido","empresa"?}   SOLO LECTURA: cabecera y TODAS las líneas de una
+//        oferta (o pedido) de BC, con todos los campos que da la API; si no se dice la empresa, se busca en todas.
 //   {"accion":"pedido","oportunidad_id","oferta_bc_no","empresa"?,"oferta_id"?}
 //        pasa a pedido una oferta de BC (acción makeOrder de BC; la oferta desaparece y queda el pedido).
 // Quién puede: administrador, gestor del CRM o el comercial responsable de la oportunidad.
@@ -89,12 +91,31 @@ Deno.serve(async (req) => {
 
     const c = await req.json().catch(() => ({}));
     const accion = String(c?.accion || "");
-    if (!["probar", "oferta", "pedido"].includes(accion)) return resp({ ok: false, error: "Acción no válida" }, 400);
+    if (!["probar", "leer", "oferta", "pedido"].includes(accion)) return resp({ ok: false, error: "Acción no válida" }, 400);
     if (accion === "probar" && !jefe) return resp({ ok: false, error: "Solo administrador o gestor" }, 403);
     const ent = entorno();
     const api = `https://api.businesscentral.dynamics.com/v2.0/${env("VENTAS_BC_TENANT_ID")}/${encodeURIComponent(ent)}/api/v2.0`;
     const empresas = (Deno.env.get("VENTAS_BC_EMPRESAS") ?? Deno.env.get("VENTAS_BC_EMPRESA") ?? "").split(";").map((x) => x.trim()).filter(Boolean);
     reg = { accion, entorno: ent, created_by: email };
+
+    if (accion === "leer") {
+      reg = null;   // solo lectura: no se registra
+      const num = String(c.numero || "").trim();
+      if (!num) throw new Fallo("Falta el nº de la oferta");
+      const ruta = c.tipo === "pedido" ? "salesOrders" : "salesQuotes", lineas = c.tipo === "pedido" ? "salesOrderLines" : "salesQuoteLines";
+      const tk = await token();
+      const cias = ((await bc(tk, "GET", `${api}/companies`))?.value ?? [])
+        .filter((x: any) => c.empresa ? x.name === c.empresa : empresas.length ? empresas.includes(x.name) : true);
+      for (const cia of cias) {
+        const doc = (await bc(tk, "GET", `${api}/companies(${cia.id})/${ruta}?$filter=number eq '${lit(num)}'&$expand=${lineas}`))?.value?.[0];
+        if (doc) {
+          const { [lineas]: ls, ...cab } = doc;
+          (ls ?? []).sort((a: any, b: any) => Number(a.sequence ?? 0) - Number(b.sequence ?? 0));
+          return resp({ ok: true, entorno: ent, empresa: cia.name, tipo: c.tipo === "pedido" ? "pedido" : "oferta", cabecera: cab, lineas: ls ?? [] });
+        }
+      }
+      throw new Fallo(`No encuentro la ${c.tipo === "pedido" ? "orden" : "oferta"} ${num} en el entorno ${ent}${c.empresa ? " (" + c.empresa + ")" : ""}`);
+    }
 
     if (accion === "probar") {
       const tk = await token();
