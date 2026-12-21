@@ -3853,6 +3853,53 @@
         if (otros.length) { try { setNomCli(Object.fromEntries((await q(sb().from("ventas_bc_cliente_unico").select("no,nombre").in("no", otros))).map((c) => [c.no, c.nombre]))); } catch (e) { setNomCli({}); } }
       } catch (e) { setDocs([]); }
     })(); }, [clienteBC, vehsOp.join("|")]);
+    // Escritura en BC (regla 4, Jose 21/12/2026): Edge Function ventas-bc-escribe, de momento contra el entorno de
+    // PRUEBAS de BC. Cada envío queda en ventas_bc_envio (script 57). Puede enviar el responsable, un gestor o el admin.
+    const puedeBC = !!clienteBC && (ctx.rol === "admin" || ctx.gestor || String(o.responsable_email || "").toLowerCase() === String(ctx.yo || "").toLowerCase());
+    const [envios, setEnvios] = useState(null);   // null = cargando o sin script 57
+    const [okBC, setOkBC] = useState("");
+    const [enviando, setEnviando] = useState("");
+    async function cargarEnvios() {
+      try { setEnvios(await q(sb().from("ventas_bc_envio").select("id,accion,entorno,empresa,documento_tipo,documento_no,ok,error,created_by,created_at,peticion").eq("oportunidad_id", o.id).order("created_at", { ascending: false }).limit(30))); }
+      catch (e) { setEnvios(null); }
+    }
+    useEffect(() => { cargarEnvios(); }, [o.id]);
+    async function enviarBC(cuerpo) {
+      const { data, error } = await sb().functions.invoke("ventas-bc-escribe", { body: cuerpo });
+      if (error) throw new Error(/404|not found|Failed to send/i.test(String(error.message)) ? "Falta desplegar la función «ventas-bc-escribe» en Supabase (Edge Functions)." : errTxt(error));
+      if (!data || !data.ok) throw new Error((data && data.error) || "BC no contestó");
+      return data;
+    }
+    // Crea la oferta en BC y la registra aquí con su nº de BC (importe = el total que calcula BC)
+    async function crearEnBC() {
+      setErr(""); setOkBC("");
+      if (!f.vehiculo_bc_no) return setErr("Elige el vehículo concreto: la oferta es siempre sobre un vehículo concreto.");
+      const precio = Number(String(f.importe).replace(",", "."));
+      if (!(precio > 0)) return setErr("Pon el importe con IVA: es el precio que irá en la oferta de BC.");
+      if (!window.confirm("¿Crear la oferta en BC (entorno de pruebas) para el cliente " + clienteBC + ", vehículo " + f.vehiculo_bc_no + ", " + eurT(precio) + " IVA incl.?")) return;
+      setEnviando("oferta");
+      try {
+        const r = await enviarBC({ accion: "oferta", oportunidad_id: o.id, vehiculo_bc_no: f.vehiculo_bc_no, precio_con_iva: precio, condiciones: f.condiciones });
+        const importe = r.total_con_iva != null ? Number(r.total_con_iva) : precio;
+        await q(sb().from("ventas_oferta").insert({ oportunidad_id: o.id, fecha: f.fecha || hoyISO(), vehiculo_bc_no: f.vehiculo_bc_no, marca: "-", modelo: "-", presupuesto_bc: r.numero, oferta_bc_no: r.numero, importe, condiciones: vacio(f.condiciones.trim()), estado: f.estado }));
+        setOkBC("Oferta " + r.numero + " creada en BC (" + r.entorno + ", " + empCorta(r.empresa) + "): " + eurT(importe) + " IVA incl." + (Math.abs(importe - precio) > 1 ? " Ojo: BC calcula " + eurT(importe) + " y tú pusiste " + eurT(precio) + "." : ""));
+        setF(null); cargarEnvios(); onHecho();
+      } catch (e) { setErr(errTxt(e)); cargarEnvios(); }
+      setEnviando("");
+    }
+    async function pasarAPedido(of) {
+      setErr(""); setOkBC("");
+      if (!window.confirm("¿Pasar a pedido en BC (entorno de pruebas) la oferta " + of.oferta_bc_no + "? En BC la oferta desaparece y queda el pedido.")) return;
+      setEnviando(of.id);
+      try {
+        const r = await enviarBC({ accion: "pedido", oportunidad_id: o.id, oferta_bc_no: of.oferta_bc_no, oferta_id: of.id });
+        await q(sb().from("ventas_oferta").update({ estado: "aceptada" }).eq("id", of.id));
+        setOkBC("Pedido " + (r.pedido || "(sin nº)") + " creado en BC (" + r.entorno + ") desde la oferta " + of.oferta_bc_no + ". La oferta queda como aceptada.");
+        cargarEnvios(); onHecho();
+      } catch (e) { setErr(errTxt(e)); cargarEnvios(); }
+      setEnviando("");
+    }
+    const pedidoDe = (no) => (envios || []).find((x) => x.accion === "pedido" && x.ok && x.peticion && x.peticion.oferta === no);
     const peso = (x) => (String(x.oportunidad_numero) === String(o.numero) ? 2 : 0) + (o.vehiculo_bc_no && x.vehiculo_bc_no === o.vehiculo_bc_no ? 1 : 0);
     const docsOrd = [...(docs || [])].sort((a, b) => peso(b) - peso(a));
     const desdeBC = (dc) => setF({ ...vacia, fecha: dc.fecha || hoyISO(), vehiculo_bc_no: dc.vehiculo_bc_no || vacia.vehiculo_bc_no, presupuesto_bc: dc.numero, importe: dc.importe_con_iva != null ? String(dc.importe_con_iva) : "" });
@@ -3871,6 +3918,7 @@
     }
     return h("div", null,
       h(Aviso, { T, tipo: "error" }, err),
+      okBC ? h("div", { style: { marginBottom: "10px" } }, h(Aviso, { T, tipo: "ok" }, okBC)) : null,
       f ? h("div", { style: { ...caja(T), background: T.bgAlt, marginBottom: "12px", display: "flex", flexDirection: "column", gap: "10px" } },
         h(Grid, { min: 160 },
           h(Field, { T, label: "Fecha" }, h(Txt, { T, type: "date", value: f.fecha, onChange: set("fecha") })),
@@ -3880,7 +3928,9 @@
           h(Field, { T, label: "Importe, IVA incl. (€)" }, h(Txt, { T, type: "number", value: f.importe, onChange: set("importe") })),
           h(Field, { T, label: "Condiciones", span: 2 }, h(Txt, { T, rows: 2, value: f.condiciones, onChange: set("condiciones") }))),
         h("div", { style: { fontSize: "12px", color: T.inkFaint } }, "Importe con IVA incluido. El nº de presupuesto BC se puede elegir de las ofertas abiertas del cliente en BC (abajo) o escribir a mano."),
-        h("div", { style: { display: "flex", gap: "8px", justifyContent: "flex-end" } }, h("button", { onClick: () => setF(null), style: btn(T) }, "Cancelar"), h("button", { onClick: guardar, style: btn(T, "p") }, "Guardar oferta")))
+        h("div", { style: { display: "flex", gap: "8px", justifyContent: "flex-end" } }, h("button", { onClick: () => setF(null), style: btn(T) }, "Cancelar"),
+          puedeBC && envios != null ? h("button", { "data-ventas-crear-bc": "1", disabled: !!enviando, onClick: crearEnBC, title: "Crea la oferta en Business Central (entorno de pruebas) y la guarda aquí con su nº de BC", style: { ...btn(T), opacity: enviando ? 0.6 : 1 } }, enviando === "oferta" ? "Creando en BC…" : "Crear en BC (pruebas) y guardar") : null,
+          h("button", { onClick: guardar, style: btn(T, "p") }, "Guardar oferta")))
         : o._ficha && o._ficha.bc_no ? h("button", { onClick: () => setF(vacia), style: { ...btn(T, "p"), marginBottom: "12px" } }, "+ Nueva oferta")
           : h("div", { "data-ventas-oferta-sin-bc": "1", style: { fontSize: "12.5px", color: T.warn, fontWeight: 600, marginBottom: "12px" } }, "Para registrar una oferta, vincula antes la ficha con un cliente de BC (bloque Cliente)."),
       clienteBC || vehsOp.length ? h("div", { "data-ventas-docs-bc": "1", style: { ...caja(T), background: T.bgAlt, marginBottom: "12px", padding: "8px 12px" } },
@@ -3901,8 +3951,19 @@
         h("div", { style: { flex: 1, minWidth: "180px" } }, h("b", null, of.marca + " " + of.modelo), of.vehiculo_bc_no ? " · " + of.vehiculo_bc_no : "", of.estado_vehiculo_id ? " · " + cat.nom(of.estado_vehiculo_id) : "", of.presupuesto_bc ? " · Presup. " + of.presupuesto_bc : "",
           of.condiciones ? h("div", { style: { color: T.inkSoft, fontSize: "12px" } }, of.condiciones) : null),
         h("div", { style: { fontWeight: 700 } }, eurT(of.importe)),
+        of.oferta_bc_no && puedeBC && envios != null ? (pedidoDe(of.oferta_bc_no)
+          ? h(Chip, { c: "verde" }, "Pedido BC " + (pedidoDe(of.oferta_bc_no).documento_no || ""))
+          : h("button", { "data-ventas-pedido-bc": "1", disabled: !!enviando, onClick: () => pasarAPedido(of), style: { ...btn(T), padding: "3px 10px", fontSize: "12px", opacity: enviando ? 0.6 : 1 } }, enviando === of.id ? "Pasando…" : "Pasar a pedido en BC")) : null,
         h("div", { style: { width: "140px" } }, h(Sel, { T, vacioTxt: false, value: of.estado, onChange: (v) => cambiarEstado(of, v), options: ESTADOS_OFERTA }))))
-        : h("div", { style: { color: T.inkFaint, fontSize: "13px" } }, "Sin ofertas. Una oferta no es una fase: no cambia la fase de la oportunidad."));
+        : h("div", { style: { color: T.inkFaint, fontSize: "13px" } }, "Sin ofertas. Una oferta no es una fase: no cambia la fase de la oportunidad."),
+      envios && envios.length ? h("div", { "data-ventas-envios-bc": "1", style: { ...caja(T), background: T.bgAlt, marginTop: "12px", padding: "8px 12px" } },
+        h("div", { style: { fontSize: "11px", fontWeight: 800, color: T.inkSoft, textTransform: "uppercase", marginBottom: "4px" } }, "Enviado a BC desde el CRM"),
+        envios.map((x) => h("div", { key: x.id, style: { display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center", fontSize: "12.5px", padding: "3px 0" } },
+          h(Chip, { c: x.ok ? "verde" : "rojo" }, x.ok ? "OK" : "Error"),
+          h("span", { style: { color: T.inkSoft } }, fFechaHora(x.created_at)),
+          h("b", null, (x.accion === "pedido" ? "Pedido" : x.accion === "oferta" ? "Oferta" : x.accion) + (x.documento_no ? " " + x.documento_no : "")),
+          h("span", { style: { color: T.inkSoft } }, [x.entorno, x.empresa ? empCorta(x.empresa) : null, corto(x.created_by)].filter(Boolean).join(" · ")),
+          x.error ? h("span", { style: { color: T.danger, flex: "1 1 100%" } }, x.error) : null))) : null);
   }
 
   function BloqueHistorial({ ctx, hist }) {
