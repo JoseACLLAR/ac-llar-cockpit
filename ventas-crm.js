@@ -2021,7 +2021,8 @@
         usos.map((u) => h("div", { key: u.oportunidad_id, onClick: () => onAbrir(u.oportunidad_id), style: { cursor: "pointer", fontSize: "12.5px", padding: "2px 0" } },
           h("b", null, "#" + u.numero), " · " + corto(u.responsable_email) + " · " + u.fase_nombre)))));
     }
-    return h("section", { "data-ventas-stock-bloque": "1", style: { ...caja(T), padding: 0, overflow: "hidden", marginBottom: "10px" } },
+    // Sin overflow oculto: si no, la fila de títulos no puede quedarse fija al bajar (Jose 21/12/2026)
+    return h("section", { "data-ventas-stock-bloque": "1", style: { ...caja(T), padding: 0, marginBottom: "10px" } },
       verVeh ? h(VehiculoDetalle, { ctx, s: verVeh, onClose: () => setVerVeh(null), onNueva }) : null,
       h("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px", padding: "12px 16px" } },
         h("button", { onClick: () => setAbierto(!abierto), "aria-expanded": abierto, style: { display: "flex", alignItems: "center", gap: "8px", background: "transparent", border: "none", cursor: "pointer", fontFamily: "inherit", padding: 0 } },
@@ -2037,8 +2038,9 @@
           pill(!fTipo, "Todos", () => setFTipo("")), tipos.map((t) => h(React.Fragment, { key: t }, pill(fTipo === t, t, () => setFTipo(t))))) : null),
       abierto ? h("div", null,
         // Una sola cabecera de columnas; cada grupo de prioridad es una sección como en la Agenda (rediseño parte 4)
-        lista.length ? h("table", { style: { width: "100%", borderCollapse: "collapse", fontSize: "12.5px", tableLayout: "fixed", borderTop: `1px solid ${R.borde}` } }, colg,
-          h("thead", null, h("tr", null, th(ctx.st.stock.some((x) => x._grado) ? "Prioridad" : "Nivel"), th("Vehículo"), th("Código"), th("Tipo"), th(h("span", { title: "Alquiler: precio del mes actual para particular (cuadro de precios). Nuevos y ocasión: " + NOTA_PVP + "." }, "Precio IVA incl. ⓘ"), 1), th("Motivo"), th("Fecha clave"), th("Días", 1), th("Intereses Cetelem", 1), th("Oport.", 1), th("")))) : null,
+        // Fila de títulos fija arriba al bajar por la página (Jose 21/12/2026: «bloquea esa fila»)
+        lista.length ? h("div", { "data-ventas-stock-cabecera": "1", style: { position: "sticky", top: 0, zIndex: 3, background: R.fila, boxShadow: "0 2px 6px rgba(30,30,30,.06)" } }, h("table", { style: { width: "100%", borderCollapse: "collapse", fontSize: "12.5px", tableLayout: "fixed", borderTop: `1px solid ${R.borde}` } }, colg,
+          h("thead", null, h("tr", null, th(ctx.st.stock.some((x) => x._grado) ? "Prioridad" : "Nivel"), th("Vehículo"), th("Código"), th("Tipo"), th(h("span", { title: "Alquiler: precio del mes actual para particular (cuadro de precios). Nuevos y ocasión: " + NOTA_PVP + "." }, "Precio IVA incl. ⓘ"), 1), th("Motivo"), th("Fecha clave"), th("Días", 1), th("Intereses Cetelem", 1), th("Oport.", 1), th(""))))) : null,
         lista.length ? grupos.map((gr) => h("div", { key: gr.g, "data-ventas-stock-grupo": gr.g },
           h("div", { style: { padding: "12px 16px 6px", fontSize: "11.5px", fontWeight: 800, textTransform: "uppercase", letterSpacing: ".5px", color: gr.niv === 1 || gr.niv === 2 ? R.rojo : gr.niv === 3 ? R.ambarTxt : R.suave, display: "flex", gap: "8px", alignItems: "baseline" } },
             gr.g.split(" · ")[0], h("span", { style: { fontWeight: 600, textTransform: "none", letterSpacing: 0, color: R.suave } }, gr.g.split(" · ").slice(1).join(" · ")), h("span", { style: { color: R.suave } }, gr.n)),
