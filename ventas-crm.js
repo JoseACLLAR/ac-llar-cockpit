@@ -111,13 +111,14 @@
     background: k === "p" ? T.rust : T.surface, color: k === "p" ? (T.onRust || "#fff") : k === "d" ? T.danger : T.ink,
   });
   const inp = (T) => ({ width: "100%", padding: "8px 10px", borderRadius: "8px", border: `1px solid ${T.borderHi}`, background: T.surface, color: T.ink, fontSize: "14px", fontFamily: "inherit", minWidth: 0 });
-  const caja = (T) => ({ background: T.surface, border: `1px solid ${T.border}`, borderRadius: "14px", padding: "16px" });
+  // Estilo común (rediseño parte 4, Jose 21/12/2026): tarjeta blanca de esquinas 16 px como la Agenda y la Ficha
+  const caja = (T) => ({ background: T.surface, border: `1px solid ${esOscuro(T) ? T.border : "#E3E6EA"}`, borderRadius: "16px", padding: "16px 18px" });
 
   const Chip = ({ c, children, title }) => { const k = CH[c] || CH.gris; return h("span", { title, style: { display: "inline-block", padding: "2px 9px", borderRadius: "999px", fontSize: "12px", fontWeight: 700, background: k.bg, border: `1px solid ${k.bd}`, color: k.fg, whiteSpace: "nowrap" } }, children); };
   const Lbl = ({ T, children }) => h("div", { style: { fontSize: "11.5px", fontWeight: 700, color: T.inkSoft, textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: "4px" } }, children);
   const Field = ({ T, label, children, span, req }) => h("label", { style: { display: "block", gridColumn: span ? "span " + span : undefined, minWidth: 0 } }, h(Lbl, { T }, label, req ? h("span", { style: { color: T.danger } }, " *") : null), children);
   const Grid = ({ min, children }) => h("div", { style: { display: "grid", gridTemplateColumns: `repeat(auto-fill, minmax(${min || 170}px, 1fr))`, gap: "12px" } }, children);
-  const Titulo = ({ T, children, extra }) => h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", marginBottom: "12px" } }, h("div", { style: { fontSize: "13px", fontWeight: 800, color: T.ink, textTransform: "uppercase", letterSpacing: "0.08em" } }, children), extra || null);
+  const Titulo = ({ T, children, extra }) => h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", marginBottom: "12px" } }, h("div", { style: { fontSize: "15px", fontWeight: 800, color: esOscuro(T) ? T.ink : MARCA.secundario } }, children), extra || null);
   const Aviso = ({ T, tipo, children }) => children ? h("div", { role: tipo === "error" ? "alert" : "status", style: { padding: "9px 12px", borderRadius: "9px", fontSize: "13px", background: tipo === "error" ? CH.rojo.bg : CH.verde.bg, color: tipo === "error" ? CH.rojo.fg : CH.verde.fg, border: `1px solid ${tipo === "error" ? CH.rojo.bd : CH.verde.bd}` } }, children) : null;
 
   // Campos de importe (Jose 20/12/2026): se ven con punto de miles y 2 decimales; al escribir valen «64.520,50», «64520,5»
@@ -1980,16 +1981,17 @@
     if (!ctx.st) return null;
     const tipos = [...new Set(ctx.st.stock.map((s) => s.tipo).filter(Boolean))];
     const lista = ctx.st.stock.filter((s) => (!fNivel || String(s.nivel || 0) === fNivel) && (!fTipo || s.tipo === fTipo));
-    const pill = (on, txt, onClick) => h("button", { type: "button", onClick, "aria-pressed": on, style: { cursor: "pointer", padding: "2px 10px", borderRadius: "999px", fontSize: "12px", fontFamily: "inherit", border: `1px solid ${on ? MARCA.principal : T.borderHi}`, background: on ? MARCA.principal : T.surface, color: on ? MARCA.negro : T.ink } }, txt);
-    const th = (t, r) => h("th", { style: { textAlign: r ? "right" : "left", fontSize: "11px", color: T.inkSoft, fontWeight: 700, padding: "4px 6px", borderBottom: `1px solid ${T.border}`, position: "sticky", top: 0, background: T.surface, zIndex: 1 } }, t);
-    const td = (c, st) => h("td", { style: { padding: "3px 6px", borderBottom: `1px solid ${T.border}`, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", ...st } }, c);
+    const pill = (on, txt, onClick) => h("button", { type: "button", onClick, "aria-pressed": on, style: { cursor: "pointer", padding: "4px 12px", borderRadius: "999px", fontSize: "12.5px", fontFamily: "inherit", border: `1px solid ${on ? MARCA.secundario : "#CBD2D9"}`, background: on ? MARCA.secundario : "#FFFFFF", color: on ? "#FFFFFF" : MARCA.negro } }, txt);
+    const th = (t, r) => h("th", { style: { textAlign: r ? "right" : "left", fontSize: "11px", color: R.suave, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".4px", padding: "8px 8px", borderBottom: `1px solid ${R.borde}`, background: R.fila } }, t);
+    const td = (c, st) => h("td", { style: { padding: "7px 8px", borderBottom: `1px solid ${R.linea}`, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", ...st } }, c);
     // Un bloque por grupo de prioridad (nivel): se ven 10 vehículos y el resto con scroll dentro del grupo
+    const colg = h("colgroup", null, ["88px", "230px", "136px", "130px", "100px", null, "160px", "64px", "96px", "60px", "124px"].map((w, i) => h("col", { key: i, style: w ? { width: w } : null })));
     const grupos = [];
     let filas = null;
     for (const s of lista) {
       const g = s._grado ? GRADO[s.nivel || 0] + " · " + GRADO_DESC[s.nivel || 0]
         : s.nivel ? "Nivel " + s.nivel + (s.nivel === 1 ? " · pagados" : s.nivel === 2 ? " · generando coste" : " · aún sin coste") : "Sin nivel · revisar";
-      if (!grupos.length || grupos[grupos.length - 1].g !== g) { filas = []; grupos.push({ g, filas, n: 0 }); }
+      if (!grupos.length || grupos[grupos.length - 1].g !== g) { filas = []; grupos.push({ g, filas, n: 0, niv: s._grado ? s.nivel || 0 : null }); }
       grupos[grupos.length - 1].n++;
       const dias = s.fecha_clave ? diasEntre(s.fecha_clave, hoyISO()) : null;
       const cuentaAtras = s.nivel === 2 && s.grupo === 2 && s.dias_para_pagar != null;
@@ -2002,7 +2004,7 @@
           : /costa\s*blanca/i.test(s.empresa || "") ? h("span", { title: "Empresa de BC: " + s.empresa }, codVeh(s), " ", h(Chip, { c: "gris" }, "CB")) : codVeh(s), { color: T.inkSoft }),
         td(s.alq ? h("span", null, s.tipo || "—", " ", chipMesAlquiler(s.alq.n, { mes_objetivo: s.alq.mes_objetivo, mes_maximo: s.alq.mes_maximo }))
           : s.venc ? h("span", null, s.tipo || "—", " ", s._grado ? null : chipSemaforo(s.venc), s.prio && s.prio.activo ? h("span", { "data-ventas-vender-primero": s.no, title: "Simulación: comisión " + eur2(s.prio.total) + " al PVP (ordinaria " + eur2(s.prio.a) + ")" }, " ", h(Chip, { c: "verde" }, "★ Vender primero")) : null) : (s.tipo || "—")),
-        (() => { const pl = precioLista(s); return h("td", { title: pl ? pl.txt : "", style: { padding: "3px 6px", borderBottom: `1px solid ${T.border}`, whiteSpace: "nowrap", textAlign: "right", fontVariantNumeric: "tabular-nums" } }, pl ? eurT(pl.precio) : "—"); })(),
+        (() => { const pl = precioLista(s); return h("td", { title: pl ? pl.txt : "", style: { padding: "7px 8px", borderBottom: `1px solid ${R.linea}`, whiteSpace: "nowrap", textAlign: "right", fontVariantNumeric: "tabular-nums" } }, pl ? eurT(pl.precio) : "—"); })(),
         td(s.motivo, { color: T.inkSoft, maxWidth: "240px", overflow: "hidden", textOverflow: "ellipsis" }),
         td(atrasPago ? "pago definitivo " + fFecha(s.pago_vigente) : s._grado ? (String(s.tipo || "").toLowerCase() === "alquiler" ? "entrada HQ " : "desde ") + fFecha(s.fecha_clave)
           : s.nivel === 1 ? "en stock " + fFecha(s.fecha_clave) : cuentaAtras ? "pagar antes del " + fFecha(s.fecha_limite_pago) : fFecha(s.fecha_clave)),
@@ -2021,10 +2023,10 @@
     }
     return h("section", { "data-ventas-stock-bloque": "1", style: { ...caja(T), padding: 0, overflow: "hidden", marginBottom: "10px" } },
       verVeh ? h(VehiculoDetalle, { ctx, s: verVeh, onClose: () => setVerVeh(null), onNueva }) : null,
-      h("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px", padding: "6px 10px" } },
+      h("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px", padding: "12px 16px" } },
         h("button", { onClick: () => setAbierto(!abierto), "aria-expanded": abierto, style: { display: "flex", alignItems: "center", gap: "8px", background: "transparent", border: "none", cursor: "pointer", fontFamily: "inherit", padding: 0 } },
           h("span", { style: { color: T.inkSoft, width: "10px", fontSize: "11px" } }, abierto ? "▾" : "▸"),
-          h("span", { style: { fontWeight: 800, color: T.ink, fontSize: "13px" } }, "Stock a vender"),
+          h("span", { style: { fontWeight: 800, color: MARCA.secundario, fontSize: "15px" } }, "Stock a vender"),
           h(Chip, { c: "gris" }, String(ctx.st.stock.length))),
         h(SyncBC, { ctx }),
         abierto ? h(React.Fragment, null,
@@ -2034,13 +2036,15 @@
           h("span", { style: { fontSize: "12px", color: T.inkSoft, marginLeft: "8px" } }, "Tipo"),
           pill(!fTipo, "Todos", () => setFTipo("")), tipos.map((t) => h(React.Fragment, { key: t }, pill(fTipo === t, t, () => setFTipo(t))))) : null),
       abierto ? h("div", null,
+        // Una sola cabecera de columnas; cada grupo de prioridad es una sección como en la Agenda (rediseño parte 4)
+        lista.length ? h("table", { style: { width: "100%", borderCollapse: "collapse", fontSize: "12.5px", tableLayout: "fixed", borderTop: `1px solid ${R.borde}` } }, colg,
+          h("thead", null, h("tr", null, th(ctx.st.stock.some((x) => x._grado) ? "Prioridad" : "Nivel"), th("Vehículo"), th("Código"), th("Tipo"), th(h("span", { title: "Alquiler: precio del mes actual para particular (cuadro de precios). Nuevos y ocasión: " + NOTA_PVP + "." }, "Precio IVA incl. ⓘ"), 1), th("Motivo"), th("Fecha clave"), th("Días", 1), th("Intereses Cetelem", 1), th("Oport.", 1), th("")))) : null,
         lista.length ? grupos.map((gr) => h("div", { key: gr.g, "data-ventas-stock-grupo": gr.g },
-          h("div", { style: { padding: "4px 10px", fontSize: "11px", fontWeight: 800, color: T.inkSoft, background: T.bgAlt, borderTop: `1px solid ${T.border}` } }, gr.g + " (" + gr.n + ")"),
-          // ~10 filas a la vista (cabecera + 10 × 24 px); si hay más, scroll dentro del grupo
-          h("div", { "data-ventas-stock-scroll": "1", style: { maxHeight: "272px", overflowY: "auto" } },
-            h("table", { style: { width: "100%", borderCollapse: "collapse", fontSize: "12.5px", tableLayout: "fixed" } },
-              h("colgroup", null, ["56px", "230px", "136px", "72px", "92px", null, "170px", "92px", "104px", "52px", "116px"].map((w, i) => h("col", { key: i, style: w ? { width: w } : null }))),
-              h("thead", null, h("tr", null, th(ctx.st.stock.some((x) => x._grado) ? "Prioridad" : "Nivel"), th("Vehículo"), th("Código"), th("Tipo"), th(h("span", { title: "Alquiler: precio del mes actual para particular (cuadro de precios). Nuevos y ocasión: " + NOTA_PVP + "." }, "Precio IVA incl. ⓘ"), 1), th("Motivo"), th("Fecha clave"), th("Días", 1), th("Intereses Cetelem", 1), th("Oport.", 1), th(""))),
+          h("div", { style: { padding: "12px 16px 6px", fontSize: "11.5px", fontWeight: 800, textTransform: "uppercase", letterSpacing: ".5px", color: gr.niv === 1 || gr.niv === 2 ? R.rojo : gr.niv === 3 ? R.ambarTxt : R.suave, display: "flex", gap: "8px", alignItems: "baseline" } },
+            gr.g.split(" · ")[0], h("span", { style: { fontWeight: 600, textTransform: "none", letterSpacing: 0, color: R.suave } }, gr.g.split(" · ").slice(1).join(" · ")), h("span", { style: { color: R.suave } }, gr.n)),
+          // ~10 filas a la vista; si hay más, scroll dentro del grupo
+          h("div", { "data-ventas-stock-scroll": "1", style: { maxHeight: "352px", overflowY: "auto" } },
+            h("table", { style: { width: "100%", borderCollapse: "collapse", fontSize: "12.5px", tableLayout: "fixed" } }, colg,
               h("tbody", null, gr.filas)))))
           : h("div", { style: { padding: "0 10px 8px 28px", color: T.inkFaint, fontSize: "12px" } }, "Ningún vehículo a la venta con estos filtros.")) : null);
   }
@@ -2417,9 +2421,9 @@
           style: { ...inpS(w), ...(bor[key] !== undefined ? { background: CH.ambar.bg, borderColor: CH.ambar.bd, color: "#1E1E1E", fontWeight: 700 } : {}) } })
       : h("span", null, valorOrig === "" ? "—" : valorOrig);
     const th = (t, al) => h("th", { style: { textAlign: al || "left", fontSize: "11.5px", color: T.inkSoft, fontWeight: 700, padding: "4px 8px", borderBottom: `1px solid ${T.border}`, position: "sticky", top: 0, zIndex: 1, background: T.surface, whiteSpace: "nowrap" } }, t);
-    const td = (c, al, st) => h("td", { style: { textAlign: al || "left", padding: "3px 8px", borderBottom: `1px solid ${T.border}`, fontSize: "12.5px", whiteSpace: "nowrap", ...(st || {}) } }, c);
+    const td = (c, al, st) => h("td", { style: { textAlign: al || "left", padding: "6px 8px", borderBottom: `1px solid ${R.linea}`, fontSize: "12.5px", whiteSpace: "nowrap", ...(st || {}) } }, c);
     const bloque = (titulo, ...hijos) => h("section", { style: { ...caja(T), marginBottom: "10px" } },
-      h("div", { style: { fontSize: "11px", fontWeight: 800, color: T.inkSoft, textTransform: "uppercase", marginBottom: "6px" } }, titulo), ...hijos);
+      h("div", { style: { fontSize: "15px", fontWeight: 800, color: esOscuro(T) ? T.ink : MARCA.secundario, marginBottom: "8px" } }, titulo), ...hijos);
     if (err && !par) return h(Aviso, { T, tipo: "error" }, err);
     if (!par) return h("div", { style: { color: T.inkSoft, padding: "20px" } }, "Cargando Dirección…");
     const pIdx = Object.fromEntries(par.map((p) => [p.clave, p]));
