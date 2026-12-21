@@ -166,18 +166,19 @@
     return h("div", { onMouseDown: (e) => { if (e.target === e.currentTarget) onClose(); }, style: { position: "fixed", inset: 0, background: "rgba(15,27,46,.45)", zIndex: 900, display: "flex", justifyContent: "flex-end" } },
       h("div", { role: "dialog", "aria-modal": "true", style: { width: "100%", height: "100%", overflowY: "auto", background: T.bg, padding: "18px 20px 60px", boxShadow: "-10px 0 40px rgba(0,0,0,.2)" } }, children));
   }
-  // Panel lateral derecho de 620 px para alta rápida y actividades (rediseño parte 3, Jose 21/12/2026).
+  // Ventana de alta rápida y actividades (rediseño parte 3, Jose 21/12/2026).
   // No se cierra con un clic fuera (se perdería lo escrito); sí con ✕, Cancelar o Esc.
   function PanelLat({ T, titulo, sub, onClose, children, ancho }) {
     useEffect(() => { const f = (e) => { if (e.key === "Escape") onClose(); }; window.addEventListener("keydown", f); return () => window.removeEventListener("keydown", f); }, []);
-    return h("div", { style: { position: "fixed", inset: 0, background: "rgba(15,27,46,.45)", zIndex: 1000, display: "flex", justifyContent: "flex-end" } },
-      h("div", { role: "dialog", "aria-modal": "true", "aria-label": titulo, "data-ventas-panel-lat": "1", style: { width: "min(" + (ancho || 620) + "px, 100%)", height: "100%", background: "#FFFFFF", display: "flex", flexDirection: "column", boxShadow: "-12px 0 40px rgba(0,0,0,.22)", fontFamily: FMARCA.body, color: MARCA.negro } },
+    // Jose 21/12/2026: centrado, con la página de detrás desenfocada bajo un velo gris corporativo (ni negro ni blanco)
+    return h("div", { style: { position: "fixed", inset: 0, background: "rgba(55,66,74,.38)", backdropFilter: "blur(7px) saturate(.8)", WebkitBackdropFilter: "blur(7px) saturate(.8)", zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center", padding: "3vh 16px" } },
+      h("div", { role: "dialog", "aria-modal": "true", "aria-label": titulo, "data-ventas-panel-lat": "1", style: { width: "min(" + (ancho || 680) + "px, 100%)", maxHeight: "94vh", background: "#FFFFFF", borderRadius: "18px", overflow: "hidden", display: "flex", flexDirection: "column", boxShadow: "0 24px 70px rgba(30,30,30,.28)", fontFamily: FMARCA.body, color: MARCA.negro } },
         h("div", { style: { display: "flex", alignItems: "flex-start", gap: "12px", padding: "16px 20px 12px", borderBottom: "1px solid #E3E6EA" } },
           h("div", { style: { flex: 1, minWidth: 0 } },
             sub ? h("div", { style: { fontSize: "12.5px", color: "#5B6670", marginBottom: "2px" } }, sub) : null,
             h("div", { style: { fontSize: "19px", fontWeight: 800, color: MARCA.secundario } }, titulo)),
           h("button", { type: "button", onClick: onClose, "aria-label": "Cerrar", style: { border: "1px solid #E3E6EA", background: "#FFFFFF", borderRadius: "8px", padding: "4px 10px", cursor: "pointer", fontSize: "14px", color: MARCA.secundario } }, "✕")),
-        h("div", { style: { flex: 1, overflowY: "auto", padding: "16px 20px 0", display: "flex", flexDirection: "column" } }, children)));
+        h("div", { style: { flex: "1 1 auto", minHeight: 0, overflowY: "auto", padding: "16px 20px 0", display: "flex", flexDirection: "column" } }, children)));
   }
   // Subtítulo del panel: «#128 · Nombre · Negociación 50 %»
   const subOp = (cat, o, nombre) => { const fa = cat.fase[o.fase_id] || {}; return ["#" + o.numero, nombre && nombre !== "—" ? nombre : null, (fa.nombre || "") + (fa.probabilidad != null && fa.tipo === "abierta" ? " " + Number(fa.probabilidad) + " %" : "")].filter(Boolean).join(" · "); };
