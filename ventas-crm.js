@@ -3881,7 +3881,8 @@
       try {
         const r = await enviarBC({ accion: "oferta", oportunidad_id: o.id, vehiculo_bc_no: f.vehiculo_bc_no, precio_con_iva: precio, condiciones: f.condiciones });
         const importe = r.total_con_iva != null ? Number(r.total_con_iva) : precio;
-        await q(sb().from("ventas_oferta").insert({ oportunidad_id: o.id, fecha: f.fecha || hoyISO(), vehiculo_bc_no: f.vehiculo_bc_no, marca: "-", modelo: "-", presupuesto_bc: r.numero, oferta_bc_no: r.numero, importe, condiciones: vacio(f.condiciones.trim()), estado: f.estado }));
+        try { await q(sb().from("ventas_oferta").insert({ oportunidad_id: o.id, fecha: f.fecha || hoyISO(), vehiculo_bc_no: f.vehiculo_bc_no, marca: "-", modelo: "-", presupuesto_bc: r.numero, oferta_bc_no: r.numero, importe, condiciones: vacio(f.condiciones.trim()), estado: f.estado })); }
+        catch (e2) { throw new Error("La oferta " + r.numero + " SÍ se creó en BC (" + r.entorno + "), pero no se pudo guardar aquí: " + errTxt(e2) + ". No la crees otra vez: corrige el problema y regístrala con «Guardar oferta» poniendo " + r.numero + " en «Nº presupuesto BC»."); }
         setOkBC("Oferta " + r.numero + " creada en BC (" + r.entorno + ", " + empCorta(r.empresa) + "): " + eurT(importe) + " IVA incl." + (Math.abs(importe - precio) > 1 ? " Ojo: BC calcula " + eurT(importe) + " y tú pusiste " + eurT(precio) + "." : ""));
         setF(null); cargarEnvios(); onHecho();
       } catch (e) { setErr(errTxt(e)); cargarEnvios(); }

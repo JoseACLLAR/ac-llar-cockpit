@@ -1540,8 +1540,13 @@ as $$
 begin
   if tg_table_name = 'ventas_oferta' then
     if new.vehiculo_bc_no is not null and (tg_op = 'INSERT' or old.vehiculo_bc_no is distinct from new.vehiculo_bc_no) then
+      -- Solo si no está ya: el «on conflict do nothing» no basta, porque la regla de antes de insertar salta antes del
+      -- conflicto y, si es el vehículo elegido, daba «elige otro antes de descartarlo» (Jose 21/12/2026).
       insert into public.ventas_oportunidad_vehiculo (oportunidad_id, vehiculo_bc_no)
-      values (new.oportunidad_id, new.vehiculo_bc_no) on conflict do nothing;
+      select new.oportunidad_id, new.vehiculo_bc_no
+       where not exists (select 1 from public.ventas_oportunidad_vehiculo x
+                          where x.oportunidad_id = new.oportunidad_id and x.vehiculo_bc_no = new.vehiculo_bc_no)
+      on conflict do nothing;
     end if;
     return null;
   end if;
@@ -5896,3 +5901,8 @@ drop policy if exists "ventas_bc_envio leer" on public.ventas_bc_envio;
 create policy "ventas_bc_envio leer" on public.ventas_bc_envio for select to authenticated
   using ((select public.mi_rol()) in ('admin','comercial') or (select public.ventas_es_gestor()));
 -- Sin policies de escritura: solo escribe la Edge Function ventas-bc-escribe (service_role).
+
+-- ----------------------------------------------------------------------
+-- 44. ARREGLO: OFERTA DEL VEHÍCULO ELEGIDO (script sandbox 58, 21/12/2026)
+-- ----------------------------------------------------------------------
+-- (cambio aplicado directamente en la sección 13: ventas_vehiculo_al_interes)
