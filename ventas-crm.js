@@ -773,7 +773,7 @@
         vista === "objetivos" || vista === "direccion" ? h("div", { style: { flex: 1 } }) : h("div", { style: { flex: "1 1 200px", minWidth: "160px" } }, h(Txt, { T, value: texto, onChange: setTexto, placeholder: vista === "buscar" ? "Buscar: nombre, teléfono, correo, modelo, nº…" : "Filtrar…" })),
         vista === "objetivos" || vista === "direccion" || vista === "agenda" ? null : filtroSel(filtro.resp, "Responsable: todos", (v) => setFiltro({ ...filtro, resp: v || "" }), [["__yo", "Mías"], ...responsables.map((e) => [e, nomPersona(personas, e)])]),
         vista === "objetivos" || vista === "direccion" || vista === "agenda" ? null : filtroSel(filtro.centro, "Centro: todos", (v) => setFiltro({ ...filtro, centro: v || "" }), cat.ops("centro")),
-        vista === "buscar" ? filtroSel(filtro.fase, "Fase: todas", (v) => setFiltro({ ...filtro, fase: v || "" }), cat.fases.map((f) => [f.id, f.nombre])) : null,
+        vista === "buscar" ? filtroSel(filtro.fase, "Fase: todas", (v) => setFiltro({ ...filtro, fase: v || "" }), cat.fases.filter((f) => f.activo || ops.some((o) => String(o.fase_id) === String(f.id))).map((f) => [f.id, f.nombre])) : null, // solo fases en uso (Jose 21/12/2026)
         h("button", { "data-ventas-nueva": "1", onClick: () => setAlta({}), style: btn(T, "p") }, "+ Nueva oportunidad")),
       err ? h("div", { style: { marginBottom: "10px" } }, h(Aviso, { T, tipo: "error" }, err)) : null,
       // Aviso de filtro activo (Jose 14/12/2026: «se ha perdido la oportunidad»)
