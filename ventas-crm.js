@@ -640,7 +640,7 @@
     const [yo, setYo] = useState("");
     const [rol, setRol] = useState(null);
     const [gestor, setGestor] = useState(false);
-    const [vista, setVista] = useState(() => lsGet("vista", "agenda"));
+    const [vista, setVista] = useState(() => { const v = lsGet("vista", "agenda"); return v === "vendidos" ? "agenda" : v; }); // «Vendidos» quitada (Jose 21/12/2026: ya está en Buscar)
     const [filtro, setFiltro] = useState({ resp: "", centro: "", fase: "" }); // se lee por usuario al entrar (Jose 14/12/2026)
     const [personas, setPersonas] = useState([]);
     const [fijaObj, setFijaObj] = useState(false);
@@ -722,7 +722,7 @@
     return h("div", { style: { fontFamily: F.body, color: T.ink } },
       h("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px", marginBottom: "10px" } },
         h("div", { style: { fontSize: "18px", fontWeight: 800, marginRight: "4px", borderLeft: `4px solid ${MARCA.principal}`, paddingLeft: "8px" } }, "Ventas"),
-        h("div", { role: "tablist", style: { display: "flex", gap: "4px" } }, tabBtn("agenda", "Agenda"), tabBtn("buscar", "Buscar"), tabBtn("stock", "Stock"), tabBtn("vendidos", "Vendidos"), tabBtn("objetivos", "Objetivos"), rol === "admin" || gestor ? tabBtn("direccion", "Dirección") : null),
+        h("div", { role: "tablist", style: { display: "flex", gap: "4px" } }, tabBtn("agenda", "Agenda"), tabBtn("buscar", "Buscar"), tabBtn("stock", "Stock"), tabBtn("objetivos", "Objetivos"), rol === "admin" || gestor ? tabBtn("direccion", "Dirección") : null),
         vista === "objetivos" || vista === "direccion" ? h("div", { style: { flex: 1 } }) : h("div", { style: { flex: "1 1 200px", minWidth: "160px" } }, h(Txt, { T, value: texto, onChange: setTexto, placeholder: vista === "buscar" ? "Buscar: nombre, teléfono, correo, modelo, nº…" : "Filtrar…" })),
         vista === "objetivos" || vista === "direccion" || vista === "agenda" ? null : filtroSel(filtro.resp, "Responsable: todos", (v) => setFiltro({ ...filtro, resp: v || "" }), [["__yo", "Mías"], ...responsables.map((e) => [e, nomPersona(personas, e)])]),
         vista === "objetivos" || vista === "direccion" || vista === "agenda" ? null : filtroSel(filtro.centro, "Centro: todos", (v) => setFiltro({ ...filtro, centro: v || "" }), cat.ops("centro")),
@@ -753,7 +753,6 @@
             h(CerradasTemporada, { ctx, opsFiltro: filtradas, onAbrir: setAbierta }));
         })()
         : vista === "stock" ? h(StockPantalla, { ctx, onAbrir: setAbierta, onNueva: (no) => setAlta({ veh: no }) })
-        : vista === "vendidos" ? h(Vendidos, { ctx, onAbrir: setAbierta })
         : vista === "objetivos" ? h(Objetivos, { ctx, objetivos, onGuardado: recargar })
         : vista === "direccion" && (rol === "admin" || gestor) ? h(Direccion, { ctx })
         : h("section", { style: { ...caja(T), padding: 0, overflow: "hidden" } },
@@ -2174,7 +2173,6 @@
         puede ? h(CetelemCarga, { ctx, onCargado: ctx.recargarStock }) : h("div", { style: { fontSize: "12.5px", color: T.inkSoft } }, "Solo administradores y gestores cargan los extractos.")));
   }
 
-  // Vehículos comprometidos o vendidos: para analizar su proceso de venta
   // ================= pantalla Objetivos (Jose 14/12/2026) =================
   // Nº de compromisos por mes y tipo de vehículo, de toda la empresa (centro y comercial: pendiente de decisión).
   // Ven todos; cambian solo el gerente, el responsable del CRM y admin (ventas_fija_objetivos, script 29).
@@ -2745,31 +2743,6 @@
               (x.valor_anterior == null ? "alta con " + x.valor_nuevo : x.valor_anterior + " → " + x.valor_nuevo))))));
   }
 
-  function Vendidos({ ctx, onAbrir }) {
-    const { T } = ctx;
-    const [lista, setLista] = useState(null);
-    const [err, setErr] = useState("");
-    const [txt, setTxt] = useState("");
-    const [abierto, setAbierto] = useState(null);
-    useEffect(() => { (async () => { try { setLista(await q(sb().from("ventas_vehiculo_vendido").select("*").order("fecha_compromiso", { ascending: false, nullsFirst: false }).limit(2000))); } catch (e) { setErr(errTxt(e)); setLista([]); } })(); }, []);
-    const vis = (lista || []).filter((v) => !txt.trim() || norm([v.no, v.marca, v.modelo, v.tipo, v.bastidor, v.matricula, v.codigo_ac, v.numero, v.responsable_email, v.fecha_compromiso, v.fecha_real_factura].join(" ")).includes(norm(txt.trim())));
-    return h("section", { "data-ventas-vendidos": "1", style: caja(T) },
-      h(Titulo, { T, extra: h("div", { style: { width: "300px" } }, h(Txt, { T, value: txt, onChange: setTxt, placeholder: "Buscar: marca, modelo, bastidor, código, nº, fecha…" })) }, "Vehículos comprometidos y vendidos"),
-      h(Aviso, { T, tipo: "error" }, err),
-      lista == null ? h("div", { style: { color: T.inkSoft } }, "Cargando…") : !vis.length ? h("div", { style: { color: T.inkFaint, fontSize: "13px" } }, "Ninguno.") :
-        h("div", { style: { overflowX: "auto" } }, h("table", { style: { width: "100%", borderCollapse: "collapse", fontSize: "12.5px" } },
-          h("thead", null, h("tr", null, ["Vehículo", "Código", "Fase", "Oportunidad", "Entrada stock", "Señal", "Factura", "Días en stock", "Precio pactado", "Facturado", "Intereses", "Oport. / ofertas"].map((t) => h("th", { key: t, style: { textAlign: "left", fontSize: "11px", color: T.inkSoft, padding: "4px 6px", borderBottom: `1px solid ${T.border}`, position: "sticky", top: 0, zIndex: 1, background: T.surface } }, t)))),
-          h("tbody", null, vis.map((v) => h(React.Fragment, { key: v.oportunidad_id },
-            h("tr", { "data-ventas-vendido": v.no, onClick: () => setAbierto(abierto === v.oportunidad_id ? null : v.oportunidad_id), style: { cursor: "pointer" } },
-              h("td", { style: { padding: "4px 6px", borderTop: `1px solid ${T.border}` } }, h("b", null, [v.marca, v.modelo].filter(Boolean).join(" ")), h("div", { style: { color: T.inkSoft, fontSize: "11.5px" } }, [v.tipo, v.bastidor].filter(Boolean).join(" · "))),
-              ...[codVeh(v), h(Chip, { c: v.fase_tipo === "ganada" ? "fg" : "f7" }, v.fase_nombre), "#" + v.numero + " · " + corto(v.responsable_email), fFecha(v.fecha_stock), fFecha(v.fecha_compromiso), v.factura_bc_no ? facNo(v.factura_bc_no) + " · " + fFecha(v.fecha_real_factura) : "—",
-                v.dias_en_stock == null ? "—" : String(v.dias_en_stock), eurT(v.importe_compromiso), eurT(v.importe_final), Number(v.intereses_cetelem) ? eur2(v.intereses_cetelem) : "—", v.oportunidades_total + " / " + v.ofertas_total]
-                .map((c, i) => h("td", { key: i, style: { padding: "4px 6px", borderTop: `1px solid ${T.border}`, whiteSpace: "nowrap" } }, c))),
-            abierto === v.oportunidad_id ? h("tr", null, h("td", { colSpan: 12, style: { padding: "4px 6px 10px 20px", background: T.bgAlt } },
-              h("div", { style: { fontSize: "11px", fontWeight: 800, color: T.inkSoft, margin: "4px 0" } }, "OPORTUNIDADES EN LAS QUE ESTUVO"),
-              ((ctx.st && ctx.st.usoPor[v.no]) || []).map((u) => h("div", { key: u.oportunidad_id, onClick: () => onAbrir(u.oportunidad_id), style: { cursor: "pointer", fontSize: "12.5px", padding: "2px 0" } },
-                h("b", null, "#" + u.numero), " · " + corto(u.responsable_email) + " · " + u.fase_nombre + " · desde " + fFecha(u.desde) + " · " + (ESTADO_VEH[u.estado] || [u.estado || ""])[0].toLowerCase() + (u.lo_compromete ? " · la que lo compró" : ""))))) : null))))));
-  }
 
   // ================= actividad (seguimiento) =================
   // v4 (Jose 12/12/2026): actividad = fecha, nota obligatoria y tipo opcional, sin valoración.
