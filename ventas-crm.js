@@ -803,7 +803,8 @@
         // «Objetivos» va dentro de Dirección (Jose 21/12/2026: pestaña quitada)
         : vista === "direccion" && (rol === "admin" || gestor) ? h("div", { style: { display: "flex", flexDirection: "column", gap: "18px" } },
           h("div", { "data-ventas-dir-objetivos": "1" }, h(Objetivos, { ctx, objetivos, onGuardado: recargar })),
-          h(Direccion, { ctx }))
+          h(Direccion, { ctx }),
+          h(UsuariosCRM, { ctx }))
         : h("section", { style: { ...caja(T), padding: 0, overflow: "hidden" } },
           h("div", { style: { padding: "6px 10px", fontSize: "12px", color: T.inkSoft } }, filtradas.length + " oportunidades (no se muestran las anuladas)"),
           filtradas.slice(0, 300).map((o) => h(FilaOp, { key: o.id, ctx, o, onAbrir: setAbierta, onActividad: setActDe })),
@@ -2677,6 +2678,95 @@
         ...meses.map((t, i) => h("option", { key: i, value: String(i + 1).padStart(2, "0") }, t))),
       h("select", { "data-ventas-dir-ano": dataKey, value: a, onChange: (e) => onCambio(e.target.value + "-" + m), style: st },
         ...anos.map((x) => h("option", { key: x, value: x }, x))));
+  }
+
+  // ================= usuarios del CRM (Dirección) =================
+  // Jose 21/12/2026: ver a todos con su rol y cargo y darlos de alta o editarlos.
+  // - Rol del cockpit (tabla perfiles, del cockpit): solo lo cambia un admin, con el permiso que ya da el cockpit al admin.
+  // - Cargo del CRM (ventas_gestor, nuestra): jefe de ventas, gerente o responsable del CRM. No se borra: se desactiva.
+  // - Alta de la cuenta y contraseña: fuera del CRM por ahora (Supabase › Authentication; en el cockpit, «Cuentas»).
+  const ROLES_COCKPIT = [["comercial", "Comercial"], ["admin", "Administrador"], ["taller", "Taller"], ["alquiler", "Alquiler"]];
+  const CARGOS = [["jefe_ventas", "Jefe de ventas"], ["gerente", "Gerente"], ["responsable_crm", "Responsable del CRM"]];
+  function UsuariosCRM({ ctx }) {
+    const { T, rol, gestor, yo } = ctx;
+    const esAdmin = rol === "admin";
+    const [perf, setPerf] = useState(null), [gest, setGest] = useState([]), [resp, setResp] = useState([]);
+    const [err, setErr] = useState(""), [msg, setMsg] = useState(""), [ocupado, setOcupado] = useState(false);
+    const [nuevo, setNuevo] = useState({ email: "", nombre: "", rol: "comercial", cargo: "" });
+    async function cargar() {
+      setErr("");
+      const [p, g, r] = await Promise.all([
+        leerSuave(sb().from("perfiles").select("*")),
+        leerSuave(sb().from("ventas_gestor").select("*").order("email")),
+        leerSuave(sb().rpc("ventas_responsables")),
+      ]);
+      setPerf(p || []); setGest(g || []); setResp(r || []);
+    }
+    useEffect(() => { cargar(); }, []);
+    const correos = [...new Set([...(perf || []).map((x) => x.email), ...gest.map((x) => x.email), ...resp.map((x) => x.email)].filter(Boolean).map((e) => String(e).toLowerCase()))].sort();
+    const filas = correos.map((e) => {
+      const p = (perf || []).find((x) => String(x.email).toLowerCase() === e), g = gest.find((x) => x.email === e), r = resp.find((x) => x.email === e);
+      return { email: e, nombre: (g && g.nombre) || (p && p.nombre) || (r && r.nombre) || "", rol: p ? p.rol : null, cargo: g && g.activo ? g.cargo || "jefe_ventas" : null, g };
+    });
+    async function hacer(fn, ok) {
+      setOcupado(true); setErr(""); setMsg("");
+      try { await fn(); setMsg(ok); await cargar(); } catch (e) { setErr(errTxt(e)); } finally { setOcupado(false); }
+    }
+    const ponRol = (email, nuevoRol) => hacer(async () => {
+      const r = await q(sb().from("perfiles").update({ rol: nuevoRol }).eq("email", email).select("email"));
+      if (!r || !r.length) await q(sb().from("perfiles").insert({ email, rol: nuevoRol }));
+    }, email + ": rol del cockpit cambiado a " + lbl(ROLES_COCKPIT, nuevoRol) + ".");
+    const ponCargo = (email, nombre, cargo, g) => hacer(async () => {
+      if (!cargo) { if (g) await q(sb().from("ventas_gestor").update({ activo: false }).eq("email", email)); return; }
+      if (g) await q(sb().from("ventas_gestor").update({ cargo, activo: true, nombre: vacio(nombre) || g.nombre || null }).eq("email", email));
+      else await q(sb().from("ventas_gestor").insert({ email, nombre: vacio(nombre), cargo, activo: true, created_by: yo }));
+    }, email + (cargo ? ": cargo " + lbl(CARGOS, cargo) + "." : ": sin cargo en el CRM."));
+    async function alta() {
+      const email = String(nuevo.email || "").trim().toLowerCase();
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return setErr("Escribe un correo válido.");
+      await hacer(async () => {
+        if (esAdmin) {
+          const r = await q(sb().from("perfiles").update({ rol: nuevo.rol, ...(nuevo.nombre.trim() ? { nombre: nuevo.nombre.trim() } : {}) }).eq("email", email).select("email"));
+          if (!r || !r.length) await q(sb().from("perfiles").insert({ email, rol: nuevo.rol, ...(nuevo.nombre.trim() ? { nombre: nuevo.nombre.trim() } : {}) }));
+        }
+        if (nuevo.cargo && gestor) {
+          const g = gest.find((x) => x.email === email);
+          if (g) await q(sb().from("ventas_gestor").update({ cargo: nuevo.cargo, activo: true, nombre: vacio(nuevo.nombre.trim()) || g.nombre }).eq("email", email));
+          else await q(sb().from("ventas_gestor").insert({ email, nombre: vacio(nuevo.nombre.trim()), cargo: nuevo.cargo, activo: true, created_by: yo }));
+        }
+      }, email + " guardado. Si aún no tiene cuenta para entrar, créala en Authentication (ver abajo).");
+      setNuevo({ email: "", nombre: "", rol: "comercial", cargo: "" });
+    }
+    const th = (t) => h("th", { style: { textAlign: "left", fontSize: "11px", color: R.suave, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".4px", padding: "8px", borderBottom: `1px solid ${R.borde}`, background: R.fila } }, t);
+    const td = (c, st) => h("td", { style: { padding: "7px 8px", borderBottom: `1px solid ${R.linea}`, fontSize: "13px", ...st } }, c);
+    const selS = { ...inp(T), width: "auto", padding: "4px 8px", fontSize: "13px" };
+    return h("section", { "data-ventas-usuarios": "1", style: { ...caja(T), marginBottom: "10px" } },
+      h(Titulo, { T }, "Usuarios del CRM"),
+      h("div", { style: { fontSize: "12.5px", color: R.suave, marginBottom: "10px" } },
+        "Rol del cockpit: comercial (ve todo, edita lo suyo) o administrador (todo)" + (esAdmin ? "; lo cambias tú como administrador." : "; solo lo cambia un administrador.") +
+        " Cargo del CRM: jefe de ventas y gerente llevan rol comercial más el cargo; gerente y responsable del CRM fijan objetivos" + (gestor ? "." : " (lo cambian jefe, gerente o responsable del CRM).")),
+      perf == null ? h("div", { style: { color: T.inkSoft } }, "Cargando…") :
+      h("div", { style: { overflowX: "auto" } }, h("table", { style: { width: "100%", borderCollapse: "collapse" } },
+        h("thead", null, h("tr", null, th("Nombre"), th("Correo"), th("Rol del cockpit"), th("Cargo en el CRM"))),
+        h("tbody", null, filas.map((u) => h("tr", { key: u.email },
+          td(u.nombre || "—", { fontWeight: 700 }),
+          td(u.email, { color: R.suave }),
+          td(esAdmin ? h("select", { disabled: ocupado || u.email === yo, value: u.rol || "", onChange: (e) => e.target.value && ponRol(u.email, e.target.value), style: selS, title: u.email === yo ? "Tu propio rol no se cambia desde aquí" : "" },
+              u.rol ? null : h("option", { value: "" }, "Sin rol"), ROLES_COCKPIT.map(([v, l]) => h("option", { key: v, value: v }, l)))
+            : u.rol ? lbl(ROLES_COCKPIT, u.rol) : "—"),
+          td(gestor ? h("select", { disabled: ocupado, value: u.cargo || "", onChange: (e) => ponCargo(u.email, u.nombre, e.target.value || null, u.g), style: selS },
+              h("option", { value: "" }, "Sin cargo"), CARGOS.map(([v, l]) => h("option", { key: v, value: v }, l)))
+            : u.cargo ? lbl(CARGOS, u.cargo) : "—")))))),
+      esAdmin || gestor ? h("div", { style: { marginTop: "14px", display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "flex-end" } },
+        h("div", { style: { flex: "1 1 220px" } }, h(Lbl, { T }, "Correo"), h(Txt, { T, value: nuevo.email, onChange: (v) => setNuevo({ ...nuevo, email: v }), placeholder: "nombre@ac-llar.com" })),
+        h("div", { style: { flex: "1 1 180px" } }, h(Lbl, { T }, "Nombre"), h(Txt, { T, value: nuevo.nombre, onChange: (v) => setNuevo({ ...nuevo, nombre: v }) })),
+        esAdmin ? h("div", null, h(Lbl, { T }, "Rol"), h("select", { value: nuevo.rol, onChange: (e) => setNuevo({ ...nuevo, rol: e.target.value }), style: { ...selS, padding: "8px" } }, ROLES_COCKPIT.map(([v, l]) => h("option", { key: v, value: v }, l)))) : null,
+        gestor ? h("div", null, h(Lbl, { T }, "Cargo"), h("select", { value: nuevo.cargo, onChange: (e) => setNuevo({ ...nuevo, cargo: e.target.value }), style: { ...selS, padding: "8px" } }, h("option", { value: "" }, "Sin cargo"), CARGOS.map(([v, l]) => h("option", { key: v, value: v }, l)))) : null,
+        h("button", { type: "button", disabled: ocupado, onClick: alta, style: btn(T, "p") }, "Añadir o actualizar")) : null,
+      h("div", { style: { marginTop: "8px" } }, h(Aviso, { T, tipo: "error" }, err), msg ? h(Aviso, { T }, msg) : null),
+      h("div", { style: { marginTop: "12px", fontSize: "12.5px", color: R.suave, background: R.fondo, borderRadius: "10px", padding: "10px 12px" } },
+        h("b", { style: { color: MARCA.secundario } }, "Cuenta para entrar y contraseña: "),
+        "por ahora no se hacen desde el CRM. En el sandbox: Supabase › Authentication › Users (Add user con Auto Confirm para dar de alta; en la fila, «Send password recovery» o cambiar la contraseña). En el cockpit, la ventana «Cuentas» del administrador."));
   }
 
   function Objetivos({ ctx, objetivos, onGuardado }) {
