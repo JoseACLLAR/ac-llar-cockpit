@@ -719,7 +719,16 @@
 
     const verRevisarRef = React.useRef(false); // admin o gestor: lista «Revisar» y errores de la sincronización
     async function recargarStock() {
-      try { setSt(await crono("stock_total", cargarStock(verRevisarRef.current))); setStErr(""); } catch (e) { setStErr("no se pudo leer (" + errTxt(e) + "). ¿Está ejecutado el script 09?"); }
+      let st;
+      try { st = await crono("stock_total", cargarStock(verRevisarRef.current)); setSt(st); setStErr(""); } catch (e) { setStErr("no se pudo leer (" + errTxt(e) + "). ¿Está ejecutado el script 09?"); return; }
+      // «★ Vender primero» (simulación de los nuevos, script 46): llega después sin hacer esperar al stock
+      // (Jose 21/12/2026: tardaba 8,4 s de los 9,5 s de la carga)
+      crono("stock_prioridad_nuevos", leerSuave(sb().rpc("ventas_nuevo_prioridad"))).then((prio) => {
+        if (!prio || !prio.length) return;
+        const por = Object.fromEntries(prio.map((r) => [r.no, r]));
+        setSt((act) => { if (act !== st) return act; const stock = st.stock.map((x) => (por[x.no] ? { ...x, prio: por[x.no] } : x));
+          return { ...st, stock, stockIdx: Object.fromEntries(stock.map((x) => [x.no, x])) }; });
+      });
     }
 
     // Oportunidades, objetivos y stock a la vez. Solo se esperan las dos primeras: el stock (lo más pesado) llega
@@ -1133,12 +1142,11 @@
     ]);
     for (const x of stock) if ("grado" in x) { x._grado = true; x.nivel = x.grado || 0; x.grupo = null; x.motivo = x.grado_motivo; x.fecha_clave = x.grado_fecha; }
     const alqNos = stock.filter(esAlquiler).map((x) => x.no);
-    const [prio, plAlq, rebu] = await Promise.all([
-      crono("stock_prioridad_nuevos", leerSuave(sb().rpc("ventas_nuevo_prioridad"))),                 // script 46 (simulación)
+    // La simulación de prioridad de los nuevos (script 46) tarda varios segundos: se pide aparte, después (recargarStock)
+    const [plAlq, rebu] = await Promise.all([
       alqNos.length ? crono("stock_precio_alquiler", leerSuave(sb().rpc("ventas_precio_lista_alquiler", { p_nos: alqNos }))) : null, // script 43
       crono("stock_rebu", leerSuave(sb().from("ventas_vehiculo_rebu").select("*").limit(2000))),       // script 55
     ]);
-    for (const r of prio || []) { const x = stock.find((y) => y.no === r.no); if (x) x.prio = r; }
     const vencPor = Object.fromEntries((venc || []).map((r) => [r.no, r]));
     for (const x of stock) if (vencPor[x.no]) x.venc = vencPor[x.no];
     const rebuPor = Object.fromEntries((rebu || []).map((r) => [r.no, r]));
