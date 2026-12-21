@@ -1986,8 +1986,7 @@
     const td = (c, st) => h("td", { style: { padding: "7px 8px", borderBottom: `1px solid ${R.linea}`, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", ...st } }, c);
     // Un bloque por grupo de prioridad (nivel): se ven 10 vehículos y el resto con scroll dentro del grupo
     const colg = h("colgroup", null, ["88px", "230px", "136px", "130px", "100px", null, "160px", "64px", "96px", "60px", "124px"].map((w, i) => h("col", { key: i, style: w ? { width: w } : null })));
-    const thF = (t, r) => { const c = th(t, r); return h("th", { style: { ...c.props.style, position: "sticky", top: 0, zIndex: 2 } }, t); };
-    const cabecera = (fija) => { const f = fija ? thF : th;
+    const cabecera = () => { const f = th;
       return h("thead", null, h("tr", null, f(ctx.st.stock.some((x) => x._grado) ? "Prioridad" : "Nivel"), f("Vehículo"), f("Código"), f("Tipo"), f(h("span", { title: "Alquiler: precio del mes actual para particular (cuadro de precios). Nuevos y ocasión: " + NOTA_PVP + "." }, "Precio IVA incl. ⓘ"), 1), f("Motivo"), f("Fecha clave"), f("Días", 1), f("Intereses Cetelem", 1), f("Oport.", 1), f(""))); };
     const grupos = [];
     let filas = null;
@@ -2047,11 +2046,9 @@
         lista.length ? grupos.map((gr) => h("div", { key: gr.g, "data-ventas-stock-grupo": gr.g },
           h("div", { style: { padding: "12px 16px 6px", fontSize: "11.5px", fontWeight: 800, textTransform: "uppercase", letterSpacing: ".5px", color: gr.niv === 1 || gr.niv === 2 ? R.rojo : gr.niv === 3 ? R.ambarTxt : R.suave, display: "flex", gap: "8px", alignItems: "baseline" } },
             gr.g.split(" · ")[0], h("span", { style: { fontWeight: 600, textTransform: "none", letterSpacing: 0, color: R.suave } }, gr.g.split(" · ").slice(1).join(" · ")), h("span", { style: { color: R.suave } }, gr.n)),
-          // ~10 filas a la vista; si hay más, scroll dentro del grupo
-          h("div", { "data-ventas-stock-scroll": "1", style: { maxHeight: "352px", overflowY: "auto" } },
+          // Sin scroll dentro de cada grupo (Jose 21/12/2026): se baja con la página y la fila de títulos de arriba queda fija
+          h("div", { "data-ventas-stock-scroll": "1" },
             h("table", { style: { width: "100%", borderCollapse: "collapse", fontSize: "12.5px", tableLayout: "fixed" } }, colg,
-              // Grupo con más de 10 (scroll propio): los títulos de columna quedan fijos dentro del grupo (Jose 21/12/2026)
-              gr.n > 10 ? cabecera(true) : null,
               h("tbody", null, gr.filas)))))
           : h("div", { style: { padding: "0 10px 8px 28px", color: T.inkFaint, fontSize: "12px" } }, "Ningún vehículo a la venta con estos filtros.")) : null);
   }
