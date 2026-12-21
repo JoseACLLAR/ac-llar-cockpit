@@ -2684,7 +2684,7 @@
   // Jose 21/12/2026: ver a todos con su rol y cargo y darlos de alta o editarlos.
   // - Rol del cockpit (tabla perfiles, del cockpit): solo lo cambia un admin, con el permiso que ya da el cockpit al admin.
   // - Cargo del CRM (ventas_gestor, nuestra): jefe de ventas, gerente o responsable del CRM. No se borra: se desactiva.
-  // - Alta de la cuenta y contraseña: fuera del CRM por ahora (Supabase › Authentication; en el cockpit, «Cuentas»).
+  // - Cuenta para entrar (alta, contraseña, desactivar): Edge Function ventas-usuarios, solo administrador (Jose 21/12/2026).
   const ROLES_COCKPIT = [["comercial", "Comercial"], ["admin", "Administrador"], ["taller", "Taller"], ["alquiler", "Alquiler"]];
   const CARGOS = [["jefe_ventas", "Jefe de ventas"], ["gerente", "Gerente"], ["responsable_crm", "Responsable del CRM"]];
   function UsuariosCRM({ ctx }) {
@@ -2692,9 +2692,18 @@
     const esAdmin = rol === "admin";
     const [perf, setPerf] = useState(null), [gest, setGest] = useState([]), [resp, setResp] = useState([]);
     const [err, setErr] = useState(""), [msg, setMsg] = useState(""), [ocupado, setOcupado] = useState(false);
-    const [nuevo, setNuevo] = useState({ email: "", nombre: "", rol: "comercial", cargo: "" });
+    const [nuevo, setNuevo] = useState({ email: "", nombre: "", rol: "comercial", cargo: "", password: "" });
+    const [cuentas, setCuentas] = useState(null); // cuentas de Auth (solo admin); "x" si la función no está desplegada
+    const [pwDe, setPwDe] = useState(null), [pw, setPw] = useState("");
+    async function fn(body) {
+      const { data, error } = await sb().functions.invoke("ventas-usuarios", { body });
+      if (error) { let m = error.message; try { const j = error.context && (await error.context.json()); if (j && j.error) m = j.error; } catch (e) { /* sin detalle */ } throw new Error(m); }
+      if (data && data.ok === false) throw new Error(data.error || "Error");
+      return data;
+    }
     async function cargar() {
       setErr("");
+      if (esAdmin) { try { setCuentas((await fn({ accion: "listar" })).cuentas || []); } catch (e) { setCuentas("x"); } }
       const [p, g, r] = await Promise.all([
         leerSuave(sb().from("perfiles").select("*")),
         leerSuave(sb().from("ventas_gestor").select("*").order("email")),
@@ -2703,10 +2712,11 @@
       setPerf(p || []); setGest(g || []); setResp(r || []);
     }
     useEffect(() => { cargar(); }, []);
-    const correos = [...new Set([...(perf || []).map((x) => x.email), ...gest.map((x) => x.email), ...resp.map((x) => x.email)].filter(Boolean).map((e) => String(e).toLowerCase()))].sort();
+    const ctas = Array.isArray(cuentas) ? cuentas : [];
+    const correos = [...new Set([...(perf || []).map((x) => x.email), ...gest.map((x) => x.email), ...resp.map((x) => x.email), ...ctas.map((x) => x.email)].filter(Boolean).map((e) => String(e).toLowerCase()))].sort();
     const filas = correos.map((e) => {
       const p = (perf || []).find((x) => String(x.email).toLowerCase() === e), g = gest.find((x) => x.email === e), r = resp.find((x) => x.email === e);
-      return { email: e, nombre: (g && g.nombre) || (p && p.nombre) || (r && r.nombre) || "", rol: p ? p.rol : null, cargo: g && g.activo ? g.cargo || "jefe_ventas" : null, g };
+      return { email: e, nombre: (g && g.nombre) || (p && p.nombre) || (r && r.nombre) || "", rol: p ? p.rol : null, cargo: g && g.activo ? g.cargo || "jefe_ventas" : null, g, cta: ctas.find((x) => x.email === e) || null };
     });
     async function hacer(fn, ok) {
       setOcupado(true); setErr(""); setMsg("");
@@ -2724,7 +2734,10 @@
     async function alta() {
       const email = String(nuevo.email || "").trim().toLowerCase();
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return setErr("Escribe un correo válido.");
+      const conCuenta = esAdmin && Array.isArray(cuentas) && nuevo.password;
+      if (conCuenta && nuevo.password.length < 8) return setErr("La contraseña necesita al menos 8 caracteres.");
       await hacer(async () => {
+        if (conCuenta) await fn({ accion: "crear", email, password: nuevo.password, rol: nuevo.rol, nombre: nuevo.nombre.trim() });
         if (esAdmin) {
           const r = await q(sb().from("perfiles").update({ rol: nuevo.rol, ...(nuevo.nombre.trim() ? { nombre: nuevo.nombre.trim() } : {}) }).eq("email", email).select("email"));
           if (!r || !r.length) await q(sb().from("perfiles").insert({ email, rol: nuevo.rol, ...(nuevo.nombre.trim() ? { nombre: nuevo.nombre.trim() } : {}) }));
@@ -2734,8 +2747,8 @@
           if (g) await q(sb().from("ventas_gestor").update({ cargo: nuevo.cargo, activo: true, nombre: vacio(nuevo.nombre.trim()) || g.nombre }).eq("email", email));
           else await q(sb().from("ventas_gestor").insert({ email, nombre: vacio(nuevo.nombre.trim()), cargo: nuevo.cargo, activo: true, created_by: yo }));
         }
-      }, email + " guardado. Si aún no tiene cuenta para entrar, créala en Authentication (ver abajo).");
-      setNuevo({ email: "", nombre: "", rol: "comercial", cargo: "" });
+      }, conCuenta ? email + ": cuenta creada. Pásale su correo y la contraseña." : email + " guardado." + (ctas.some((x) => x.email === email) ? "" : " Aún no tiene cuenta para entrar: añádela con una contraseña."));
+      setNuevo({ email: "", nombre: "", rol: "comercial", cargo: "", password: "" });
     }
     const th = (t) => h("th", { style: { textAlign: "left", fontSize: "11px", color: R.suave, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".4px", padding: "8px", borderBottom: `1px solid ${R.borde}`, background: R.fila } }, t);
     const td = (c, st) => h("td", { style: { padding: "7px 8px", borderBottom: `1px solid ${R.linea}`, fontSize: "13px", ...st } }, c);
@@ -2747,7 +2760,7 @@
         " Cargo del CRM: jefe de ventas y gerente llevan rol comercial más el cargo; gerente y responsable del CRM fijan objetivos" + (gestor ? "." : " (lo cambian jefe, gerente o responsable del CRM).")),
       perf == null ? h("div", { style: { color: T.inkSoft } }, "Cargando…") :
       h("div", { style: { overflowX: "auto" } }, h("table", { style: { width: "100%", borderCollapse: "collapse" } },
-        h("thead", null, h("tr", null, th("Nombre"), th("Correo"), th("Rol del cockpit"), th("Cargo en el CRM"))),
+        h("thead", null, h("tr", null, th("Nombre"), th("Correo"), th("Rol del cockpit"), th("Cargo en el CRM"), Array.isArray(cuentas) ? th("Cuenta") : null, Array.isArray(cuentas) ? th("") : null)),
         h("tbody", null, filas.map((u) => h("tr", { key: u.email },
           td(u.nombre || "—", { fontWeight: 700 }),
           td(u.email, { color: R.suave }),
@@ -2756,17 +2769,29 @@
             : u.rol ? lbl(ROLES_COCKPIT, u.rol) : "—"),
           td(gestor ? h("select", { disabled: ocupado, value: u.cargo || "", onChange: (e) => ponCargo(u.email, u.nombre, e.target.value || null, u.g), style: selS },
               h("option", { value: "" }, "Sin cargo"), CARGOS.map(([v, l]) => h("option", { key: v, value: v }, l)))
-            : u.cargo ? lbl(CARGOS, u.cargo) : "—")))))),
+            : u.cargo ? lbl(CARGOS, u.cargo) : "—"),
+          Array.isArray(cuentas) ? td(!u.cta ? h("span", { style: { color: R.ambarTxt, fontWeight: 700 } }, "Sin cuenta")
+            : u.cta.desactivada ? h("span", { style: { color: R.rojo, fontWeight: 700 } }, "Desactivada")
+            : h("span", null, "Activa", h("span", { style: { color: R.suave, fontSize: "12px" } }, " · " + (u.cta.ultimo_login ? "último acceso " + fFechaHora(u.cta.ultimo_login) : "nunca ha entrado")))) : null,
+          Array.isArray(cuentas) ? td(u.cta && u.email !== yo ? (pwDe === u.cta.id
+              ? h("span", { style: { display: "inline-flex", gap: "6px" } },
+                h("input", { type: "text", value: pw, onChange: (e) => setPw(e.target.value), placeholder: "Nueva (mín. 8)", autoComplete: "new-password", style: { ...selS, width: "150px" } }),
+                h("button", { type: "button", disabled: ocupado || pw.length < 8, onClick: () => hacer(() => fn({ accion: "password", id: u.cta.id, password: pw }), "Contraseña de " + u.email + " cambiada. Pásasela a esa persona.").then(() => { setPwDe(null); setPw(""); }), style: { ...btn(T, "p"), padding: "4px 10px" } }, "Guardar"),
+                h("button", { type: "button", onClick: () => { setPwDe(null); setPw(""); }, style: { ...btn(T), padding: "4px 10px" } }, "✕"))
+              : h("span", { style: { display: "inline-flex", gap: "6px" } },
+                h("button", { type: "button", disabled: ocupado, onClick: () => { setPwDe(u.cta.id); setPw(""); }, style: { ...btn(T), padding: "4px 10px" } }, "Contraseña"),
+                h("button", { type: "button", disabled: ocupado, onClick: () => hacer(() => fn({ accion: u.cta.desactivada ? "activar" : "desactivar", id: u.cta.id }), u.email + (u.cta.desactivada ? ": puede volver a entrar." : ": ya no puede entrar (no se borra nada).")), style: { ...btn(T, u.cta.desactivada ? null : "d"), padding: "4px 10px" } }, u.cta.desactivada ? "Activar" : "Desactivar"))) : null, { whiteSpace: "nowrap" }) : null))))),
       esAdmin || gestor ? h("div", { style: { marginTop: "14px", display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "flex-end" } },
         h("div", { style: { flex: "1 1 220px" } }, h(Lbl, { T }, "Correo"), h(Txt, { T, value: nuevo.email, onChange: (v) => setNuevo({ ...nuevo, email: v }), placeholder: "nombre@ac-llar.com" })),
         h("div", { style: { flex: "1 1 180px" } }, h(Lbl, { T }, "Nombre"), h(Txt, { T, value: nuevo.nombre, onChange: (v) => setNuevo({ ...nuevo, nombre: v }) })),
         esAdmin ? h("div", null, h(Lbl, { T }, "Rol"), h("select", { value: nuevo.rol, onChange: (e) => setNuevo({ ...nuevo, rol: e.target.value }), style: { ...selS, padding: "8px" } }, ROLES_COCKPIT.map(([v, l]) => h("option", { key: v, value: v }, l)))) : null,
+        esAdmin && Array.isArray(cuentas) ? h("div", { style: { flex: "0 1 170px" } }, h(Lbl, { T }, "Contraseña (cuenta nueva)"), h(Txt, { T, value: nuevo.password, onChange: (v) => setNuevo({ ...nuevo, password: v }), placeholder: "mín. 8; vacía = sin cuenta" })) : null,
         gestor ? h("div", null, h(Lbl, { T }, "Cargo"), h("select", { value: nuevo.cargo, onChange: (e) => setNuevo({ ...nuevo, cargo: e.target.value }), style: { ...selS, padding: "8px" } }, h("option", { value: "" }, "Sin cargo"), CARGOS.map(([v, l]) => h("option", { key: v, value: v }, l)))) : null,
         h("button", { type: "button", disabled: ocupado, onClick: alta, style: btn(T, "p") }, "Añadir o actualizar")) : null,
       h("div", { style: { marginTop: "8px" } }, h(Aviso, { T, tipo: "error" }, err), msg ? h(Aviso, { T }, msg) : null),
-      h("div", { style: { marginTop: "12px", fontSize: "12.5px", color: R.suave, background: R.fondo, borderRadius: "10px", padding: "10px 12px" } },
-        h("b", { style: { color: MARCA.secundario } }, "Cuenta para entrar y contraseña: "),
-        "por ahora no se hacen desde el CRM. En el sandbox: Supabase › Authentication › Users (Add user con Auto Confirm para dar de alta; en la fila, «Send password recovery» o cambiar la contraseña). En el cockpit, la ventana «Cuentas» del administrador."));
+      esAdmin && cuentas === "x" ? h("div", { style: { marginTop: "12px", fontSize: "12.5px", color: R.ambarTxt, background: "#FFF4E6", borderRadius: "10px", padding: "10px 12px" } },
+        h("b", null, "Cuentas para entrar: "), "falta desplegar la función «ventas-usuarios» en Supabase (Edge Functions). Hasta entonces, el alta y las contraseñas se hacen en Supabase › Authentication › Users.") : null,
+      !esAdmin ? h("div", { style: { marginTop: "12px", fontSize: "12.5px", color: R.suave } }, "Las cuentas para entrar (alta, contraseña, desactivar) las gestiona un administrador.") : null);
   }
 
   function Objetivos({ ctx, objetivos, onGuardado }) {
