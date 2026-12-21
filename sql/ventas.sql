@@ -5539,3 +5539,12 @@ select g.*,
   from g;
 revoke all on public.ventas_stock_grado from anon;
 grant select on public.ventas_stock_grado to authenticated;
+
+-- ----------------------------------------------------------------------
+-- 40. USUARIOS DEL CRM: EL ADMINISTRADOR TAMBIÉN ASIGNA CARGOS (Jose 21/12/2026)
+-- Detalle: sql/ventas_sandbox_54_usuarios_admin.sql
+-- ----------------------------------------------------------------------
+create policy "ventas_gestor admin crear" on public.ventas_gestor for insert to authenticated
+  with check ((select public.mi_rol()) in ('admin'));
+create policy "ventas_gestor admin editar" on public.ventas_gestor for update to authenticated
+  using ((select public.mi_rol()) in ('admin')) with check ((select public.mi_rol()) in ('admin'));

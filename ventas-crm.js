@@ -2742,7 +2742,7 @@
           const r = await q(sb().from("perfiles").update({ rol: nuevo.rol, ...(nuevo.nombre.trim() ? { nombre: nuevo.nombre.trim() } : {}) }).eq("email", email).select("email"));
           if (!r || !r.length) await q(sb().from("perfiles").insert({ email, rol: nuevo.rol, ...(nuevo.nombre.trim() ? { nombre: nuevo.nombre.trim() } : {}) }));
         }
-        if (nuevo.cargo && gestor) {
+        if (nuevo.cargo && (gestor || esAdmin)) {
           const g = gest.find((x) => x.email === email);
           if (g) await q(sb().from("ventas_gestor").update({ cargo: nuevo.cargo, activo: true, nombre: vacio(nuevo.nombre.trim()) || g.nombre }).eq("email", email));
           else await q(sb().from("ventas_gestor").insert({ email, nombre: vacio(nuevo.nombre.trim()), cargo: nuevo.cargo, activo: true, created_by: yo }));
@@ -2757,7 +2757,7 @@
       h(Titulo, { T }, "Usuarios del CRM"),
       h("div", { style: { fontSize: "12.5px", color: R.suave, marginBottom: "10px" } },
         "Rol del cockpit: comercial (ve todo, edita lo suyo) o administrador (todo)" + (esAdmin ? "; lo cambias tú como administrador." : "; solo lo cambia un administrador.") +
-        " Cargo del CRM: jefe de ventas y gerente llevan rol comercial más el cargo; gerente y responsable del CRM fijan objetivos" + (gestor ? "." : " (lo cambian jefe, gerente o responsable del CRM).")),
+        " Cargo del CRM (columna de la derecha, desplegable): jefe de ventas y gerente llevan rol comercial más el cargo; gerente y responsable del CRM fijan objetivos" + (gestor || esAdmin ? "." : " (lo cambian un administrador, jefe, gerente o responsable del CRM).")),
       perf == null ? h("div", { style: { color: T.inkSoft } }, "Cargando…") :
       h("div", { style: { overflowX: "auto" } }, h("table", { style: { width: "100%", borderCollapse: "collapse" } },
         h("thead", null, h("tr", null, th("Nombre"), th("Correo"), th("Rol del cockpit"), th("Cargo en el CRM"), Array.isArray(cuentas) ? th("Cuenta") : null, Array.isArray(cuentas) ? th("") : null)),
@@ -2767,7 +2767,7 @@
           td(esAdmin ? h("select", { disabled: ocupado || u.email === yo, value: u.rol || "", onChange: (e) => e.target.value && ponRol(u.email, e.target.value), style: selS, title: u.email === yo ? "Tu propio rol no se cambia desde aquí" : "" },
               u.rol ? null : h("option", { value: "" }, "Sin rol"), ROLES_COCKPIT.map(([v, l]) => h("option", { key: v, value: v }, l)))
             : u.rol ? lbl(ROLES_COCKPIT, u.rol) : "—"),
-          td(gestor ? h("select", { disabled: ocupado, value: u.cargo || "", onChange: (e) => ponCargo(u.email, u.nombre, e.target.value || null, u.g), style: selS },
+          td(gestor || esAdmin ? h("select", { disabled: ocupado, value: u.cargo || "", onChange: (e) => ponCargo(u.email, u.nombre, e.target.value || null, u.g), style: selS },
               h("option", { value: "" }, "Sin cargo"), CARGOS.map(([v, l]) => h("option", { key: v, value: v }, l)))
             : u.cargo ? lbl(CARGOS, u.cargo) : "—"),
           Array.isArray(cuentas) ? td(!u.cta ? h("span", { style: { color: R.ambarTxt, fontWeight: 700 } }, "Sin cuenta")
@@ -2786,7 +2786,7 @@
         h("div", { style: { flex: "1 1 180px" } }, h(Lbl, { T }, "Nombre"), h(Txt, { T, value: nuevo.nombre, onChange: (v) => setNuevo({ ...nuevo, nombre: v }) })),
         esAdmin ? h("div", null, h(Lbl, { T }, "Rol"), h("select", { value: nuevo.rol, onChange: (e) => setNuevo({ ...nuevo, rol: e.target.value }), style: { ...selS, padding: "8px" } }, ROLES_COCKPIT.map(([v, l]) => h("option", { key: v, value: v }, l)))) : null,
         esAdmin && Array.isArray(cuentas) ? h("div", { style: { flex: "0 1 170px" } }, h(Lbl, { T }, "Contraseña (cuenta nueva)"), h(Txt, { T, value: nuevo.password, onChange: (v) => setNuevo({ ...nuevo, password: v }), placeholder: "mín. 8; vacía = sin cuenta" })) : null,
-        gestor ? h("div", null, h(Lbl, { T }, "Cargo"), h("select", { value: nuevo.cargo, onChange: (e) => setNuevo({ ...nuevo, cargo: e.target.value }), style: { ...selS, padding: "8px" } }, h("option", { value: "" }, "Sin cargo"), CARGOS.map(([v, l]) => h("option", { key: v, value: v }, l)))) : null,
+        gestor || esAdmin ? h("div", null, h(Lbl, { T }, "Cargo"), h("select", { value: nuevo.cargo, onChange: (e) => setNuevo({ ...nuevo, cargo: e.target.value }), style: { ...selS, padding: "8px" } }, h("option", { value: "" }, "Sin cargo"), CARGOS.map(([v, l]) => h("option", { key: v, value: v }, l)))) : null,
         h("button", { type: "button", disabled: ocupado, onClick: alta, style: btn(T, "p") }, "Añadir o actualizar")) : null,
       h("div", { style: { marginTop: "8px" } }, h(Aviso, { T, tipo: "error" }, err), msg ? h(Aviso, { T }, msg) : null),
       esAdmin && cuentas === "x" ? h("div", { style: { marginTop: "12px", fontSize: "12.5px", color: R.ambarTxt, background: "#FFF4E6", borderRadius: "10px", padding: "10px 12px" } },
