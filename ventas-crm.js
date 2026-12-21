@@ -2695,6 +2695,7 @@
     const [nuevo, setNuevo] = useState({ email: "", nombre: "", rol: "comercial", cargo: "", password: "" });
     const [cuentas, setCuentas] = useState(null); // cuentas de Auth (solo admin); "x" si la función no está desplegada
     const [pwDe, setPwDe] = useState(null), [pw, setPw] = useState("");
+    const [quitar, setQuitar] = useState(null); // correo pendiente de confirmar «Quitar» (filas sin cuenta, Jose 21/12/2026)
     async function fn(body) {
       const { data, error } = await sb().functions.invoke("ventas-usuarios", { body });
       if (error) { let m = error.message; try { const j = error.context && (await error.context.json()); if (j && j.error) m = j.error; } catch (e) { /* sin detalle */ } throw new Error(m); }
@@ -2714,10 +2715,17 @@
     useEffect(() => { cargar(); }, []);
     const ctas = Array.isArray(cuentas) ? cuentas : [];
     const correos = [...new Set([...(perf || []).map((x) => x.email), ...gest.map((x) => x.email), ...resp.map((x) => x.email), ...ctas.map((x) => x.email)].filter(Boolean).map((e) => String(e).toLowerCase()))].sort();
-    const filas = correos.map((e) => {
+    const filas0 = correos.map((e) => {
       const p = (perf || []).find((x) => String(x.email).toLowerCase() === e), g = gest.find((x) => x.email === e), r = resp.find((x) => x.email === e);
-      return { email: e, nombre: (g && g.nombre) || (p && p.nombre) || (r && r.nombre) || "", rol: p ? p.rol : null, cargo: g && g.activo ? g.cargo || "jefe_ventas" : null, g, cta: ctas.find((x) => x.email === e) || null };
+      return { email: e, nombre: (g && g.nombre) || (p && p.nombre) || (r && r.nombre) || "", rol: p ? p.rol : null, cargo: g && g.activo ? g.cargo || "jefe_ventas" : null, g, cta: ctas.find((x) => x.email === e) || null, enPerf: !!p };
     });
+    // Sin cuenta, sin rol y sin cargo activo: ya no pinta nada en la lista
+    const filas = filas0.filter((u) => u.cta || u.enPerf || u.cargo || !Array.isArray(cuentas));
+    // Quitar una fila sin cuenta: borra su rol en perfiles (permiso de admin del cockpit) y desactiva su cargo. No toca oportunidades.
+    const quitarFila = (u) => hacer(async () => {
+      if (u.enPerf) await q(sb().from("perfiles").delete().eq("email", u.email));
+      if (u.g && u.g.activo) await q(sb().from("ventas_gestor").update({ activo: false }).eq("email", u.email));
+    }, u.email + " quitado de la lista. Sus oportunidades, si tenía, siguen igual.").then(() => setQuitar(null));
     async function hacer(fn, ok) {
       setOcupado(true); setErr(""); setMsg("");
       try { await fn(); setMsg(ok); await cargar(); } catch (e) { setErr(errTxt(e)); } finally { setOcupado(false); }
@@ -2773,7 +2781,12 @@
           Array.isArray(cuentas) ? td(!u.cta ? h("span", { style: { color: R.ambarTxt, fontWeight: 700 } }, "Sin cuenta")
             : u.cta.desactivada ? h("span", { style: { color: R.rojo, fontWeight: 700 } }, "Desactivada")
             : h("span", null, "Activa", h("span", { style: { color: R.suave, fontSize: "12px" } }, " · " + (u.cta.ultimo_login ? "último acceso " + fFechaHora(u.cta.ultimo_login) : "nunca ha entrado")))) : null,
-          Array.isArray(cuentas) ? td(u.cta && u.email !== yo ? (pwDe === u.cta.id
+          Array.isArray(cuentas) ? td(!u.cta && esAdmin && u.email !== yo ? (quitar === u.email
+              ? h("span", { style: { display: "inline-flex", gap: "6px", alignItems: "center" } }, "¿Quitar?",
+                h("button", { type: "button", disabled: ocupado, onClick: () => quitarFila(u), style: { ...btn(T, "d"), padding: "4px 10px" } }, "Sí, quitar"),
+                h("button", { type: "button", onClick: () => setQuitar(null), style: { ...btn(T), padding: "4px 10px" } }, "No"))
+              : h("button", { type: "button", "data-ventas-usu-quitar": u.email, disabled: ocupado, onClick: () => setQuitar(u.email), style: { ...btn(T, "d"), padding: "4px 10px" } }, "Quitar"))
+            : u.cta && u.email !== yo ? (pwDe === u.cta.id
               ? h("span", { style: { display: "inline-flex", gap: "6px" } },
                 h("input", { type: "text", value: pw, onChange: (e) => setPw(e.target.value), placeholder: "Nueva (mín. 8)", autoComplete: "new-password", style: { ...selS, width: "150px" } }),
                 h("button", { type: "button", disabled: ocupado || pw.length < 8, onClick: () => hacer(() => fn({ accion: "password", id: u.cta.id, password: pw }), "Contraseña de " + u.email + " cambiada. Pásasela a esa persona.").then(() => { setPwDe(null); setPw(""); }), style: { ...btn(T, "p"), padding: "4px 10px" } }, "Guardar"),
