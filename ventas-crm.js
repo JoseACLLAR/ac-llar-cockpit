@@ -1608,10 +1608,11 @@
   // Ajustes de la venta (Jose 22/12/2026, script 60): un solo dato para la oferta, «Vehículo y precio», la ficha y la
   // comisión. Horas de preparación del vehículo (coste a 20 €/h: bajan el margen, no cambian el precio) y promociones
   // del fabricante (bajan el coste; la parte repercutida se descuenta al cliente bajando el precio previsto).
-  function AjustesVenta({ ctx, o, op, so, dis, sv, pl, onCambio }) {
+  function AjustesVenta({ ctx, o, op, so, dis, sv, pl, onCambio, tipoCli }) {
     const { T } = ctx;
     const [promos, setPromos] = useState(null); const [apl, setApl] = useState([]); const [par, setPar] = useState({});
     const [preg, setPreg] = useState(null); const [err, setErr] = useState(""); const [ocup, setOcup] = useState(false);
+    const [aviso, setAviso] = useState(""); const sincro = useRef("");
     async function cargar() {
       try {
         const [p, a, pr] = await Promise.all([q(sb().from("ventas_promocion").select("*").eq("activa", true).order("nombre")),
@@ -1621,12 +1622,25 @@
       } catch (e) { setPromos(false); }
     }
     useEffect(() => { cargar(); }, [o.id]);
+    // Promociones de un tipo de cliente (script 63; Jose 22/12/2026): a un alquilador le sale ya marcada la de
+    // alquiladores; si la ficha deja de ser de alquilador, se quita. Una vez por oportunidad y tipo de cliente.
+    useEffect(() => {
+      if (!promos || dis || !/^nuevo/i.test(String((sv && sv.tipo) || ""))) return;
+      const k = o.id + "|" + (tipoCli || "") + "|" + promos.length; if (sincro.current === k) return; sincro.current = k;
+      const porId = Object.fromEntries(promos.map((p) => [p.id, p]));
+      const sobra = apl.find((a) => porId[a.promocion_id] && porId[a.promocion_id].tipo_cliente && porId[a.promocion_id].tipo_cliente !== tipoCli);
+      const falta = promos.find((p) => p.tipo_cliente && p.tipo_cliente === tipoCli && p.valor != null && !apl.some((a) => a.promocion_id === p.id));
+      if (sobra) { setAviso("Quitada «" + sobra.nombre + "»: el cliente ya no es de tipo " + PROMO_TCLI[porId[sobra.promocion_id].tipo_cliente] + "."); quitar(sobra); }
+      else if (falta) { setAviso("Marcada «" + falta.nombre + "» porque el cliente es de tipo " + PROMO_TCLI[falta.tipo_cliente] + "."); aplicar(falta); }
+    }, [promos, apl, tipoCli, dis]);
     if (promos === false) return h("div", { style: { fontSize: "11.5px", color: T.inkFaint, marginTop: "6px" } }, "Ajustes de la venta: falta ejecutar los scripts 59 y 60.");
     if (!promos) return null;
     const nuevo = /^nuevo/i.test(String((sv && sv.tipo) || ""));
     const costeH = op.mo_coste_hora !== "" && op.mo_coste_hora != null ? Number(String(op.mo_coste_hora).replace(",", ".")) : (par.mo_coste_hora != null ? par.mo_coste_hora : 20);
     const horas = Number(String(op.mo_horas_vehiculo || 0).replace(",", ".")) || 0;
-    const precioAct = op.importe_previsto !== "" && op.importe_previsto != null ? Number(op.importe_previsto) : null;
+    // Con precio pactado (Compromiso) solo Dirección lo cambia: a los demás no se les pregunta
+    const pactado = o.importe_compromiso != null;
+    const precioAct = pactado && !ctx.fijaObj ? null : pactado ? (op.importe_compromiso !== "" && op.importe_compromiso != null ? Number(op.importe_compromiso) : null) : op.importe_previsto !== "" && op.importe_previsto != null ? Number(op.importe_previsto) : null;
     async function aplicar(p) {
       setErr(""); setOcup(true);
       try {
@@ -1650,7 +1664,8 @@
     const pctS2 = (v) => (Math.round(Number(v) * 1000) / 10).toLocaleString("es-ES") + " %";
     const aplId = new Set(apl.map((a) => a.promocion_id));
     const cliente = apl.reduce((t, a) => t + Number(a.importe_cliente || 0), 0), fabricante = apl.reduce((t, a) => t + Number(a.importe_fabricante || 0), 0);
-    const dto = pl && precioAct != null ? r2(pl.precio - precioAct) : null;
+    const precioVer = pactado ? (o.importe_compromiso != null ? Number(op.importe_compromiso || o.importe_compromiso) : null) : precioAct;
+    const dto = pl && precioVer != null ? r2(pl.precio - precioVer) : null;
     return h("div", { "data-ventas-ajustes-venta": o.id, style: { marginTop: "8px", border: `1px solid ${T.border}`, borderRadius: "10px", padding: "6px 10px", fontSize: "12.5px" } },
       h("div", { style: { fontWeight: 800, color: T.ink } }, "Ajustes de la venta"),
       h("div", { style: { fontSize: "11.5px", color: T.inkFaint } }, "Los mismos datos que usan la oferta, la ficha del vehículo y la comisión."),
@@ -1664,17 +1679,24 @@
       nuevo ? h("div", { style: { ...fila, alignItems: "flex-start" } },
         h("span", { style: { paddingTop: "2px" } }, "Promociones del fabricante:"),
         h("div", { style: { display: "flex", flexDirection: "column", gap: "3px" } },
-          !promos.length && !apl.length ? h("span", { style: { color: T.inkFaint } }, "No hay promociones activas (Parámetros).") : null,
-          ...apl.map((a) => h("div", { key: "a" + a.promocion_id, style: { display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" } },
-            h("input", { type: "checkbox", checked: true, disabled: dis || ocup, onChange: () => quitar(a), "data-ventas-promo-op": a.promocion_id }),
-            h("b", { style: { color: T.ink } }, a.nombre),
-            (a.tipo === "pct" ? pctS2(a.valor) + " de " + eurT(a.base_compra) : "importe fijo") + " → el fabricante devuelve " + eurT(a.importe_fabricante) + " · al cliente " + eurT(a.importe_cliente) + " (" + pctS2(a.repercusion) + ")")),
-          ...promos.filter((p) => !aplId.has(p.id)).map((p) => h("label", { key: "p" + p.id, style: { display: "flex", gap: "6px", alignItems: "center", opacity: p.valor == null ? 0.55 : 1 } },
-            h("input", { type: "checkbox", checked: false, disabled: dis || ocup || p.valor == null, onChange: () => aplicar(p), "data-ventas-promo-op": p.id }),
-            p.nombre, h("span", { style: { color: T.inkFaint } }, p.valor == null ? "(cifra por determinar)" : p.tipo === "pct" ? pctS2(p.valor) + " s/ factura de compra" + (p.repercusion != null ? ", " + pctS2(p.repercusion) + " al cliente" : ", sin repercusión fijada") : eurT(p.valor)))))) : null,
+          ...apl.map((a) => { const pr = promos.find((p) => p.id === a.promocion_id); const oblig = !!(pr && pr.tipo_cliente && pr.tipo_cliente === tipoCli);
+            return h("div", { key: "a" + a.promocion_id, style: { display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" } },
+              h("b", { style: { color: T.ink } }, "✓ " + a.nombre),
+              (a.tipo === "pct" ? pctS2(a.valor) + " de " + eurT(a.base_compra) : "importe fijo") + " → se reclaman al fabricante " + eurT(a.importe_fabricante) + " · al cliente " + eurT(a.importe_cliente) + " (" + pctS2(a.repercusion) + ")",
+              oblig ? h("span", { style: { color: T.inkFaint } }, "(va siempre con un cliente " + PROMO_TCLI[pr.tipo_cliente].toLowerCase() + ")")
+                : h("button", { type: "button", disabled: dis || ocup, "data-ventas-promo-quitar": a.promocion_id, onClick: () => { setAviso(""); quitar(a); }, style: { ...btn(T), padding: "0 8px", fontSize: "11.5px" } }, "Quitar")); }),
+          (() => { const libres = promos.filter((p) => !aplId.has(p.id));
+            if (!libres.length) return apl.length ? null : h("span", { style: { color: T.inkFaint } }, "No hay promociones activas (Parámetros).");
+            return h("select", { "data-ventas-promo-elegir": "1", disabled: dis || ocup, value: "", onChange: (e) => { const p = libres.find((x) => String(x.id) === e.target.value); if (p) { setAviso(""); aplicar(p); } }, style: { ...inp(T), width: "auto", maxWidth: "100%", padding: "2px 6px" } },
+              h("option", { value: "" }, apl.length ? "Añadir otra promoción…" : "Elegir promoción…"),
+              libres.map((p) => { const bloq = p.tipo_cliente && p.tipo_cliente !== tipoCli;
+                return h("option", { key: p.id, value: p.id, disabled: p.valor == null || bloq },
+                  p.nombre + (p.clase === "rappel" ? " (rappel)" : "") + " · " + (p.valor == null ? "cifra por determinar" : p.tipo === "pct" ? pctS2(p.valor) + " s/ compra" + (p.repercusion != null ? ", " + pctS2(p.repercusion) + " al cliente" : "") : eurT(p.valor))
+                  + (bloq ? " · solo clientes de tipo " + PROMO_TCLI[p.tipo_cliente] : "")); })); })(),
+          aviso ? h("span", { "data-ventas-promo-aviso": "1", style: { color: CH.ambar.fg } }, aviso) : null)) : null,
       preg ? h("div", { "data-ventas-promo-preg": "1", style: { ...fila, background: T.bgAlt, borderRadius: "8px", padding: "4px 8px" } },
         (preg.tipo === "bajar" ? "¿Bajar" : "¿Subir") + " el precio previsto " + eurT(preg.imp) + " IVA incl. (parte de «" + preg.nombre + "» " + (preg.tipo === "bajar" ? "que se descuenta" : "que ya no se descuenta") + " al cliente)?",
-        h("button", { type: "button", "data-ventas-promo-precio-si": "1", onClick: () => { so("importe_previsto")(String(r2(precioAct + (preg.tipo === "bajar" ? -preg.imp : preg.imp)))); setPreg(null); }, style: { ...btn(T, "p"), padding: "1px 10px", fontSize: "12px" } }, "Sí"),
+        h("button", { type: "button", "data-ventas-promo-precio-si": "1", onClick: () => { const nv2 = String(r2(precioAct + (preg.tipo === "bajar" ? -preg.imp : preg.imp))); so("importe_previsto")(nv2); if (pactado) so("importe_compromiso")(nv2); setPreg(null); }, style: { ...btn(T, "p"), padding: "1px 10px", fontSize: "12px" } }, "Sí"),
         h("button", { type: "button", onClick: () => setPreg(null), style: { ...btn(T), padding: "1px 10px", fontSize: "12px" } }, "No"),
         h("span", { style: { color: T.inkFaint } }, "Luego pulsa «Guardar cambios».")) : null,
       dto != null ? h("div", { style: { ...fila, marginTop: "6px" } }, "Descuento al cliente sobre el PVP: ", h("b", { style: { color: T.ink } }, eurT(dto) + " IVA incl."),
@@ -2542,12 +2564,13 @@
   }
 
   // Promociones del fabricante (script 59): % o importe sobre la factura de compra y parte repercutida al cliente.
+  const PROMO_TCLI = { "": "cualquiera", particular: "Particular", empresa: "Empresa", alquilador: "Alquilador" };   // script 63
   function Promociones({ ctx, th, td, setErr, setMsg, onCambio }) {
     const { T, fijaObj } = ctx;
     const [filas, setFilas] = useState(null); const [ed, setEd] = useState(null);   // fila en edición (o nueva: id null)
     async function cargar() { try { setFilas(await q(sb().from("ventas_promocion").select("*").order("activa", { ascending: false }).order("nombre"))); } catch (e) { setFilas([]); setErr(errTxt(e) + " (¿falta ejecutar el script 59?)"); } }
     useEffect(() => { cargar(); }, []);
-    const aForm = (r) => ({ id: r.id || null, nombre: r.nombre || "", clase: r.clase || "campana", tipo: r.tipo || "pct", valor: r.valor == null ? "" : r.tipo === "importe" ? String(Number(r.valor)).replace(".", ",") : pctS(r.valor),
+    const aForm = (r) => ({ id: r.id || null, nombre: r.nombre || "", clase: r.clase || "campana", tipo_cliente: r.tipo_cliente || "", tipo: r.tipo || "pct", valor: r.valor == null ? "" : r.tipo === "importe" ? String(Number(r.valor)).replace(".", ",") : pctS(r.valor),
       repercusion: r.repercusion == null ? "" : pctS(r.repercusion), marcas: r.marcas || "", desde: r.desde || "", hasta: r.hasta || "", activa: r.activa !== false, nota: r.nota || "" });
     async function guardar() {
       setErr(""); setMsg("");
@@ -2555,7 +2578,7 @@
       const v = ed.valor === "" ? null : numS(ed.valor), rp = ed.repercusion === "" ? null : numS(ed.repercusion);
       if (ed.valor !== "" && v == null) return setErr("Valor no válido."); if (ed.repercusion !== "" && (rp == null || rp < 0 || rp > 100)) return setErr("La parte repercutida va de 0 a 100 %.");
       if (ed.desde && ed.hasta && ed.hasta < ed.desde) return setErr("«Hasta» no puede ser anterior a «desde».");
-      const fila = { nombre: ed.nombre.trim(), ...(filas.length && "clase" in filas[0] ? { clase: ed.clase } : {}), tipo: ed.tipo, valor: v == null ? null : ed.tipo === "pct" ? v / 100 : v, repercusion: rp == null ? null : rp / 100,
+      const fila = { nombre: ed.nombre.trim(), ...(filas.length && "clase" in filas[0] ? { clase: ed.clase } : {}), ...(filas.length && "tipo_cliente" in filas[0] ? { tipo_cliente: ed.tipo_cliente || null } : {}), tipo: ed.tipo, valor: v == null ? null : ed.tipo === "pct" ? v / 100 : v, repercusion: rp == null ? null : rp / 100,
         marcas: ed.marcas.trim() || null, desde: ed.desde || null, hasta: ed.hasta || null, activa: ed.activa, nota: ed.nota.trim() || null };
       try { await q(ed.id ? sb().from("ventas_promocion").update(fila).eq("id", ed.id) : sb().from("ventas_promocion").insert(fila)); setEd(null); setMsg("Promoción guardada."); cargar(); onCambio && onCambio(); }
       catch (e) { setErr(errTxt(e)); }
@@ -2566,15 +2589,16 @@
     return h("div", null,
       h("div", { style: { fontSize: "12px", color: T.inkSoft, marginBottom: "6px" } }, "El fabricante devuelve el % (o el importe) sobre la factura de compra, al final de la campaña o del año: baja el coste del vehículo. Al fabricante se le reclama todo; al cliente solo se le descuenta la parte repercutida. Campaña: Alquiladores, Benidays, ferias… Rappel por objetivos: normalmente 1,5–2 %, distinto por marca (pon la marca)."),
       h("div", { style: { overflowX: "auto" } }, h("table", { style: { borderCollapse: "collapse" } },
-        h("thead", null, h("tr", null, th("Promoción"), th("Clase"), th("Valor"), th("Repercutido al cliente", "right"), th("Marcas"), th("Vigencia"), th("Activa"), th("Nota"), fijaObj ? th("") : null)),
+        h("thead", null, h("tr", null, th("Promoción"), th("Clase"), th("Solo para clientes"), th("Valor"), th("Repercutido al cliente", "right"), th("Marcas"), th("Vigencia"), th("Activa"), th("Nota"), fijaObj ? th("") : null)),
         h("tbody", null, ...filas.filter((r) => !ed || ed.id !== r.id).map((r) => h("tr", { key: r.id, style: r.activa ? null : { opacity: 0.55 } },
-          td(h("b", null, r.nombre)), td(r.clase === "rappel" ? "Rappel por objetivos" : "Campaña"), td(valorTxt(r)), td(r.repercusion == null ? h("span", { style: { color: T.warn } }, "por determinar") : pctS(r.repercusion) + " %", "right"),
+          td(h("b", null, r.nombre)), td(r.clase === "rappel" ? "Rappel por objetivos" : "Campaña"), td(r.tipo_cliente ? h("b", null, PROMO_TCLI[r.tipo_cliente]) : "cualquiera"), td(valorTxt(r)), td(r.repercusion == null ? h("span", { style: { color: T.warn } }, "por determinar") : pctS(r.repercusion) + " %", "right"),
           td(r.marcas || "todas"), td(r.desde || r.hasta ? [r.desde ? "desde " + fFecha(r.desde) : null, r.hasta ? "hasta " + fFecha(r.hasta) : null].filter(Boolean).join(" ") : "siempre"),
           td(r.activa ? "Sí" : "No"), td(r.nota || "", "left", { color: T.inkSoft, whiteSpace: "normal", maxWidth: "240px" }),
           fijaObj ? td(!ed ? h("button", { type: "button", "data-ventas-promo-editar": r.id, onClick: () => setEd(aForm(r)), style: { ...btn(T), padding: "0 8px", fontSize: "12px" } }, "Editar") : null) : null)),
           ed ? h("tr", { key: "ed" },
             td(i("nombre", "150px")),
             td(h("select", { "data-ventas-promo": "clase", value: ed.clase, onChange: (e) => setEd({ ...ed, clase: e.target.value }), style: { ...inp(T), width: "auto", padding: "2px 6px" } }, h("option", { value: "campana" }, "Campaña"), h("option", { value: "rappel" }, "Rappel por objetivos"))),
+            td(h("select", { "data-ventas-promo": "tipo_cliente", value: ed.tipo_cliente, onChange: (e) => setEd({ ...ed, tipo_cliente: e.target.value }), style: { ...inp(T), width: "auto", padding: "2px 6px" } }, Object.entries(PROMO_TCLI).map(([v, t]) => h("option", { key: v, value: v }, t)))),
             td(h("span", null, h("select", { value: ed.tipo, onChange: (e) => setEd({ ...ed, tipo: e.target.value }), style: { ...inp(T), width: "auto", padding: "2px 6px", marginRight: "4px" } }, h("option", { value: "pct" }, "% s/ compra"), h("option", { value: "importe" }, "Importe €")), i("valor", "80px", { placeholder: ed.tipo === "pct" ? "3" : "1.000" }))),
             td(h("span", null, i("repercusion", "60px", { placeholder: "90" }), " %"), "right"),
             td(i("marcas", "150px", { placeholder: "vacío = todas" })),
@@ -3801,18 +3825,24 @@
                   "Alquiler puente"),
                 op.alquiler_puente === "true" && cu && !dis && op.fecha_prevista_factura !== String(cu.fin_fiscal).slice(0, 10)
                   ? h("button", { type: "button", "data-ventas-puente-fecha": nv, onClick: () => so("fecha_prevista_factura")(String(cu.fin_fiscal).slice(0, 10)), style: { ...btn(T), padding: "1px 8px", fontSize: "12px" } }, "Factura prevista el " + fFecha(cu.fin_fiscal) + " (2 años)") : null) : null,
-              h(Field, { T, label: "Precio de venta previsto, IVA incl. (€)" }, h(Txt, { T, disabled: dis, type: "number", value: op.importe_previsto, onChange: (v) => { so("importe_previsto")(v); so("precio_vehiculo_bc_no")(nv || ""); } })),
+              // Un solo precio (Jose 22/12/2026): ya no hay «Precio pactado» en la ficha. Desde Compromiso, este precio es el
+              // pactado (importe_compromiso, que siguen usando objetivos, ponderado y comisión) y solo Dirección lo corrige.
+              (() => { const pactado = o.importe_compromiso != null; const bloq = dis || (pactado && !ctx.fijaObj);
+                return h(Field, { T, label: pactado ? "Precio de venta pactado, IVA incl. (€)" : "Precio de venta previsto, IVA incl. (€)" },
+                  h("span", { "data-ventas-precio-ficha": "1" }, h(Txt, { T, disabled: bloq, type: "number", value: pactado ? op.importe_compromiso : op.importe_previsto,
+                    onChange: (v) => { so("importe_previsto")(v); so("precio_vehiculo_bc_no")(nv || ""); if (pactado) so("importe_compromiso")(v); } }),
+                    pactado ? h("div", { style: { fontSize: "11.5px", color: T.inkFaint, marginTop: "2px" } }, "Fijado al pasar a Compromiso." + (ctx.fijaObj ? " Lo puedes corregir (Dirección)." : " Solo Dirección lo corrige.")) : null)); })(),
               pq
                 // Jose 15/12/2026: el botón trae el precio y PREGUNTA antes de ponerlo, diciendo de qué mes es
                 ? h("div", { "data-ventas-precio-preg": nv, style: { ...fila, background: T.bgAlt, borderRadius: "8px", padding: "4px 8px" } },
                   "¿Añadir " + eurT(pq.precio) + " (" + codVeh(sv) + ", " + pq.txt + ") como precio de venta previsto?",
                   h("button", { type: "button", "data-ventas-precio-si": nv, onClick: () => {
-                    so("importe_previsto")(String(pq.precio)); so("precio_vehiculo_bc_no")(nv || "");
+                    so("importe_previsto")(String(pq.precio)); so("precio_vehiculo_bc_no")(nv || ""); if (o.importe_compromiso != null) so("importe_compromiso")(String(pq.precio));
                     if (pq.iedmt != null) { so("iedmt_liberty")(String(Math.round(pq.iedmt * 100) / 100)); so("iedmt_mes")(pq.mes); }
                     if (pq.detalle) setPrecioDet(pq.detalle);
                     setPrecioPreg(null); }, style: { ...btn(T, "p"), padding: "1px 10px", fontSize: "12px" } }, "Sí"),
                   h("button", { type: "button", onClick: () => setPrecioPreg(null), style: { ...btn(T), padding: "1px 10px", fontSize: "12px" } }, "No"))
-                : pmR != null && !dis ? h("div", { style: fila },
+                : pmR != null && !dis && (o.importe_compromiso == null || ctx.fijaObj) ? h("div", { style: fila },
                   codVeh(sv) + " · " + pl.txt + ": ", h("b", { style: { color: T.ink } }, eurT(pmR)),
                   Number(op.importe_previsto) !== pmR ? h("button", { type: "button", "data-ventas-usar-precio": nv, onClick: () => setPrecioPreg({ nv, precio: pmR, txt: pl.txt, iedmt: pl.iedmt != null ? pl.iedmt : null, mes: pl.mes || null, detalle: pl.detalle || null }), style: { ...btn(T), padding: "1px 8px", fontSize: "12px" } }, "Traer precio") : h("span", null, "✓ es el actual"),
                   h("button", { type: "button", "data-ventas-ver-cuadro": nv, onClick: () => setVerVehPrecio(true), style: { ...btn(T), padding: "1px 8px", fontSize: "12px" } }, alq ? "Ver cuadro / otro mes" : "Ver ficha"))
@@ -3826,7 +3856,7 @@
               sv && /gesti/i.test(String(sv.tipo || "")) ? h(Grid, { min: 160 },
                 h(Field, { T, label: "Liquidación al propietario, sin IVA (€)" }, h(Txt, { T, disabled: dis, type: "number", value: op.gestion_liquidacion, onChange: so("gestion_liquidacion") })),
                 h(Field, { T, label: "Gastos directos, sin IVA (€)" }, h(Txt, { T, disabled: dis, type: "number", value: op.gestion_gastos, onChange: so("gestion_gastos") }))) : null,
-              nv && sv && !alq && !/gesti/i.test(String(sv.tipo || "")) ? h(AjustesVenta, { ctx, o, op, so, dis, sv, pl, onCambio: () => setAjTick((x) => x + 1) }) : null,
+              nv && sv && !alq && !/gesti/i.test(String(sv.tipo || "")) ? h(AjustesVenta, { ctx, o, op, so, dis, sv, pl, tipoCli: d.ficha ? d.ficha.tipo_cliente : "particular", onCambio: () => setAjTick((x) => x + 1) }) : null,
               nv ? h(ComisionOp, { key: "com" + ajTick, ctx, o, nv, recargar: cargar, setErr }) : null,
               h("div", { style: { fontSize: "11.5px", color: T.inkFaint, marginTop: "2px" } }, "El valor de la oportunidad usa el precio pactado si lo hay; si no, este. Si cambias el tipo de comprador, vuelve a traer el precio."));
           })(),
@@ -3835,12 +3865,6 @@
               onChange: (v) => vehComprometido && v && v !== o.vehiculo_bc_no ? setCambioVeh({ no: v, motivo: "", donde: "compromiso" }) : so("vehiculo_bc_no")(v) })),
             cajaCambioVeh("compromiso"),
             h(Grid, { min: 110 },
-              // Precio pactado (Jose 20/12/2026): no se teclea; es el previsto fijado para ESTE vehículo. Solo Dirección lo corrige.
-              h(Field, { T, label: "Precio pactado, IVA incl. (€)" }, h("span", { "data-ventas-precio-ficha": "1" },
-                h(Txt, { T, disabled: dis || !ctx.fijaObj, type: "number", value: op.importe_compromiso, onChange: so("importe_compromiso") }),
-                !dis && o.vehiculo_bc_no && o.importe_previsto != null && o.precio_vehiculo_bc_no === o.vehiculo_bc_no && Number(o.importe_previsto) !== Number(o.importe_compromiso)
-                  ? h("button", { type: "button", "data-ventas-pactado-usar": "1", onClick: () => so("importe_compromiso")(String(o.importe_previsto)), style: { ...btn(T), padding: "1px 8px", fontSize: "11.5px", marginTop: "4px" } }, "Poner el previsto: " + eur2(o.importe_previsto))
-                  : null)),
               h(Field, { T, label: "Tipo (del vehículo)" }, h("div", { style: { ...inp(T), background: T.bgAlt } }, cat.nom(o.tipo_vehiculo_id))),
               h(Field, { T, label: "Fecha señal" }, h(Txt, { T, disabled: dis, type: "date", value: op.fecha_compromiso, onChange: so("fecha_compromiso") })),
               h(Field, { T, label: "Importe señal (€)" }, h(Txt, { T, disabled: dis, type: "number", value: op.importe_senal, onChange: so("importe_senal") }))))
@@ -4086,7 +4110,7 @@
     const fila = (t, v, o2) => h("div", { style: { display: "flex", justifyContent: "space-between", gap: "12px", padding: "2px 0", fontWeight: o2 && o2.b ? 800 : 400, color: o2 && o2.b ? R.tit : R.tx, borderTop: o2 && o2.linea ? "1px solid " + R.borde : "none", marginTop: o2 && o2.linea ? "3px" : 0, paddingTop: o2 && o2.linea ? "5px" : "2px" } },
       h("span", null, t), h("span", { style: { fontVariantNumeric: "tabular-nums" } }, v));
     const inpP = { ...inp(T), width: "120px", padding: "3px 8px" };
-    return h(PanelLat, { T, titulo: conf ? "Borrador de oferta" : "Confeccionar oferta", sub: "#" + o.numero + (veh ? " · " + veh : ""), ancho: 1100, onClose },
+    return h(PanelLat, { T, titulo: conf ? "Borrador de oferta" : "Confeccionar oferta", sub: "#" + o.numero + (veh ? " · " + veh : ""), ancho: 1560, onClose },
       h("div", { "data-ventas-conf-oferta": o.id, style: { display: "flex", flexDirection: "column", gap: "14px", paddingBottom: "16px", fontSize: "13px" } },
         err ? h(Aviso, { T, tipo: "error" }, err) : null,
         !veh ? h(Aviso, { T }, "Elige antes el vehículo de la oportunidad (pestaña Interés).")
@@ -4105,7 +4129,7 @@
                 td(eur2(l.pvp_con_iva)), td(Number(l.descuento_con_iva) ? eur2(l.descuento_con_iva) : "—"), td(eur2(l.precio_con_iva), true), td(eur2(l.precio_sin_iva)),
                 td(h("span", { style: { color: Number(l.margen) < 0 ? CH.rojo.fg : R.tit } }, eur2(l.margen)), true), td(pct(l.margen_pct)))))),
           h("div", { style: { fontSize: "11.5px", color: R.suave } }, "Los accesorios, el pack AC-000 y los textos adicionales llegan en la parte 2; el IEDMT, en la parte 3."),
-          h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: "16px" } },
+          h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: "16px" } },
             // Lo que se puede cambiar
             h("div", { style: { display: "flex", flexDirection: "column", gap: "8px" } },
               h("div", { style: { fontWeight: 800, color: R.tit } }, "Precio al cliente"),
@@ -4120,8 +4144,9 @@
               h("div", { style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" } },
                 h(NumInp, { T, "data-ventas-conf-horas": "1", value: horas, onChange: setHoras, placeholder: "0", style: { ...inpP, width: "70px" } }), "h ×",
                 h(NumInp, { T, "data-ventas-conf-ch": "1", value: ch, onChange: setCh, placeholder: String(l.coste_hora), style: { ...inpP, width: "70px" } }), "€/h de coste"),
-              h("div", { style: { fontSize: "11.5px", color: R.suave } }, "Sube el coste y baja el margen; no cambia el precio."),
-              h("div", { style: { fontWeight: 800, color: R.tit, marginTop: "6px" } }, "Promociones del fabricante"),
+              h("div", { style: { fontSize: "11.5px", color: R.suave } }, "Sube el coste y baja el margen; no cambia el precio.")),
+            h("div", { style: { display: "flex", flexDirection: "column", gap: "8px" } },
+              h("div", { style: { fontWeight: 800, color: R.tit } }, "Promociones del fabricante"),
               (l.promociones || []).length ? (l.promociones || []).map((p) => h("div", { key: p.id, style: { fontSize: "12.5px" } }, h("b", null, p.nombre), " · se reclaman " + eurT(p.fabricante) + " · al cliente " + eurT(p.cliente)))
                 : h("div", { style: { fontSize: "12.5px", color: R.suave } }, "Ninguna aplicada."),
               h("div", { style: { fontSize: "11.5px", color: R.suave } }, "Se marcan en «Vehículo y precio › Ajustes de la venta»."),
@@ -4241,10 +4266,16 @@
     const pedidoDe = (no) => (envios || []).find((x) => x.accion === "pedido" && x.ok && x.peticion && x.peticion.oferta === no);
     const peso = (x) => (String(x.oportunidad_numero) === String(o.numero) ? 2 : 0) + (o.vehiculo_bc_no && x.vehiculo_bc_no === o.vehiculo_bc_no ? 1 : 0);
     const docsOrd = [...(docs || [])].sort((a, b) => peso(b) - peso(a));
+    // Ofertas de BC de OTRO cliente (Jose 22/12/2026): no se registran salvo que sean a «Clientes varios»; si es de
+    // otro cliente de verdad, primero se cambia el cliente de la ficha.
+    const esVarios = (dc) => /varios/i.test(String(nomCli[dc.cliente_no] || ""));
+    const deOtro = (dc) => !!(dc && dc.cliente_no && dc.cliente_no !== clienteBC && !esVarios(dc));
     const desdeBC = (dc) => setF({ ...vacia, fecha: dc.fecha || hoyISO(), vehiculo_bc_no: dc.vehiculo_bc_no || vacia.vehiculo_bc_no, presupuesto_bc: dc.numero, importe: dc.importe_con_iva != null ? String(dc.importe_con_iva) : "" });
     async function guardar() {
       setErr("");
       if (!f.vehiculo_bc_no) return setErr("Elige el vehículo concreto: la oferta es siempre sobre un vehículo concreto.");
+      const dcOtro = (docs || []).find((dc) => dc.tipo === "oferta" && dc.numero === String(f.presupuesto_bc || "").trim() && deOtro(dc));
+      if (dcOtro) return setErr("La oferta " + dcOtro.numero + " de BC es de otro cliente (" + (nomCli[dcOtro.cliente_no] || dcOtro.cliente_no) + "). Solo se pueden registrar ofertas de este cliente o de «Clientes varios»: si el cliente es otro, cámbialo antes en la ficha.");
       try {
         // marca, modelo y tipo los pone la base de datos a partir del vehículo de BC
         await q(sb().from("ventas_oferta").insert({ oportunidad_id: o.id, fecha: f.fecha || hoyISO(), vehiculo_bc_no: f.vehiculo_bc_no, marca: "-", modelo: "-", presupuesto_bc: vacio(f.presupuesto_bc.trim()), importe: aBD("importe_final", f.importe), condiciones: vacio(f.condiciones.trim()), estado: f.estado }));
@@ -4279,14 +4310,15 @@
           h(Field, { T, label: "Fecha" }, h(Txt, { T, type: "date", value: f.fecha, onChange: set("fecha") })),
           h("div", { style: { gridColumn: "1 / -1" } }, h(Lbl, { T }, "Vehículo concreto", h("span", { style: { color: T.danger } }, " *")), h(VehiculoSelector, { ctx, value: f.vehiculo_bc_no, onChange: set("vehiculo_bc_no"), opNumero: o.numero, interes: o._intV })),
           h(Field, { T, label: "Nº presupuesto BC" }, h("input", { list: "ventas-bc-ofertas", value: f.presupuesto_bc || "", onChange: (e) => set("presupuesto_bc")(e.target.value), style: inp(T) }),
-            h("datalist", { id: "ventas-bc-ofertas" }, docsOrd.filter((dc) => dc.tipo === "oferta").map((dc) => h("option", { key: dc.empresa + dc.numero, value: dc.numero }, fFecha(dc.fecha) + " · " + eur(dc.importe_con_iva) + " · " + (dc.vehiculo_bc_no || ""))))),
+            h("datalist", { id: "ventas-bc-ofertas" }, docsOrd.filter((dc) => dc.tipo === "oferta" && !deOtro(dc)).map((dc) => h("option", { key: dc.empresa + dc.numero, value: dc.numero }, fFecha(dc.fecha) + " · " + eur(dc.importe_con_iva) + " · " + (dc.vehiculo_bc_no || ""))))),
           h(Field, { T, label: "Importe, IVA incl. (€)" }, h(Txt, { T, type: "number", value: f.importe, onChange: set("importe") })),
           h(Field, { T, label: "Condiciones", span: 2 }, h(Txt, { T, rows: 2, value: f.condiciones, onChange: set("condiciones") }))),
         h("div", { style: { fontSize: "12px", color: T.inkFaint } }, "Importe con IVA incluido. El nº de presupuesto BC se puede elegir de las ofertas abiertas del cliente en BC (abajo) o escribir a mano."),
         h("div", { style: { display: "flex", gap: "8px", justifyContent: "flex-end" } }, h("button", { onClick: () => setF(null), style: btn(T) }, "Cancelar"),
-          puedeBC && envios != null ? h("button", { "data-ventas-crear-bc": "1", disabled: !!enviando, onClick: crearEnBC, title: "Crea la oferta en Business Central (entorno de pruebas) y la guarda aquí con su nº de BC", style: { ...btn(T), opacity: enviando ? 0.6 : 1 } }, enviando === "oferta" ? "Creando en BC…" : "Crear en BC (pruebas) y guardar") : null,
           h("button", { onClick: guardar, style: btn(T, "p") }, "Guardar oferta")))
-        : o._ficha && o._ficha.bc_no ? h("button", { onClick: () => setF(vacia), style: { ...btn(T, "p"), marginBottom: "12px" } }, "+ Nueva oferta")
+        // «+ Nueva oferta» quitado (Jose 22/12/2026): las ofertas se hacen con «Confeccionar oferta»; este formulario
+        // queda solo para registrar una oferta que ya existe en BC («Registrar como oferta» en la lista de abajo).
+        : o._ficha && o._ficha.bc_no ? null
           : h("div", { "data-ventas-oferta-sin-bc": "1", style: { fontSize: "12.5px", color: T.warn, fontWeight: 600, marginBottom: "12px" } }, "Para registrar una oferta, vincula antes la ficha con un cliente de BC (bloque Cliente)."),
       clienteBC || vehsOp.length ? h("div", { "data-ventas-docs-bc": "1", style: { ...caja(T), background: T.bgAlt, marginBottom: "12px", padding: "8px 12px" } },
         h("div", { style: { fontSize: "11px", fontWeight: 800, color: T.inkSoft, textTransform: "uppercase", marginBottom: "4px" } }, "Abiertos en BC para esta oportunidad, su cliente o sus autocaravanas (copia de cada día)"),
@@ -4299,7 +4331,8 @@
           h("span", { style: { color: T.inkSoft } }, [fFecha(dc.fecha), eurT(dc.importe_con_iva) + " IVA incl.", dc.vehiculo_bc_no, empCorta(dc.empresa), dc.tipo === "oferta" && dc.valida_hasta ? "válida hasta " + fFecha(dc.valida_hasta) : null,
             dc.cliente_no && dc.cliente_no !== clienteBC ? "a " + (nomCli[dc.cliente_no] || "cliente " + dc.cliente_no) : null].filter(Boolean).join(" · ")),
           dc.tipo === "oferta" && !f && clienteBC && !ofs.some((x) => x.presupuesto_bc === dc.numero)
-            ? h("button", { type: "button", onClick: () => desdeBC(dc), style: { ...btn(T), padding: "1px 8px", fontSize: "12px" } }, "Registrar como oferta") : null))
+            ? (deOtro(dc) ? h("span", { "data-ventas-oferta-otro-cliente": dc.numero, style: { fontSize: "11.5px", color: T.inkFaint } }, "de otro cliente: no se puede registrar aquí")
+              : h("button", { type: "button", onClick: () => desdeBC(dc), style: { ...btn(T), padding: "1px 8px", fontSize: "12px" } }, "Registrar como oferta")) : null))
           : h("div", { style: { fontSize: "12.5px", color: T.inkFaint } }, "Ninguna oferta ni pedido abierto de este cliente ni de sus autocaravanas.")) : null,
       ofs.length ? ofs.map((of) => h("div", { key: of.id, style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "10px", padding: "9px 0", borderTop: `1px solid ${T.border}`, fontSize: "13px" } },
         h("div", { style: { width: "90px", color: T.inkSoft } }, fFecha(of.fecha)),
