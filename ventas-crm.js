@@ -1605,6 +1605,83 @@
   // A = 0,30 % del neto real; B = incentivo del mes × coeficiente de cumplimiento; C = 8 % de la mejora sobre el objetivo.
   // La ven el comercial responsable, los gestores y el admin. Al facturar se congela (ventas_comision).
   const MODALIDAD_COM = { nuevo_pedido: "Nuevo bajo pedido", nuevo_stock: "Nuevo en stock", ocasion: "Ocasión", gestion: "Gestión de venta", alquiler: "Alquiler" };
+  // Ajustes de la venta (Jose 22/12/2026, script 60): un solo dato para la oferta, «Vehículo y precio», la ficha y la
+  // comisión. Horas de preparación del vehículo (coste a 20 €/h: bajan el margen, no cambian el precio) y promociones
+  // del fabricante (bajan el coste; la parte repercutida se descuenta al cliente bajando el precio previsto).
+  function AjustesVenta({ ctx, o, op, so, dis, sv, pl, onCambio }) {
+    const { T } = ctx;
+    const [promos, setPromos] = useState(null); const [apl, setApl] = useState([]); const [par, setPar] = useState({});
+    const [preg, setPreg] = useState(null); const [err, setErr] = useState(""); const [ocup, setOcup] = useState(false);
+    async function cargar() {
+      try {
+        const [p, a, pr] = await Promise.all([q(sb().from("ventas_promocion").select("*").eq("activa", true).order("nombre")),
+          q(sb().from("ventas_oportunidad_promocion").select("*").eq("oportunidad_id", o.id)),
+          q(sb().from("ventas_parametro").select("clave,valor").in("clave", ["mo_coste_hora", "mo_tarifa_hora"]))]);
+        setPromos(p); setApl(a); setPar(Object.fromEntries((pr || []).map((x) => [x.clave, Number(x.valor)])));
+      } catch (e) { setPromos(false); }
+    }
+    useEffect(() => { cargar(); }, [o.id]);
+    if (promos === false) return h("div", { style: { fontSize: "11.5px", color: T.inkFaint, marginTop: "6px" } }, "Ajustes de la venta: falta ejecutar los scripts 59 y 60.");
+    if (!promos) return null;
+    const nuevo = /^nuevo/i.test(String((sv && sv.tipo) || ""));
+    const costeH = op.mo_coste_hora !== "" && op.mo_coste_hora != null ? Number(String(op.mo_coste_hora).replace(",", ".")) : (par.mo_coste_hora != null ? par.mo_coste_hora : 20);
+    const horas = Number(String(op.mo_horas_vehiculo || 0).replace(",", ".")) || 0;
+    const precioAct = op.importe_previsto !== "" && op.importe_previsto != null ? Number(op.importe_previsto) : null;
+    async function aplicar(p) {
+      setErr(""); setOcup(true);
+      try {
+        await q(sb().from("ventas_oportunidad_promocion").insert({ oportunidad_id: o.id, promocion_id: p.id, nombre: p.nombre, tipo: p.tipo, valor: p.valor || 0, importe_fabricante: 0, importe_cliente: 0 }));
+        const a = await q(sb().from("ventas_oportunidad_promocion").select("*").eq("oportunidad_id", o.id).eq("promocion_id", p.id).maybeSingle());
+        await cargar(); onCambio && onCambio();
+        if (a && Number(a.importe_cliente) > 0 && precioAct != null) setPreg({ tipo: "bajar", nombre: p.nombre, imp: r2(Number(a.importe_cliente) * (1 + IVA)) });
+      } catch (e) { setErr(errTxt(e)); }
+      setOcup(false);
+    }
+    async function quitar(a) {
+      setErr(""); setOcup(true);
+      try {
+        await q(sb().from("ventas_oportunidad_promocion").delete().eq("oportunidad_id", o.id).eq("promocion_id", a.promocion_id));
+        await cargar(); onCambio && onCambio();
+        if (Number(a.importe_cliente) > 0 && precioAct != null) setPreg({ tipo: "subir", nombre: a.nombre, imp: r2(Number(a.importe_cliente) * (1 + IVA)) });
+      } catch (e) { setErr(errTxt(e)); }
+      setOcup(false);
+    }
+    const fila = { fontSize: "12px", color: T.inkSoft, display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap", marginTop: "4px" };
+    const pctS2 = (v) => (Math.round(Number(v) * 1000) / 10).toLocaleString("es-ES") + " %";
+    const aplId = new Set(apl.map((a) => a.promocion_id));
+    const cliente = apl.reduce((t, a) => t + Number(a.importe_cliente || 0), 0), fabricante = apl.reduce((t, a) => t + Number(a.importe_fabricante || 0), 0);
+    const dto = pl && precioAct != null ? r2(pl.precio - precioAct) : null;
+    return h("div", { "data-ventas-ajustes-venta": o.id, style: { marginTop: "8px", border: `1px solid ${T.border}`, borderRadius: "10px", padding: "6px 10px", fontSize: "12.5px" } },
+      h("div", { style: { fontWeight: 800, color: T.ink } }, "Ajustes de la venta"),
+      h("div", { style: { fontSize: "11.5px", color: T.inkFaint } }, "Los mismos datos que usan la oferta, la ficha del vehículo y la comisión."),
+      err ? h("div", { style: { color: CH.rojo.fg, marginTop: "4px" } }, err) : null,
+      h("div", { style: fila },
+        "Horas de preparación del vehículo:",
+        h(NumInp, { T, "data-ventas-mo-horas": "1", disabled: dis, value: op.mo_horas_vehiculo == null ? "" : op.mo_horas_vehiculo, onChange: so("mo_horas_vehiculo"), placeholder: "0", style: { ...inp(T), width: "70px", padding: "2px 6px" } }),
+        "h ×", h(NumInp, { T, "data-ventas-mo-coste": "1", disabled: dis, value: op.mo_coste_hora == null ? "" : op.mo_coste_hora, onChange: so("mo_coste_hora"), placeholder: String(par.mo_coste_hora != null ? par.mo_coste_hora : 20), style: { ...inp(T), width: "70px", padding: "2px 6px" } }),
+        "€/h de coste =", h("b", { style: { color: T.ink } }, eurT(r2(horas * costeH))),
+        h("span", { style: { color: T.inkFaint } }, "(sube el coste y baja el margen; no cambia el precio)")),
+      nuevo ? h("div", { style: { ...fila, alignItems: "flex-start" } },
+        h("span", { style: { paddingTop: "2px" } }, "Promociones del fabricante:"),
+        h("div", { style: { display: "flex", flexDirection: "column", gap: "3px" } },
+          !promos.length && !apl.length ? h("span", { style: { color: T.inkFaint } }, "No hay promociones activas (Parámetros).") : null,
+          ...apl.map((a) => h("div", { key: "a" + a.promocion_id, style: { display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" } },
+            h("input", { type: "checkbox", checked: true, disabled: dis || ocup, onChange: () => quitar(a), "data-ventas-promo-op": a.promocion_id }),
+            h("b", { style: { color: T.ink } }, a.nombre),
+            (a.tipo === "pct" ? pctS2(a.valor) + " de " + eurT(a.base_compra) : "importe fijo") + " → el fabricante devuelve " + eurT(a.importe_fabricante) + " · al cliente " + eurT(a.importe_cliente) + " (" + pctS2(a.repercusion) + ")")),
+          ...promos.filter((p) => !aplId.has(p.id)).map((p) => h("label", { key: "p" + p.id, style: { display: "flex", gap: "6px", alignItems: "center", opacity: p.valor == null ? 0.55 : 1 } },
+            h("input", { type: "checkbox", checked: false, disabled: dis || ocup || p.valor == null, onChange: () => aplicar(p), "data-ventas-promo-op": p.id }),
+            p.nombre, h("span", { style: { color: T.inkFaint } }, p.valor == null ? "(cifra por determinar)" : p.tipo === "pct" ? pctS2(p.valor) + " s/ factura de compra" + (p.repercusion != null ? ", " + pctS2(p.repercusion) + " al cliente" : ", sin repercusión fijada") : eurT(p.valor)))))) : null,
+      preg ? h("div", { "data-ventas-promo-preg": "1", style: { ...fila, background: T.bgAlt, borderRadius: "8px", padding: "4px 8px" } },
+        (preg.tipo === "bajar" ? "¿Bajar" : "¿Subir") + " el precio previsto " + eurT(preg.imp) + " IVA incl. (parte de «" + preg.nombre + "» " + (preg.tipo === "bajar" ? "que se descuenta" : "que ya no se descuenta") + " al cliente)?",
+        h("button", { type: "button", "data-ventas-promo-precio-si": "1", onClick: () => { so("importe_previsto")(String(r2(precioAct + (preg.tipo === "bajar" ? -preg.imp : preg.imp)))); setPreg(null); }, style: { ...btn(T, "p"), padding: "1px 10px", fontSize: "12px" } }, "Sí"),
+        h("button", { type: "button", onClick: () => setPreg(null), style: { ...btn(T), padding: "1px 10px", fontSize: "12px" } }, "No"),
+        h("span", { style: { color: T.inkFaint } }, "Luego pulsa «Guardar cambios».")) : null,
+      dto != null ? h("div", { style: { ...fila, marginTop: "6px" } }, "Descuento al cliente sobre el PVP: ", h("b", { style: { color: T.ink } }, eurT(dto) + " IVA incl."),
+        cliente ? h("span", null, "· de ello promociones " + eurT(r2(cliente * (1 + IVA)))) : null,
+        fabricante ? h("span", null, "· el fabricante devuelve " + eurT(fabricante) + " (baja el coste)") : null) : null);
+  }
+
   function ComisionOp({ ctx, o, nv }) {
     const { T } = ctx;
     const ve = ctx.verCom && (ctx.rol === "admin" || ctx.gestor || (ctx.rol === "comercial" && String(o.responsable_email || "").toLowerCase() === String(ctx.yo || "").toLowerCase()));
@@ -3397,9 +3474,11 @@
     // Gestión de venta (Jose 19/12/2026, script 44): liquidación al propietario y gastos directos, sin IVA
     "gestion_liquidacion", "gestion_gastos",
     // Vehículo para el que se fijó el precio previsto (Jose 20/12/2026, script 51): Compromiso exige el mismo
-    "precio_vehiculo_bc_no"];
+    "precio_vehiculo_bc_no",
+    // Ajustes de la venta (Jose 22/12/2026, script 60): horas de preparación del vehículo y su coste por hora
+    "mo_horas_vehiculo", "mo_coste_hora"];
   const CAMPOS_FICHA = ["tipo_cliente", "nombre", "persona_contacto", "telefono", "telefono2", "email", "nif", "localidad", "provincia", "cp", "cliente_anterior", "preferencia_contacto"]; // ventas_ficha.observaciones: sin uso en pantalla (decisión de Jose 09/12)
-  const NUM = ["presupuesto_cliente", "importe_previsto", "importe_compromiso", "importe_final", "importe_senal", "iedmt_liberty", "gestion_liquidacion", "gestion_gastos"];
+  const NUM = ["presupuesto_cliente", "importe_previsto", "importe_compromiso", "importe_final", "importe_senal", "iedmt_liberty", "gestion_liquidacion", "gestion_gastos", "mo_horas_vehiculo", "mo_coste_hora"];
   const IDS = ["fase_id", "vehiculo_modelo_id", "tipo_vehiculo_id", "centro_responsable_id", "centro_origen_id", "canal_id", "campana_id", "horizonte_id", "accion_siguiente_id", "motivo_perdida_id"];
   const BOOL = ["financiacion", "entrega_usado", "iedmt_no_paga", "exencion_confirmada", "alquiler_puente"];
   const TS = ["fecha_entrada", "fecha_proxima_accion"];
@@ -3444,7 +3523,8 @@
   function Ficha({ ctx, id, onClose }) {
     const { T, F, cat, yo } = ctx;
     const [d, setD] = useState(null); // datos cargados
-    const [precioPreg, setPrecioPreg] = useState(null); // { nv, precio, txt }: precio pendiente de confirmar (Jose 15/12/2026)
+    const [precioPreg, setPrecioPreg] = useState(null);
+    const [ajTick, setAjTick] = useState(0);   // ajustes de la venta cambiados: recalcular la comisión // { nv, precio, txt }: precio pendiente de confirmar (Jose 15/12/2026)
     const [verVehPrecio, setVerVehPrecio] = useState(false); // ventana del vehículo con el cuadro de precios
     const [datosVeh, setDatosVeh] = useState({});            // datos de precio de vehículos que no están en la lista de stock
     const [cuadroOp, setCuadroOp] = useState({});            // cuadro de precios de alquiler de cada vehículo (script 43)
@@ -3745,7 +3825,8 @@
               sv && /gesti/i.test(String(sv.tipo || "")) ? h(Grid, { min: 160 },
                 h(Field, { T, label: "Liquidación al propietario, sin IVA (€)" }, h(Txt, { T, disabled: dis, type: "number", value: op.gestion_liquidacion, onChange: so("gestion_liquidacion") })),
                 h(Field, { T, label: "Gastos directos, sin IVA (€)" }, h(Txt, { T, disabled: dis, type: "number", value: op.gestion_gastos, onChange: so("gestion_gastos") }))) : null,
-              nv ? h(ComisionOp, { ctx, o, nv, recargar: cargar, setErr }) : null,
+              nv && sv && !alq && !/gesti/i.test(String(sv.tipo || "")) ? h(AjustesVenta, { ctx, o, op, so, dis, sv, pl, onCambio: () => setAjTick((x) => x + 1) }) : null,
+              nv ? h(ComisionOp, { key: "com" + ajTick, ctx, o, nv, recargar: cargar, setErr }) : null,
               h("div", { style: { fontSize: "11.5px", color: T.inkFaint, marginTop: "2px" } }, "El valor de la oportunidad usa el precio pactado si lo hay; si no, este. Si cambias el tipo de comprador, vuelve a traer el precio."));
           })(),
           hayCompromiso || fa.compromiso || fa.tipo === "ganada" ? h(React.Fragment, null,
