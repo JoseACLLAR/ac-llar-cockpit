@@ -118,9 +118,16 @@
   const caja = (T) => ({ background: T.surface, border: `1px solid ${esOscuro(T) ? T.border : R.borde}`, borderRadius: "16px", padding: "16px 18px" });
 
   const Chip = ({ c, children, title }) => { const k = CH[c] || CH.gris; return h("span", { title, style: { display: "inline-block", padding: "2px 9px", borderRadius: "999px", fontSize: "12px", fontWeight: 700, background: k.bg, border: `1px solid ${k.bd}`, color: k.fg, whiteSpace: "nowrap" } }, children); };
-  const Lbl = ({ T, children }) => h("div", { style: { fontSize: "11.5px", fontWeight: 700, color: T.inkSoft, textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: "4px" } }, children);
+  // Jose 22/12/2026: el nombre de cada casilla en UNA línea, para que todas las casillas de una fila queden alineadas.
+  // Grid reparte la fila con flex: cada casilla mide al menos su nombre (y «min»), crece para llenar la fila y, si no
+  // caben, baja a la siguiente. Si el nombre no cabe ni en una fila entera, se corta con «…».
+  const Lbl = ({ T, children }) => h("div", { style: { fontSize: "11.5px", fontWeight: 700, color: T.inkSoft, textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: "4px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } }, children);
   const Field = ({ T, label, children, span, req }) => h("label", { style: { display: "block", gridColumn: span ? "span " + span : undefined, minWidth: 0 } }, h(Lbl, { T }, label, req ? h("span", { style: { color: T.danger } }, " *") : null), children);
-  const Grid = ({ min, children }) => h("div", { style: { display: "grid", gridTemplateColumns: `repeat(auto-fill, minmax(${min || 170}px, 1fr))`, gap: "12px" } }, children);
+  const Grid = ({ min, children }) => { const m = min || 170;
+    return h("div", { style: { display: "flex", flexWrap: "wrap", gap: "12px", alignItems: "flex-start" } },
+      React.Children.toArray(children).filter(Boolean).map((c, i) => { const p = (c && c.props) || {}; const sp = Number(p.span) || 1;
+        const todo = p.style && p.style.gridColumn === "1 / -1";
+        return h("div", { key: c.key != null ? c.key : i, style: { flex: todo ? "1 1 100%" : sp + " 1 " + (m * sp + 12 * (sp - 1)) + "px", minWidth: "min(100%, max-content)", maxWidth: "100%" } }, c); })); };
   const Titulo = ({ T, children, extra }) => h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", marginBottom: "12px" } }, h("div", { style: { fontSize: "15px", fontWeight: 800, color: esOscuro(T) ? T.ink : MARCA.secundario } }, children), extra || null);
   const Aviso = ({ T, tipo, children }) => children ? h("div", { role: tipo === "error" ? "alert" : "status", style: { padding: "9px 12px", borderRadius: "9px", fontSize: "13px", background: tipo === "error" ? CH.rojo.bg : CH.verde.bg, color: tipo === "error" ? CH.rojo.fg : CH.verde.fg, border: `1px solid ${tipo === "error" ? CH.rojo.bd : CH.verde.bd}` } }, children) : null;
 
@@ -307,7 +314,7 @@
   }
 
   // Fila compacta (una línea): nº y cliente · fase · próxima acción y fecha · responsable · botón de actividad.
-  function FilaOp({ ctx, o, onAbrir, onActividad, seccion }) {
+  function FilaOp({ ctx, o, onAbrir, onActividad, seccion, ancha }) {
     const { T, cat } = ctx;
     const f = cat.fase[o.fase_id];
     const atrasada = o.fecha_proxima_accion && new Date(o.fecha_proxima_accion) < iniDia();
@@ -317,13 +324,15 @@
     const una = { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 };
     const ms = marcaStock(ctx, o); // interesada en un vehículo del stock a vender: se marca, sin cambiar el orden (D-58)
     return h("div", { "data-ventas-op": o.numero, title: detalle, onClick: () => onAbrir(o.id),
-      style: { display: "grid", gridTemplateColumns: "minmax(0,1fr) 162px minmax(0,140px) 64px 26px", gap: "8px", alignItems: "center", padding: "4px 8px 4px 10px", borderTop: `1px solid ${T.border}`, cursor: "pointer", fontSize: "13px", lineHeight: "20px" } },
+      // Buscar (ancha; Jose 22/12/2026): el detalle va en su propia columna y la fila se reparte a lo ancho
+      style: { display: "grid", gridTemplateColumns: ancha ? "minmax(0,1.15fr) minmax(0,1.6fr) 130px minmax(0,1fr) 110px 26px" : "minmax(0,1fr) 162px minmax(0,140px) 64px 26px", gap: ancha ? "14px" : "8px", alignItems: "center", padding: "4px 8px 4px 10px", borderTop: `1px solid ${T.border}`, cursor: "pointer", fontSize: "13px", lineHeight: "20px" } },
       h("div", { style: una },
         h("span", { style: { color: T.inkFaint, fontFamily: ctx.F.mono, fontSize: "11.5px", marginRight: "5px" } }, o.numero),
         h("b", { style: { color: T.ink } }, nombreCli(o._ficha, o._bc)),
         ms ? h("span", { style: { marginLeft: "6px" }, title: "Interesada en un vehículo del stock a vender: " + textoVeh(ms) }, h(NivelChip, { s: ms, txt: nombreNivel(ms) + " " + codVeh(ms) })) : null,
-        detalle ? h("span", { style: { color: T.inkSoft, fontSize: "12px" } }, "  " + detalle) : null),
-      h("div", { style: { ...una, textAlign: "right" }, title: f ? f.nombre : "" }, h(Chip, { c: colorFase(f) }, f ? f.nombre : "—")),
+        detalle && !ancha ? h("span", { style: { color: T.inkSoft, fontSize: "12px" } }, "  " + detalle) : null),
+      ancha ? h("div", { style: { ...una, color: T.inkSoft, fontSize: "12px" } }, detalle) : null,
+      h("div", { style: { ...una, textAlign: ancha ? "left" : "right" }, title: f ? f.nombre : "" }, h(Chip, { c: colorFase(f) }, f ? f.nombre : "—")),
       seccion === "reactivar"
         ? (!o.fecha_reactivacion || o.fecha_reactivacion <= hoyISO()
           ? h("div", { "data-ventas-reactivar-ya": "1", style: { ...una, color: T.danger, fontWeight: 700 } }, "Reactivar ya · ", fFecha(o.fecha_reactivacion))
@@ -841,7 +850,7 @@
           h(Direccion, { ctx, modo: "parametros" }))
         : h("section", { style: { ...caja(T), padding: 0, overflow: "hidden" } },
           h("div", { style: { padding: "6px 10px", fontSize: "12px", color: T.inkSoft } }, filtradas.length + " oportunidades (no se muestran las anuladas)"),
-          filtradas.slice(0, 300).map((o) => h(FilaOp, { key: o.id, ctx, o, onAbrir: setAbierta, onActividad: setActDe })),
+          filtradas.slice(0, 300).map((o) => h(FilaOp, { key: o.id, ctx, o, ancha: true, onAbrir: setAbierta, onActividad: setActDe })),
           filtradas.length > 300 ? h("div", { style: { padding: "6px 10px", fontSize: "12px", color: T.inkSoft } }, "Hay más resultados: afina la búsqueda.") : null),
       alta ? h(AltaRapida, { ctx, vehiculoInicial: alta.veh || null, onClose: () => setAlta(false), onCreada: async (id) => { setAlta(false); await recargar(); setAbierta(id); } }) : null,
       actDe ? h(PanelLat, { T, titulo: "Registrar actividad", sub: subOp(cat, actDe, nombreCli(actDe._ficha, actDe._bc)), onClose: () => setActDe(null) },
@@ -2183,10 +2192,10 @@
     const tipos = [...new Set(ctx.st.stock.map((s) => s.tipo).filter(Boolean))];
     const lista = ctx.st.stock.filter((s) => (!fNivel || String(s.nivel || 0) === fNivel) && (!fTipo || s.tipo === fTipo));
     const pill = (on, txt, onClick) => h("button", { type: "button", onClick, "aria-pressed": on, style: { cursor: "pointer", padding: "4px 12px", borderRadius: "999px", fontSize: "12.5px", fontFamily: "inherit", border: `1px solid ${on ? MARCA.secundario : R.bordeHi}`, background: on ? MARCA.secundario : R.card, color: on ? "#FFFFFF" : R.tx } }, txt);
-    const th = (t, r) => h("th", { style: { textAlign: r ? "right" : "left", fontSize: "11px", color: R.suave, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".4px", padding: "8px 8px", borderBottom: `1px solid ${R.borde}`, background: R.fila } }, t);
+    const th = (t, r) => h("th", { style: { textAlign: r ? "right" : "left", fontSize: "11px", color: R.suave, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".4px", padding: "8px 8px", borderBottom: `1px solid ${R.borde}`, background: R.fila, whiteSpace: "nowrap" } }, t);
     const td = (c, st) => h("td", { style: { padding: "7px 8px", borderBottom: `1px solid ${R.linea}`, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", ...st } }, c);
     // Un bloque por grupo de prioridad (nivel): se ven 10 vehículos y el resto con scroll dentro del grupo
-    const colg = h("colgroup", null, ["88px", "230px", "136px", "130px", "100px", null, "160px", "64px", "96px", "60px", "124px"].map((w, i) => h("col", { key: i, style: w ? { width: w } : null })));
+    const colg = h("colgroup", null, ["88px", "240px", "140px", "260px", "150px", null, "160px", "60px", "140px", "64px", "124px"].map((w, i) => h("col", { key: i, style: w ? { width: w } : null })));
     const cabecera = () => { const f = th;
       return h("thead", null, h("tr", null, f(ctx.st.stock.some((x) => x._grado) ? "Prioridad" : "Nivel"), f("Vehículo"), f("Código"), f("Tipo"), f(h("span", { title: "Alquiler: precio del mes actual para particular (cuadro de precios). Nuevos y ocasión: " + NOTA_PVP + "." }, "Precio IVA incl. ⓘ"), 1), f("Motivo"), f("Fecha clave"), f("Días", 1), f("Intereses Cetelem", 1), f("Oport.", 1), f(""))); };
     const grupos = [];
@@ -2208,7 +2217,7 @@
         td(s.alq ? h("span", null, s.tipo || "—", " ", chipMesAlquiler(s.alq.n, { mes_objetivo: s.alq.mes_objetivo, mes_maximo: s.alq.mes_maximo }))
           : s.venc ? h("span", null, s.tipo || "—", " ", s._grado ? null : chipSemaforo(s.venc), s.prio && s.prio.activo ? h("span", { "data-ventas-vender-primero": s.no, title: "Simulación: comisión " + eur2(s.prio.total) + " al PVP (ordinaria " + eur2(s.prio.a) + ")" }, " ", h(Chip, { c: "verde" }, "★ Vender primero")) : null) : (s.tipo || "—")),
         (() => { const pl = precioLista(s); return h("td", { title: pl ? pl.txt : "", style: { padding: "7px 8px", borderBottom: `1px solid ${R.linea}`, whiteSpace: "nowrap", textAlign: "right", fontVariantNumeric: "tabular-nums" } }, pl ? eurT(pl.precio) : "—"); })(),
-        td(s.motivo, { color: T.inkSoft, maxWidth: "240px", overflow: "hidden", textOverflow: "ellipsis" }),
+        td(h("span", { title: s.motivo || "" }, s.motivo), { color: T.inkSoft, overflow: "hidden", textOverflow: "ellipsis" }),
         td(atrasPago ? "pago definitivo " + fFecha(s.pago_vigente) : s._grado ? (String(s.tipo || "").toLowerCase() === "alquiler" ? "entrada HQ " : "desde ") + fFecha(s.fecha_clave)
           : s.nivel === 1 ? "en stock " + fFecha(s.fecha_clave) : cuentaAtras ? "pagar antes del " + fFecha(s.fecha_limite_pago) : fFecha(s.fecha_clave)),
         atrasPago ? td(s.dias_pago < 0 ? "vencido " + (-s.dias_pago) : "quedan " + s.dias_pago, { textAlign: "right", color: s.dias_pago <= 60 ? CH.rojo.fg : T.ink, fontWeight: s.dias_pago <= 60 ? 700 : 400 })
