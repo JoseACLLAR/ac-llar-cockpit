@@ -6153,3 +6153,13 @@ begin
     'tramos_ocasion', (select jsonb_agg(jsonb_build_object('desde', t.dias_desde, 'hasta', t.dias_hasta, 'pct', t.porcentaje) order by t.dias_desde)
                          from public.ventas_comision_ocasion_tramo t));
 end $$;revoke execute on function public.ventas_comision_venta_calc(uuid, numeric, text) from public, anon;
+
+-- ----------------------------------------------------------------------
+-- 47. RAPPEL POR CUMPLIMIENTO DE OBJETIVOS (script sandbox 61, 22/12/2026)
+-- ----------------------------------------------------------------------
+alter table public.ventas_promocion add column if not exists clase text not null default 'campana';
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'ventas_promocion_clase_check') then
+    alter table public.ventas_promocion add constraint ventas_promocion_clase_check check (clase in ('campana', 'rappel'));
+  end if;
+end $$;

@@ -2547,7 +2547,7 @@
     const [filas, setFilas] = useState(null); const [ed, setEd] = useState(null);   // fila en edición (o nueva: id null)
     async function cargar() { try { setFilas(await q(sb().from("ventas_promocion").select("*").order("activa", { ascending: false }).order("nombre"))); } catch (e) { setFilas([]); setErr(errTxt(e) + " (¿falta ejecutar el script 59?)"); } }
     useEffect(() => { cargar(); }, []);
-    const aForm = (r) => ({ id: r.id || null, nombre: r.nombre || "", tipo: r.tipo || "pct", valor: r.valor == null ? "" : r.tipo === "importe" ? String(Number(r.valor)).replace(".", ",") : pctS(r.valor),
+    const aForm = (r) => ({ id: r.id || null, nombre: r.nombre || "", clase: r.clase || "campana", tipo: r.tipo || "pct", valor: r.valor == null ? "" : r.tipo === "importe" ? String(Number(r.valor)).replace(".", ",") : pctS(r.valor),
       repercusion: r.repercusion == null ? "" : pctS(r.repercusion), marcas: r.marcas || "", desde: r.desde || "", hasta: r.hasta || "", activa: r.activa !== false, nota: r.nota || "" });
     async function guardar() {
       setErr(""); setMsg("");
@@ -2555,7 +2555,7 @@
       const v = ed.valor === "" ? null : numS(ed.valor), rp = ed.repercusion === "" ? null : numS(ed.repercusion);
       if (ed.valor !== "" && v == null) return setErr("Valor no válido."); if (ed.repercusion !== "" && (rp == null || rp < 0 || rp > 100)) return setErr("La parte repercutida va de 0 a 100 %.");
       if (ed.desde && ed.hasta && ed.hasta < ed.desde) return setErr("«Hasta» no puede ser anterior a «desde».");
-      const fila = { nombre: ed.nombre.trim(), tipo: ed.tipo, valor: v == null ? null : ed.tipo === "pct" ? v / 100 : v, repercusion: rp == null ? null : rp / 100,
+      const fila = { nombre: ed.nombre.trim(), ...(filas.length && "clase" in filas[0] ? { clase: ed.clase } : {}), tipo: ed.tipo, valor: v == null ? null : ed.tipo === "pct" ? v / 100 : v, repercusion: rp == null ? null : rp / 100,
         marcas: ed.marcas.trim() || null, desde: ed.desde || null, hasta: ed.hasta || null, activa: ed.activa, nota: ed.nota.trim() || null };
       try { await q(ed.id ? sb().from("ventas_promocion").update(fila).eq("id", ed.id) : sb().from("ventas_promocion").insert(fila)); setEd(null); setMsg("Promoción guardada."); cargar(); onCambio && onCambio(); }
       catch (e) { setErr(errTxt(e)); }
@@ -2564,16 +2564,17 @@
     const i = (k, w, extra) => h("input", { "data-ventas-promo": k, value: ed[k], onChange: (e) => setEd({ ...ed, [k]: e.target.value }), style: { ...inp(T), width: w, padding: "2px 6px" }, ...(extra || {}) });
     const valorTxt = (r) => r.valor == null ? h("span", { style: { color: T.warn } }, "por determinar") : r.tipo === "importe" ? eurT(r.valor) : pctS(r.valor) + " % s/ factura de compra";
     return h("div", null,
-      h("div", { style: { fontSize: "12px", color: T.inkSoft, marginBottom: "6px" } }, "El fabricante devuelve el % (o el importe) sobre la factura de compra, al final de la campaña o del año: baja el coste del vehículo. La parte repercutida se descuenta al cliente en el precio. Cada uso quedará apuntado para reclamarlo al fabricante."),
+      h("div", { style: { fontSize: "12px", color: T.inkSoft, marginBottom: "6px" } }, "El fabricante devuelve el % (o el importe) sobre la factura de compra, al final de la campaña o del año: baja el coste del vehículo. Al fabricante se le reclama todo; al cliente solo se le descuenta la parte repercutida. Campaña: Alquiladores, Benidays, ferias… Rappel por objetivos: normalmente 1,5–2 %, distinto por marca (pon la marca)."),
       h("div", { style: { overflowX: "auto" } }, h("table", { style: { borderCollapse: "collapse" } },
-        h("thead", null, h("tr", null, th("Promoción"), th("Valor"), th("Repercutido al cliente", "right"), th("Marcas"), th("Vigencia"), th("Activa"), th("Nota"), fijaObj ? th("") : null)),
+        h("thead", null, h("tr", null, th("Promoción"), th("Clase"), th("Valor"), th("Repercutido al cliente", "right"), th("Marcas"), th("Vigencia"), th("Activa"), th("Nota"), fijaObj ? th("") : null)),
         h("tbody", null, ...filas.filter((r) => !ed || ed.id !== r.id).map((r) => h("tr", { key: r.id, style: r.activa ? null : { opacity: 0.55 } },
-          td(h("b", null, r.nombre)), td(valorTxt(r)), td(r.repercusion == null ? h("span", { style: { color: T.warn } }, "por determinar") : pctS(r.repercusion) + " %", "right"),
+          td(h("b", null, r.nombre)), td(r.clase === "rappel" ? "Rappel por objetivos" : "Campaña"), td(valorTxt(r)), td(r.repercusion == null ? h("span", { style: { color: T.warn } }, "por determinar") : pctS(r.repercusion) + " %", "right"),
           td(r.marcas || "todas"), td(r.desde || r.hasta ? [r.desde ? "desde " + fFecha(r.desde) : null, r.hasta ? "hasta " + fFecha(r.hasta) : null].filter(Boolean).join(" ") : "siempre"),
           td(r.activa ? "Sí" : "No"), td(r.nota || "", "left", { color: T.inkSoft, whiteSpace: "normal", maxWidth: "240px" }),
           fijaObj ? td(!ed ? h("button", { type: "button", "data-ventas-promo-editar": r.id, onClick: () => setEd(aForm(r)), style: { ...btn(T), padding: "0 8px", fontSize: "12px" } }, "Editar") : null) : null)),
           ed ? h("tr", { key: "ed" },
             td(i("nombre", "150px")),
+            td(h("select", { "data-ventas-promo": "clase", value: ed.clase, onChange: (e) => setEd({ ...ed, clase: e.target.value }), style: { ...inp(T), width: "auto", padding: "2px 6px" } }, h("option", { value: "campana" }, "Campaña"), h("option", { value: "rappel" }, "Rappel por objetivos"))),
             td(h("span", null, h("select", { value: ed.tipo, onChange: (e) => setEd({ ...ed, tipo: e.target.value }), style: { ...inp(T), width: "auto", padding: "2px 6px", marginRight: "4px" } }, h("option", { value: "pct" }, "% s/ compra"), h("option", { value: "importe" }, "Importe €")), i("valor", "80px", { placeholder: ed.tipo === "pct" ? "3" : "1.000" }))),
             td(h("span", null, i("repercusion", "60px", { placeholder: "90" }), " %"), "right"),
             td(i("marcas", "150px", { placeholder: "vacío = todas" })),
