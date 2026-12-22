@@ -4040,6 +4040,116 @@
           h("pre", { style: { fontSize: "11px", background: R.fondo, color: R.tx, padding: "10px", borderRadius: "8px", overflowX: "auto", maxHeight: "360px" } }, JSON.stringify({ cabecera: d.cabecera, lineas: d.lineas }, null, 2)))) : null);
   }
 
+  // «Confeccionar oferta», parte 1 (Jose 22/12/2026; script 62): la línea del vehículo calculada al momento como en la
+  // oferta 2180 de BC, guardada como BORRADOR en el CRM (todavía no va a BC). Precio, descuento, horas y coste hora son
+  // los mismos datos de «Vehículo y precio»: al guardar se graban en la oportunidad. El margen se calcula, no se escribe.
+  function ConfOferta({ ctx, o, conf, onClose, onHecho }) {
+    const { T } = ctx;
+    const veh = (conf && conf.vehiculo_bc_no) || o.vehiculo_bc_no || o.precio_vehiculo_bc_no || null;
+    const [precio, setPrecio] = useState("");
+    const [horas, setHoras] = useState(o.mo_horas_vehiculo == null ? "" : String(o.mo_horas_vehiculo));
+    const [ch, setCh] = useState(o.mo_coste_hora == null ? "" : String(o.mo_coste_hora));
+    const [notas, setNotas] = useState((conf && conf.notas) || "");
+    const [l, setL] = useState(null);
+    const [err, setErr] = useState("");
+    const [ocup, setOcup] = useState(false);
+    const [listo, setListo] = useState(false);
+    const num = (v) => (v === "" || v == null ? null : Number(String(v).replace(",", ".")));
+    async function calcular(pr, hs, c) {
+      try {
+        const r = await q(sb().rpc("ventas_oferta_vehiculo", { p_op: o.id, p_vehiculo: veh, p_precio_con_iva: num(pr), p_horas: num(hs), p_coste_hora: num(c) }));
+        setL(r); return r;
+      } catch (e) { setErr(/ventas_oferta_vehiculo|function|schema cache/i.test(errTxt(e)) ? "Falta ejecutar el script 62 en Supabase." : errTxt(e)); setL(false); return null; }
+    }
+    // Al abrir: el precio de la oportunidad (o el PVP si no tiene), o el del borrador guardado
+    useEffect(() => { (async () => {
+      let pr0 = "";
+      if (conf) { try { const ln = await q(sb().from("ventas_oferta_conf_linea").select("precio_con_iva").eq("conf_id", conf.id).eq("tipo", "vehiculo").maybeSingle()); if (ln && ln.precio_con_iva != null) pr0 = String(ln.precio_con_iva); } catch (e) {} }
+      const r = await calcular(pr0, horas, ch);
+      if (r && r.aplica && r.precio_con_iva != null) setPrecio(String(r.precio_con_iva));
+      setListo(true);
+    })(); }, []);
+    useEffect(() => { if (!listo) return; const t = setTimeout(() => calcular(precio, horas, ch), 350); return () => clearTimeout(t); }, [precio, horas, ch]);
+    async function guardar() {
+      setErr(""); setOcup(true);
+      try {
+        await q(sb().rpc("ventas_oferta_borrador_guardar", { p_op: o.id, p_conf: conf ? conf.id : null, p_vehiculo: l.vehiculo, p_precio_con_iva: num(precio), p_horas: num(horas), p_coste_hora: num(ch), p_notas: notas }));
+        onHecho(); onClose();
+      } catch (e) { setErr(errTxt(e)); }
+      setOcup(false);
+    }
+    const pct = (v) => (v == null ? "—" : (Math.round(Number(v) * 1000) / 10).toLocaleString("es-ES") + " %");
+    const fijo = !!(l && l.precio_fijado);
+    const dto = l && l.pvp_con_iva != null && num(precio) != null ? r2(Number(l.pvp_con_iva) - num(precio)) : null;
+    const th = (t, al) => h("th", { style: { textAlign: al || "right", padding: "6px 6px", fontSize: "11.5px", fontWeight: 700, color: R.suave, borderBottom: "1px solid " + R.borde, whiteSpace: "nowrap" } }, t);
+    const td = (v, b, al) => h("td", { style: { textAlign: al || "right", padding: "7px 6px", fontVariantNumeric: "tabular-nums", fontWeight: b ? 800 : 400, color: b ? R.tit : R.tx, whiteSpace: al ? "normal" : "nowrap" } }, v);
+    const fila = (t, v, o2) => h("div", { style: { display: "flex", justifyContent: "space-between", gap: "12px", padding: "2px 0", fontWeight: o2 && o2.b ? 800 : 400, color: o2 && o2.b ? R.tit : R.tx, borderTop: o2 && o2.linea ? "1px solid " + R.borde : "none", marginTop: o2 && o2.linea ? "3px" : 0, paddingTop: o2 && o2.linea ? "5px" : "2px" } },
+      h("span", null, t), h("span", { style: { fontVariantNumeric: "tabular-nums" } }, v));
+    const inpP = { ...inp(T), width: "120px", padding: "3px 8px" };
+    return h(PanelLat, { T, titulo: conf ? "Borrador de oferta" : "Confeccionar oferta", sub: "#" + o.numero + (veh ? " · " + veh : ""), ancho: 1100, onClose },
+      h("div", { "data-ventas-conf-oferta": o.id, style: { display: "flex", flexDirection: "column", gap: "14px", paddingBottom: "16px", fontSize: "13px" } },
+        err ? h(Aviso, { T, tipo: "error" }, err) : null,
+        !veh ? h(Aviso, { T }, "Elige antes el vehículo de la oportunidad (pestaña Interés).")
+        : l === null ? h("div", { style: { color: R.suave } }, "Calculando…")
+        : l === false ? null
+        : !l.aplica ? h(Aviso, { T }, l.motivo)
+        : h(React.Fragment, null,
+          // Líneas de la oferta, como en BC
+          h("div", { style: { overflowX: "auto", border: "1px solid " + R.borde, borderRadius: "10px" } },
+            h("table", { "data-ventas-conf-lineas": "1", style: { width: "100%", borderCollapse: "collapse", fontSize: "12.5px" } },
+              h("thead", null, h("tr", null, th("Nº", "left"), th("Descripción", "left"), th("Coste"), th("Promociones"), th("Intereses"), th("Horas M.O."), th("Coste soportado"), th("PVP IVA incl."), th("Descuento"), th("Precio IVA incl."), th("Precio sin IVA"), th("Margen"), th("%"))),
+              h("tbody", null, h("tr", null,
+                td(h("span", { style: { whiteSpace: "nowrap" } }, l.vehiculo), false, "left"), td(l.descripcion || "—", false, "left"),
+                td(eur2(l.coste_unitario)), td(Number(l.promo_fabricante) ? "− " + eur2(l.promo_fabricante) : "—"), td(Number(l.intereses) ? eur2(l.intereses) : "—"),
+                td(Number(l.horas) ? numES(l.horas, 2) + " h · " + eur2(l.mo_coste) : "—"), td(eur2(l.coste_soportado), true),
+                td(eur2(l.pvp_con_iva)), td(Number(l.descuento_con_iva) ? eur2(l.descuento_con_iva) : "—"), td(eur2(l.precio_con_iva), true), td(eur2(l.precio_sin_iva)),
+                td(h("span", { style: { color: Number(l.margen) < 0 ? CH.rojo.fg : R.tit } }, eur2(l.margen)), true), td(pct(l.margen_pct)))))),
+          h("div", { style: { fontSize: "11.5px", color: R.suave } }, "Los accesorios, el pack AC-000 y los textos adicionales llegan en la parte 2; el IEDMT, en la parte 3."),
+          h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: "16px" } },
+            // Lo que se puede cambiar
+            h("div", { style: { display: "flex", flexDirection: "column", gap: "8px" } },
+              h("div", { style: { fontWeight: 800, color: R.tit } }, "Precio al cliente"),
+              h("div", { style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" } }, "Descuento sobre el PVP, IVA incl.:",
+                h(NumInp, { T, "data-ventas-conf-dto": "1", disabled: fijo || l.pvp_con_iva == null, value: dto == null ? "" : String(dto), onChange: (v) => { const d2 = num(v); setPrecio(d2 == null ? String(l.pvp_con_iva) : String(r2(Number(l.pvp_con_iva) - d2))); }, style: inpP })),
+              h("div", { style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" } }, "Precio IVA incl.:",
+                h(NumInp, { T, "data-ventas-conf-precio": "1", disabled: fijo, value: precio, onChange: setPrecio, style: inpP }),
+                l.pvp_con_iva != null && num(precio) !== Number(l.pvp_con_iva) && !fijo ? h("button", { type: "button", onClick: () => setPrecio(String(l.pvp_con_iva)), style: { ...btn(T), padding: "1px 8px", fontSize: "12px" } }, "Poner el PVP") : null),
+              fijo ? h("div", { style: { fontSize: "11.5px", color: CH.ambar.fg } }, "Precio fijado (" + (l.precio_origen === "factura" ? "factura" : "compromiso") + "): se cambia en la ficha, no aquí.") : null,
+              Number(l.promo_cliente) ? h("div", { style: { fontSize: "11.5px", color: R.suave } }, "De las promociones, al cliente le corresponden " + eurT(r2(Number(l.promo_cliente) * (1 + Number(l.iva)))) + " IVA incl. (ya deberían estar en el descuento).") : null,
+              h("div", { style: { fontWeight: 800, color: R.tit, marginTop: "6px" } }, "Mano de obra del vehículo"),
+              h("div", { style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" } },
+                h(NumInp, { T, "data-ventas-conf-horas": "1", value: horas, onChange: setHoras, placeholder: "0", style: { ...inpP, width: "70px" } }), "h ×",
+                h(NumInp, { T, "data-ventas-conf-ch": "1", value: ch, onChange: setCh, placeholder: String(l.coste_hora), style: { ...inpP, width: "70px" } }), "€/h de coste"),
+              h("div", { style: { fontSize: "11.5px", color: R.suave } }, "Sube el coste y baja el margen; no cambia el precio."),
+              h("div", { style: { fontWeight: 800, color: R.tit, marginTop: "6px" } }, "Promociones del fabricante"),
+              (l.promociones || []).length ? (l.promociones || []).map((p) => h("div", { key: p.id, style: { fontSize: "12.5px" } }, h("b", null, p.nombre), " · se reclaman " + eurT(p.fabricante) + " · al cliente " + eurT(p.cliente)))
+                : h("div", { style: { fontSize: "12.5px", color: R.suave } }, "Ninguna aplicada."),
+              h("div", { style: { fontSize: "11.5px", color: R.suave } }, "Se marcan en «Vehículo y precio › Ajustes de la venta»."),
+              h("div", { style: { fontWeight: 800, color: R.tit, marginTop: "6px" } }, "Notas del borrador"),
+              h(Txt, { T, rows: 2, value: notas, onChange: setNotas, placeholder: "Opcional: para ti o el jefe de ventas (no va al cliente)" })),
+            // La cuenta, paso a paso
+            h("div", { "data-ventas-conf-cuenta": "1", style: { background: R.fondo || T.bgAlt, border: "1px solid " + R.borde, borderRadius: "10px", padding: "10px 14px", alignSelf: "start" } },
+              h("div", { style: { fontWeight: 800, color: R.tit, marginBottom: "4px" } }, "La cuenta"),
+              fila("Coste unitario en BC", eur2(l.coste_unitario)),
+              Number(l.promo_fabricante) ? fila("− Promociones del fabricante", eur2(l.promo_fabricante)) : null,
+              Number(l.intereses) ? fila("+ Intereses Cetelem acumulados", eur2(l.intereses)) : null,
+              Number(l.mo_coste) ? fila("+ Horas (" + numES(l.horas, 2) + " h × " + eur2(l.coste_hora) + ")", eur2(l.mo_coste)) : null,
+              fila("= Coste soportado", eur2(l.coste_soportado), { b: true, linea: true }),
+              h("div", { style: { height: "8px" } }),
+              fila(l.rebu ? "PVP de BC (REBU, precio final)" : "PVP de BC + IVA", eur2(l.pvp_con_iva)),
+              Number(l.descuento_con_iva) ? fila("− Descuento al cliente", eur2(l.descuento_con_iva)) : null,
+              fila("= Precio IVA incl.", eurT(l.precio_con_iva), { b: true, linea: true }),
+              fila(l.rebu ? "IVA del margen (REBU)" : "IVA", eur2(l.iva_importe)),
+              fila("Precio sin IVA", eur2(l.precio_sin_iva)),
+              h("div", { style: { height: "8px" } }),
+              fila("Margen (calculado)", eurT(l.margen), { b: true, linea: true }),
+              fila("% sobre el precio sin IVA", pct(l.margen_pct))))),
+        h("div", { style: { display: "flex", gap: "8px", justifyContent: "flex-end", alignItems: "center", flexWrap: "wrap", borderTop: "1px solid " + R.borde, paddingTop: "12px" } },
+          h("span", { style: { fontSize: "11.5px", color: R.suave, marginRight: "auto" } }, "Se guarda en el CRM como borrador y graba precio y horas en la oportunidad. Todavía no se envía a BC."),
+          h("button", { type: "button", onClick: onClose, style: btn(T) }, "Cancelar"),
+          l && l.aplica ? h("button", { type: "button", "data-ventas-conf-guardar": "1", disabled: ocup, onClick: guardar, style: { ...btn(T, "p"), opacity: ocup ? 0.6 : 1 } }, ocup ? "Guardando…" : "Guardar borrador") : null)));
+  }
+
   function BloqueOfertas({ ctx, o, ofs, onHecho }) {
     const { T, cat } = ctx;
     const vacia = { fecha: hoyISO(), vehiculo_bc_no: o.vehiculo_bc_no || null, presupuesto_bc: "", importe: "", condiciones: "", estado: "presentada" };
@@ -4074,6 +4184,19 @@
     const [enviando, setEnviando] = useState("");
     const [verDoc, setVerDoc] = useState(null);   // { numero, empresa, tipo }
     const [numVer, setNumVer] = useState("");
+    // Borradores confeccionados en el CRM (script 62)
+    const [confs, setConfs] = useState(null);     // null = sin script 62
+    const [verConf, setVerConf] = useState(null); // { conf } o { conf: null } para uno nuevo
+    async function cargarConfs() {
+      try { setConfs(await q(sb().from("ventas_oferta_conf").select("*").eq("oportunidad_id", o.id).neq("estado", "anulada").order("created_at", { ascending: false }))); }
+      catch (e) { setConfs(null); }
+    }
+    useEffect(() => { cargarConfs(); }, [o.id]);
+    async function borrarConf(c) {
+      if (!window.confirm("¿Borrar este borrador de oferta? No afecta a BC ni a la oportunidad.")) return;
+      setErr("");
+      try { await q(sb().from("ventas_oferta_conf").delete().eq("id", c.id)); cargarConfs(); } catch (e) { setErr(errTxt(e)); }
+    }
     async function cargarEnvios() {
       try { setEnvios(await q(sb().from("ventas_bc_envio").select("id,accion,entorno,empresa,documento_tipo,documento_no,ok,error,created_by,created_at,peticion").eq("oportunidad_id", o.id).order("created_at", { ascending: false }).limit(30))); }
       catch (e) { setEnvios(null); }
@@ -4134,7 +4257,22 @@
     }
     return h("div", null,
       verDoc ? h(VerDocBC, { T, ...verDoc, onClose: () => setVerDoc(null) }) : null,
+      verConf ? h(ConfOferta, { ctx, o, conf: verConf.conf, onClose: () => setVerConf(null), onHecho: () => { cargarConfs(); onHecho(); } }) : null,
       h(Aviso, { T, tipo: "error" }, err),
+      confs != null ? h("div", { "data-ventas-confs": "1", style: { ...caja(T), marginBottom: "12px", padding: "10px 12px" } },
+        h("div", { style: { display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap", marginBottom: confs.length ? "6px" : 0 } },
+          h("div", { style: { fontWeight: 800, color: T.ink, flex: 1 } }, "Ofertas confeccionadas en el CRM", h("span", { style: { fontWeight: 400, color: T.inkFaint, fontSize: "12px" } }, " · borradores, todavía sin enviar a BC")),
+          h("button", { type: "button", "data-ventas-conf-nueva": "1", onClick: () => setVerConf({ conf: null }), style: btn(T, "p") }, "Confeccionar oferta")),
+        confs.map((c) => h("div", { key: c.id, style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "10px", padding: "6px 0", borderTop: `1px solid ${T.border}`, fontSize: "13px" } },
+          h(Chip, { c: c.estado === "enviada" ? "verde" : "gris" }, c.estado === "enviada" ? "Enviada" : "Borrador"),
+          h("span", { style: { color: T.inkSoft } }, fFechaHora(c.updated_at) + " · " + corto(c.updated_by)),
+          h("b", null, c.vehiculo_bc_no),
+          h("span", null, eurT(c.total_con_iva) + " IVA incl."),
+          h("span", { style: { color: T.inkSoft } }, "margen " + eur2(c.margen)),
+          c.notas ? h("span", { style: { color: T.inkFaint, fontSize: "12px", flex: "1 1 100%" } }, c.notas) : null,
+          h("span", { style: { marginLeft: "auto", display: "flex", gap: "6px" } },
+            h("button", { type: "button", "data-ventas-conf-abrir": c.id, onClick: () => setVerConf({ conf: c }), style: { ...btn(T), padding: "3px 10px", fontSize: "12px" } }, c.estado === "borrador" ? "Abrir" : "Ver"),
+            c.estado === "borrador" ? h("button", { type: "button", onClick: () => borrarConf(c), style: { ...btn(T), padding: "3px 10px", fontSize: "12px" } }, "Borrar") : null)))) : null,
       okBC ? h("div", { style: { marginBottom: "10px" } }, h(Aviso, { T, tipo: "ok" }, okBC)) : null,
       f ? h("div", { style: { ...caja(T), background: T.bgAlt, marginBottom: "12px", display: "flex", flexDirection: "column", gap: "10px" } },
         h(Grid, { min: 160 },
