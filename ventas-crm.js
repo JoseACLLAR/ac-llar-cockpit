@@ -4076,6 +4076,70 @@
   // «Confeccionar oferta», parte 1 (Jose 22/12/2026; script 62): la línea del vehículo calculada al momento como en la
   // oferta 2180 de BC, guardada como BORRADOR en el CRM (todavía no va a BC). Precio, descuento, horas y coste hora son
   // los mismos datos de «Vehículo y precio»: al guardar se graban en la oportunidad. El margen se calcula, no se escribe.
+  // Pack de accesorios de BC (parte 2, Jose 22/12/2026): la lista de ensamblado del producto ficticio AC-000 con la
+  // ficha de cada artículo. De momento solo se LEE y se enseña con su cálculo, para comprobar los campos de BC
+  // («Precio coste Oferta», «Horas M.O.», «% margen»). Precio = material × (1 + % margen) + horas × tarifa;
+  // coste = material + horas × coste hora (parámetros de mano de obra).
+  const PACK_BC = "AC-000";
+  const campoBC = (o, re) => { if (!o) return null; const k = Object.keys(o).find((x) => re.test(x)); return k ? { k, v: o[k] } : null; };
+  function PackBC({ ctx, empresa }) {
+    const { T } = ctx;
+    const [r, setR] = useState(null); const [err, setErr] = useState(""); const [ocup, setOcup] = useState(false); const [par, setPar] = useState({});
+    async function traer() {
+      setErr(""); setOcup(true);
+      try {
+        const [res, pr] = await Promise.all([sb().functions.invoke("ventas-bc-sync", { body: { pack: PACK_BC } }),
+          leerSuave(sb().from("ventas_parametro").select("clave,valor").in("clave", ["mo_tarifa_hora", "mo_coste_hora"]))]);
+        setPar(Object.fromEntries((pr || []).map((x) => [x.clave, Number(x.valor)])));
+        if (res.error) throw new Error("La función ventas-bc-sync no contestó bien: hay que desplegar la versión nueva (" + errTxt(res.error) + ").");
+        if (!res.data || !res.data.ok) throw new Error((res.data && res.data.error) || "BC no contestó");
+        setR(res.data);
+      } catch (e) { setErr(errTxt(e)); }
+      setOcup(false);
+    }
+    const emps = r ? Object.entries(r.empresas || {}) : [];
+    const [eSel, dat] = emps.find(([e, d]) => e === empresa && d.lineas && d.lineas.length) || emps.find(([, d]) => d.lineas && d.lineas.length) || emps[0] || [];
+    const prod = dat && dat.productos ? Object.fromEntries(dat.productos.map((p) => [p.No, p])) : {};
+    const tarifa = par.mo_tarifa_hora != null ? par.mo_tarifa_hora : 45, cHora = par.mo_coste_hora != null ? par.mo_coste_hora : 20;
+    const th = (t) => h("th", { style: { textAlign: "right", padding: "5px 6px", fontSize: "11.5px", color: R.suave, borderBottom: "1px solid " + R.borde, whiteSpace: "nowrap" } }, t);
+    const td = (v, al) => h("td", { style: { textAlign: al || "right", padding: "5px 6px", fontVariantNumeric: "tabular-nums" } }, v);
+    const n = (x) => (x == null || x === "" || !isFinite(Number(x)) ? null : Number(x));
+    let kC = null, kH = null, kM = null;
+    const filas = dat && dat.lineas ? dat.lineas.map((ln) => {
+      const p = prod[ln.No];
+      const c = campoBC(p, /coste.*oferta|cost.*offer/i), hh = campoBC(p, /horas|hours/i), m = campoBC(p, /margen|margin|profit/i);
+      if (c) kC = c.k; if (hh) kH = hh.k; if (m) kM = m.k;
+      const cant = n(ln.Quantity_per) != null ? n(ln.Quantity_per) : n(ln.Quantity) != null ? n(ln.Quantity) : 1;
+      const mat = c ? n(c.v) : null, hs = hh ? n(hh.v) || 0 : 0, pm = m ? n(m.v) : null;
+      const pct = pm == null ? null : pm > 1 ? pm / 100 : pm;
+      const coste = mat == null ? null : r2((mat + hs * cHora) * cant);
+      const precio = mat == null || pct == null ? null : r2((mat * (1 + pct) + hs * tarifa) * cant);
+      return { ln, cant, mat, hs, pct, coste, precio, margen: precio != null && coste != null ? r2(precio - coste) : null };
+    }) : [];
+    const suma = (k) => filas.reduce((t, f) => t + (f[k] || 0), 0);
+    return h("div", { "data-ventas-pack-bc": "1", style: { border: "1px dashed " + R.borde, borderRadius: "10px", padding: "10px 12px" } },
+      h("div", { style: { display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" } },
+        h("b", { style: { color: R.tit } }, "Pack de accesorios " + PACK_BC + " (lectura de prueba)"),
+        h("button", { type: "button", "data-ventas-pack-traer": "1", disabled: ocup, onClick: traer, style: { ...btn(T), padding: "2px 10px", fontSize: "12px" } }, ocup ? "Leyendo BC…" : r ? "Volver a leer" : "Traer de BC"),
+        h("span", { style: { fontSize: "11.5px", color: R.suave } }, "Todavía no se añade al borrador: es para comprobar que los datos de BC llegan bien.")),
+      err ? h("div", { style: { color: CH.rojo.fg, marginTop: "6px", fontSize: "12.5px" } }, err) : null,
+      r ? h("div", { style: { marginTop: "8px", fontSize: "12.5px" } },
+        dat && dat.error ? h("div", { style: { color: CH.rojo.fg } }, empCorta(eSel) + ": " + dat.error) : null,
+        dat && dat.error_productos ? h("div", { style: { color: CH.rojo.fg } }, "Fichas de producto: " + dat.error_productos) : null,
+        filas.length ? h(React.Fragment, null,
+          h("div", { style: { color: R.suave, marginBottom: "4px" } }, empCorta(eSel) + " · " + filas.length + " artículos · campos encontrados: coste «" + (kC || "—") + "», horas «" + (kH || "—") + "», margen «" + (kM || "—") + "» · tarifa " + eur2(tarifa) + "/h, coste " + eur2(cHora) + "/h"),
+          h("div", { style: { overflowX: "auto" } }, h("table", { style: { width: "100%", borderCollapse: "collapse" } },
+            h("thead", null, h("tr", null, th("Nº"), h("th", { style: { textAlign: "left", padding: "5px 6px", fontSize: "11.5px", color: R.suave, borderBottom: "1px solid " + R.borde } }, "Descripción"), th("Cant."), th("Precio coste oferta"), th("Horas"), th("% margen"), th("Coste"), th("Precio sin IVA"), th("Margen"))),
+            h("tbody", null, ...filas.map((f, i) => h("tr", { key: i },
+              td(f.ln.No || "—", "left"), td(f.ln.Description || (prod[f.ln.No] || {}).Description || "—", "left"), td(numES(f.cant, 2)),
+              td(f.mat == null ? "—" : eur2(f.mat)), td(f.hs ? numES(f.hs, 2) : "—"), td(f.pct == null ? "—" : (Math.round(f.pct * 1000) / 10).toLocaleString("es-ES") + " %"),
+              td(f.coste == null ? "—" : eur2(f.coste)), td(f.precio == null ? "—" : eur2(f.precio)), td(f.margen == null ? "—" : eur2(f.margen)))),
+              h("tr", null, td(""), td(h("b", null, "Total"), "left"), td(""), td(""), td(""), td(""), td(h("b", null, eur2(suma("coste")))), td(h("b", null, eur2(suma("precio")))), td(h("b", null, eur2(suma("margen")))))))))
+          : !(dat && dat.error) ? h("div", { style: { color: R.suave } }, "BC no devuelve líneas de ensamblado para " + PACK_BC + ".") : null,
+        h("details", { style: { marginTop: "6px" } }, h("summary", { style: { cursor: "pointer", color: R.suave } }, "Todos los campos que da BC (técnico)"),
+          h("pre", { style: { fontSize: "11px", maxHeight: "260px", overflow: "auto", background: R.fondo, padding: "8px", borderRadius: "8px" } }, JSON.stringify(r, null, 1)))) : null);
+  }
+
   function ConfOferta({ ctx, o, conf, onClose, onHecho }) {
     const { T } = ctx;
     const veh = (conf && conf.vehiculo_bc_no) || o.vehiculo_bc_no || o.precio_vehiculo_bc_no || null;
@@ -4137,7 +4201,8 @@
                 td(Number(l.horas) ? numES(l.horas, 2) + " h · " + eur2(l.mo_coste) : "—"), td(eur2(l.coste_soportado), true),
                 td(eur2(l.pvp_con_iva)), td(Number(l.descuento_con_iva) ? eur2(l.descuento_con_iva) : "—"), td(eur2(l.precio_con_iva), true), td(eur2(l.precio_sin_iva)),
                 td(h("span", { style: { color: Number(l.margen) < 0 ? CH.rojo.fg : R.tit } }, eur2(l.margen)), true), td(pct(l.margen_pct)))))),
-          h("div", { style: { fontSize: "11.5px", color: R.suave } }, "Los accesorios, el pack AC-000 y los textos adicionales llegan en la parte 2; el IEDMT, en la parte 3."),
+          h(PackBC, { ctx, empresa: l.empresa }),
+          h("div", { style: { fontSize: "11.5px", color: R.suave } }, "Los accesorios y los textos adicionales en el borrador llegan en la parte 2; el IEDMT, en la parte 3."),
           h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: "16px" } },
             // Lo que se puede cambiar
             h("div", { style: { display: "flex", flexDirection: "column", gap: "8px" } },

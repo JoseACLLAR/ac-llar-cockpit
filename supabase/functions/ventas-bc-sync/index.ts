@@ -369,6 +369,14 @@ async function peticionUsuario(req: Request): Promise<Response> {
     const r = await cargaCompleta(sbs, {});
     return new Response(await r.text(), { status: r.status, headers: { ...CORS, "Content-Type": "application/json" } });
   }
+  // Pack de accesorios (Jose 22/12/2026, parte 2 de la oferta): lee de BC la lista de ensamblado de un producto
+  // (AC-000, autocaravana ficticia) y la ficha de cada artículo, en las dos empresas. Solo GET; no guarda nada.
+  // Páginas publicadas por Jose: CRM_ENSAMBLADO (página 36) y CRM_PRODUCTO (página 30).
+  if (typeof cuerpo?.pack === "string") {
+    if (!/^[A-Za-z0-9._\-\/]{1,30}$/.test(cuerpo.pack)) return resp({ ok: false, error: "Nº de producto no válido" }, 400);
+    try { return resp({ ok: true, ...(await leerPack(await token(), cuerpo.pack)) }); }
+    catch (e) { return resp({ ok: false, error: e instanceof Error ? e.message : String(e) }, 500); }
+  }
   let filtro: string;
   if (typeof cuerpo?.cliente === "string" && /^[A-Za-z0-9._\-\/]{1,30}$/.test(cuerpo.cliente)) filtro = `No eq ${lit(cuerpo.cliente)}`;
   else if (cuerpo?.recientes === true) filtro = `Last_Date_Modified ge ${new Date(Date.now() - 864e5).toISOString().slice(0, 10)}`;
@@ -390,6 +398,40 @@ async function peticionUsuario(req: Request): Promise<Response> {
   } catch (e) {
     return resp({ ok: false, error: e instanceof Error ? e.message : String(e) }, 500);
   }
+}
+
+async function leerPack(tk: string, padre: string) {
+  const get = async (url: string) => {
+    const r = await fetch(url, { headers: { Authorization: `Bearer ${tk}`, Accept: "application/json" } });
+    const t = await r.text();
+    if (!r.ok) return { error: `BC ${r.status}: ${t.slice(0, 300)}` };
+    return JSON.parse(t);
+  };
+  const empresas: Record<string, unknown> = {};
+  for (const e of empresasConf()) {
+    const sal: Record<string, unknown> = {};
+    // Lista de ensamblado del padre. Si el filtro por Parent_Item_No no vale (nombre distinto), se lee y se filtra aquí.
+    let lista = await get(`${odataDe(e)}/CRM_ENSAMBLADO?$filter=${encodeURIComponent(`Parent_Item_No eq ${lit(padre)}`)}`);
+    if (lista.error) {
+      const todo = await get(`${odataDe(e)}/CRM_ENSAMBLADO?$top=500`);
+      lista = todo.error ? todo : { value: (todo.value ?? []).filter((x: any) => Object.entries(x).some(([k, v]) => /parent/i.test(k) && v === padre)) };
+    }
+    if (lista.error) { sal.error = lista.error; empresas[e] = sal; continue; }
+    const comp = (lista.value ?? []) as any[];
+    sal.lineas = comp;
+    // Ficha de cada artículo (todos sus campos: así se ven los propios de AC-LLAR, como «Precio coste Oferta»)
+    const nos = [...new Set(comp.map((x) => x.No).filter((n) => typeof n === "string" && n))] as string[];
+    const productos: any[] = [];
+    for (let i = 0; i < nos.length; i += 15) {
+      const f = nos.slice(i, i + 15).map((n) => `No eq ${lit(n)}`).join(" or ");
+      const r = await get(`${odataDe(e)}/CRM_PRODUCTO?$filter=${encodeURIComponent(f)}`);
+      if (r.error) { sal.error_productos = r.error; break; }
+      productos.push(...(r.value ?? []));
+    }
+    sal.productos = productos;
+    empresas[e] = sal;
+  }
+  return { padre, empresas };
 }
 
 Deno.serve(async (req) => {
