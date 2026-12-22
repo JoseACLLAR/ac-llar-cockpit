@@ -782,6 +782,9 @@
     useEffect(() => { if (yo) lsSet("filtro:" + yo, filtro); }, [filtro, yo]);
 
     const recargarCat = async () => setCat(await cargarCatalogos());
+    // Dirección y Parámetros (Jose 22/12/2026): solo administrador, gerente y responsable del CRM; el jefe de ventas no
+    const verDir = rol === "admin" || fijaObj;
+    useEffect(() => { if (!cargando && !verDir && (vista === "direccion" || vista === "parametros")) setVista("agenda"); }, [cargando, verDir, vista]);
     const ctx = { T, F, cat, yo, rol, gestor, fijaObj, verCom, setVerCom, ops, personas, recargar, st, stErr, recargarStock, recargarCat };
     const responsables = useMemo(() => [...new Set([yo, ...personas.map((p) => p.email), ...ops.map((o) => o.responsable_email)].filter(Boolean))].sort(), [ops, yo, personas]);
     const filtradas = useMemo(() => ops.filter((o) =>
@@ -808,7 +811,7 @@
     return h("div", { style: { fontFamily: F.body, color: T.ink } },
       h("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px", marginBottom: "10px" } },
         h("div", { style: { fontSize: "18px", fontWeight: 800, marginRight: "4px", borderLeft: `4px solid ${MARCA.principal}`, paddingLeft: "8px" } }, "Ventas"),
-        h("div", { role: "tablist", style: { display: "flex", gap: "4px" } }, tabBtn("agenda", "Agenda"), tabBtn("buscar", "Buscar"), tabBtn("stock", "Stock"), rol === "admin" || gestor ? tabBtn("direccion", "Dirección") : null, rol === "admin" || gestor ? tabBtn("parametros", "Parámetros") : null),
+        h("div", { role: "tablist", style: { display: "flex", gap: "4px" } }, tabBtn("agenda", "Agenda"), tabBtn("buscar", "Buscar"), tabBtn("stock", "Stock"), verDir ? tabBtn("direccion", "Dirección") : null, verDir ? tabBtn("parametros", "Parámetros") : null),
         vista === "objetivos" || vista === "direccion" || vista === "parametros" ? h("div", { style: { flex: 1 } }) : h("div", { style: { flex: "1 1 200px", minWidth: "160px" } }, h(Txt, { T, value: texto, onChange: setTexto, placeholder: vista === "buscar" ? "Buscar: nombre, teléfono, correo, modelo, nº…" : "Filtrar…" })),
         vista === "objetivos" || vista === "direccion" || vista === "parametros" || vista === "agenda" ? null : filtroSel(filtro.resp, "Responsable: todos", (v) => setFiltro({ ...filtro, resp: v || "" }), [["__yo", "Mías"], ...responsables.map((e) => [e, nomPersona(personas, e)])]),
         vista === "objetivos" || vista === "direccion" || vista === "parametros" || vista === "agenda" ? null : filtroSel(filtro.centro, "Centro: todos", (v) => setFiltro({ ...filtro, centro: v || "" }), cat.ops("centro")),
@@ -840,13 +843,13 @@
         })()
         : vista === "stock" ? h(StockPantalla, { ctx, onAbrir: setAbierta, onNueva: (no) => setAlta({ veh: no }) })
         // «Objetivos» va dentro de Dirección (Jose 21/12/2026: pestaña quitada)
-        : vista === "direccion" && (rol === "admin" || gestor) ? h("div", { style: { display: "flex", flexDirection: "column", gap: "18px" } },
+        : vista === "direccion" && verDir ? h("div", { style: { display: "flex", flexDirection: "column", gap: "18px" } },
           h("div", { "data-ventas-dir-objetivos": "1" }, h(Objetivos, { ctx, objetivos, onGuardado: recargar })),
           h(Direccion, { ctx, modo: "informes" }),
           h(UsuariosCRM, { ctx }),
           h("div", { "data-ventas-tiempos": "1", style: { fontSize: "12px", color: T.inkFaint } }, "Tiempos de la última carga (segundos): " +
             Object.entries(TIEMPOS).map(([k, v]) => k.replace(/_/g, " ") + " " + (v / 1000).toLocaleString("es-ES", { maximumFractionDigits: 1 })).join(" · ")))
-        : vista === "parametros" && (rol === "admin" || gestor) ? h("div", { "data-ventas-parametros": "1", style: { display: "flex", flexDirection: "column", gap: "18px" } },
+        : vista === "parametros" && verDir ? h("div", { "data-ventas-parametros": "1", style: { display: "flex", flexDirection: "column", gap: "18px" } },
           h(Direccion, { ctx, modo: "parametros" }))
         : h("section", { style: { ...caja(T), padding: 0, overflow: "hidden" } },
           h("div", { style: { padding: "6px 10px", fontSize: "12px", color: T.inkSoft } }, filtradas.length + " oportunidades (no se muestran las anuladas)"),
