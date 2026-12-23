@@ -717,6 +717,7 @@
     const [texto, setTexto] = useState("");
     const [alta, setAlta] = useState(false);
     const [abierta, setAbierta] = useState(null);
+    const [avisoAlta, setAvisoAlta] = useState(false);
     const [actDe, setActDe] = useState(null);
     const [objetivos, setObjetivos] = useState([]);
     const [errObj, setErrObj] = useState("");
@@ -855,7 +856,12 @@
           h("div", { style: { padding: "6px 10px", fontSize: "12px", color: T.inkSoft } }, filtradas.length + " oportunidades (no se muestran las anuladas)"),
           filtradas.slice(0, 300).map((o) => h(FilaOp, { key: o.id, ctx, o, ancha: true, onAbrir: setAbierta, onActividad: setActDe })),
           filtradas.length > 300 ? h("div", { style: { padding: "6px 10px", fontSize: "12px", color: T.inkSoft } }, "Hay más resultados: afina la búsqueda.") : null),
-      alta ? h(AltaRapida, { ctx, vehiculoInicial: alta.veh || null, onClose: () => setAlta(false), onCreada: async (id) => { setAlta(false); await recargar(); setAbierta(id); } }) : null,
+      alta ? h(AltaRapida, { ctx, vehiculoInicial: alta.veh || null, onClose: () => setAlta(false), onCreada: async (id) => { setAlta(false); await recargar(); setAbierta(id); setAvisoAlta(true); } }) : null,
+      // Aviso tras crear (Jose 23/12/2026)
+      avisoAlta ? h(Modal, { T, titulo: "Oportunidad creada", ancho: 460, onClose: () => setAvisoAlta(false) },
+        h("div", { "data-ventas-aviso-alta": "1", style: { fontSize: "14px", lineHeight: 1.5, color: T.ink, marginBottom: "16px" } },
+          "Recuerda completar los datos de la oportunidad en la ficha que te aparece ahora, o si no puedes, no olvides hacerlo cuanto antes."),
+        h("div", { style: { textAlign: "right" } }, h("button", { type: "button", autoFocus: true, onClick: () => setAvisoAlta(false), style: { ...btn(T, "p"), background: MARCA.principal, borderColor: MARCA.principal, color: MARCA.negro, fontWeight: 800 } }, "Entendido"))) : null,
       actDe ? h(PanelLat, { T, titulo: "Registrar actividad", sub: subOp(cat, actDe, nombreCli(actDe._ficha, actDe._bc)), onClose: () => setActDe(null) },
         h(ActividadForm, { ctx, op: actDe, onHecho: async () => { setActDe(null); await recargar(); }, onCancelar: () => setActDe(null), onCambioVeh: () => recargar(), onIrFicha: async () => { const id = actDe.id; setActDe(null); await recargar(); setAbierta(id); } })) : null,
       abierta ? h(Ficha, { ctx, id: abierta, onClose: () => { setAbierta(null); recargar(); } }) : null);
@@ -1030,11 +1036,12 @@
           h("div", null, lbl("Campaña"), h(Sel, { T, value: f.campana_id, onChange: set("campana_id"), options: cat.ops("campana") })),
           h("div", null, lbl("Horizonte de compra"), h(Sel, { T, value: f.horizonte_id, onChange: set("horizonte_id"), options: cat.ops("horizonte") })))),
       h(Paso, { n: 3, titulo: "Qué busca", extra: h("button", { type: "button", onClick: () => setVerInt(!verInt), style: { border: 0, background: "none", color: MARCA.principal, fontWeight: 700, cursor: "pointer", fontSize: "12.5px" } }, (verInt ? "Ocultar intereses" : "Añadir intereses") + (nInt ? " (" + nInt + ")" : "")) },
-        h("div", null, lbl("Autocaravana que le interesa"), h(Txt, { T, value: f.autoTxt || "", onChange: set("autoTxt"), placeholder: "Si lo sabe: la que busca. Si quiere ver varias o pide otras cosas, en Peticiones especiales" })),
+        // Jose 23/12/2026: «Texto solicitud» (antes «Autocaravana que le interesa»); en la ficha va en «Datos de la oportunidad»
+        h("div", null, lbl("Texto solicitud"), h(Txt, { T, rows: 3, value: f.autoTxt || "", onChange: set("autoTxt"), placeholder: "Contenido del correo, WhatsApp, o breve explicación de lo dicho por teléfono o visita" })),
         verInt ? h("div", { style: { display: "flex", flexDirection: "column", gap: "10px" } },
           h("div", null, lbl("Vehículos concretos (BC / HQ)"), h(VehiculosInteres, { ctx, items: intV.map((no) => ({ vehiculo_bc_no: no, estado: "interes" })), onAdd: (no) => setIntV((x) => (x.includes(no) ? x : [...x, no])), onQuitar: (no) => setIntV((x) => x.filter((y) => y !== no)), opId: null })),
           h(SelectorIntereses, { ctx, valC: intC, valM: intM, onC: setIntC, onM: setIntM })) : null,
-        h("div", null, lbl("Peticiones especiales"), h(Txt, { T, rows: 2, value: f.peticiones, onChange: set("peticiones"), placeholder: "Lo que pide el cliente" })),
+        // Peticiones especiales: fuera del alta rápida (Jose 23/12/2026); se rellenan en la ficha (pestaña Cliente)
         h("div", null, lbl("Observaciones"), h(Txt, { T, rows: 2, value: f.obs, onChange: set("obs"), placeholder: "Notas del comercial para más adelante" }))),
       h(Paso, { n: 4, titulo: "Próxima acción" },
         h("div", { "data-ventas-alta-prox-nota": "1" }, lbl("Qué hay que hacer", true), h(Txt, { T, value: f.prox_nota, onChange: set("prox_nota") })),
@@ -3829,8 +3836,6 @@
           style: { padding: "12px 18px", fontSize: "15px", fontFamily: "inherit", background: "none", border: "none", borderBottom: `3px solid ${pest === k ? MARCA.principal : "transparent"}`, marginBottom: "-1px", fontWeight: pest === k ? 700 : 400, color: pest === k ? R.tx : R.suave, cursor: "pointer" } }, l))),
       pest === "actividad" ? panelPest(h(BloqueActividades, { ctx, sinBoton: true, o: { ...o, _intC: d.intC, _intM: d.intM, _intV: d.intV, _ficha: d.ficha, _bc: d.bc }, acts: d.acts, nueva: nuevaAct, setNueva: (v) => (v ? pedir(() => setNuevaAct(true), "registrar la actividad") : setNuevaAct(false)), onHecho: cargar }))
       : pest === "interes" ? panelPest(
-          h("div", { style: { marginBottom: "10px" } }, h(Field, { T, label: "Autocaravana que le interesa" },
-            h(Txt, { T, disabled: dis, rows: 2, value: op.autocaravana_interes_txt, onChange: so("autocaravana_interes_txt"), placeholder: "Si lo sabe: la autocaravana que busca. Si quiere ver varias o pide otras cosas, en Peticiones especiales" }))),
           h("div", { style: { marginBottom: "10px" } }, h(Lbl, { T }, "Vehículos concretos (BC / HQ)"),
             cajaCambioVeh("interes"),
             h(VehiculosInteres, { ctx, disabled: dis, items: d.vehs, opId: o.id, onAdd: vehAnadir, onEstado: vehEstado, onElegir: vehElegir, onQuitarEleccion: vehQuitarEleccion, comprometido: !!(fa.compromiso || fa.tipo === "ganada") })),
@@ -3918,13 +3923,15 @@
             cajaCambioVeh("compromiso"),
             h(Grid, { min: 110 },
               h(Field, { T, label: "Tipo (del vehículo)" }, h("div", { style: { ...inp(T), background: T.bgAlt } }, cat.nom(o.tipo_vehiculo_id))),
-              h(Field, { T, label: "Fecha señal" }, h(Txt, { T, disabled: dis, type: "date", value: op.fecha_compromiso, onChange: so("fecha_compromiso") })),
-              h(Field, { T, label: "Importe señal (€)" }, h(Txt, { T, disabled: dis, type: "number", value: op.importe_senal, onChange: so("importe_senal") }))))
+              // Señal (Jose 23/12/2026): no editable; solo se ve si se registró en el Compromiso
+              o.importe_senal != null || (fa.compromiso && o.fecha_compromiso) ? h(Field, { T, label: "Fecha señal" }, h("div", { "data-ventas-senal-ro": "1", style: { ...inp(T), background: T.bgAlt } }, fFecha(o.fecha_compromiso))) : null,
+              o.importe_senal != null ? h(Field, { T, label: "Importe señal" }, h("div", { style: { ...inp(T), background: T.bgAlt, textAlign: "right" } }, eur2(o.importe_senal))) : null))
             : h("div", { style: { fontSize: "12.5px", color: T.inkFaint } }, "Sin compromiso todavía. El vehículo y el precio se piden al pasar a Compromiso (con la señal) o a Facturada desde una actividad."),
-          h(Field, { T, label: "Fecha prevista factura" }, h(Txt, { T, disabled: dis, type: "date", value: op.fecha_prevista_factura, onChange: so("fecha_prevista_factura") })),
+          // Jose 23/12/2026: fecha prevista editable hasta que se emita la factura; después, factura y fecha sin editar
+          !o.factura_bc_no ? h(Field, { T, label: "Fecha prevista factura" }, h(Txt, { T, disabled: dis, type: "date", value: op.fecha_prevista_factura, onChange: so("fecha_prevista_factura") })) : null,
           h("div", null, h(Lbl, { T }, "Factura de venta (BC)"),
-            conFactura ? h(FacturaSelector, { ctx, opId: id, disabled: dis, clienteNo: d.ficha && d.ficha.bc_no, vehiculoNo: op.vehiculo_bc_no, value: op.factura_bc_no || null, onChange: so("factura_bc_no") }) : null,
-            h("div", { "data-ventas-factura-ro": "1", style: { ...inp(T), background: T.bgAlt, marginTop: conFactura ? "6px" : 0 } },
+            conFactura && (!o.factura_bc_no || ctx.rol === "admin") ? h(FacturaSelector, { ctx, opId: id, disabled: dis, clienteNo: d.ficha && d.ficha.bc_no, vehiculoNo: op.vehiculo_bc_no, value: op.factura_bc_no || null, onChange: so("factura_bc_no") }) : null,
+            h("div", { "data-ventas-factura-ro": "1", style: { ...inp(T), background: T.bgAlt, marginTop: conFactura && (!o.factura_bc_no || ctx.rol === "admin") ? "6px" : 0 } },
               o.factura_bc_no || o.fecha_real_factura ? [o.factura_bc_no ? facNo(o.factura_bc_no) : "—", fFecha(o.fecha_real_factura), eur(o.importe_final)].join(" · ") : h("span", { style: { color: T.inkFaint } }, "Se elige al pasar a Facturada desde una actividad"))),
           fa.tipo === "ganada" ? h(Field, { T, label: "Fecha de entrega (matriculada y entregada)" }, h(Txt, { T, disabled: dis, type: "date", value: op.fecha_entrega, onChange: so("fecha_entrega") })) : null,
           fa.tipo === "perdida" || o.motivo_perdida_id ? h(Grid, { min: 110 },
@@ -3935,6 +3942,8 @@
       : pest === "ofertas" ? panelPest(h(BloqueOfertas, { ctx, o: { ...o, _intV: d.intV, _ficha: d.ficha }, ofs: d.ofs, onHecho: cargar }))
       : pest === "cliente" ? h(BloqueCliente, { ctx, d, fi, sf, op, so, editable, bcManda, recargar: cargar, setErr })
       : pest === "datos" ? panelPest(
+          // Jose 23/12/2026: el texto de la solicitud pasa de Interés a Datos de la oportunidad
+          h(Field, { T, label: "Texto solicitud" }, h(Txt, { T, disabled: dis, rows: 3, value: op.autocaravana_interes_txt, onChange: so("autocaravana_interes_txt"), placeholder: "Contenido del correo, WhatsApp, o breve explicación de lo dicho por teléfono o visita" })),
           fa.tipo === "aplazada" ? h(Field, { T, label: "Fecha de reactivación", req: true }, h(Txt, { T, disabled: dis, type: "date", value: op.fecha_reactivacion, onChange: so("fecha_reactivacion") })) : null,
           h(Field, { T, label: "Responsable" + (puedeReasignar ? "" : " (lo cambia jefe de ventas, gerente o admin)") }, h(Sel, { T, disabled: dis || !puedeReasignar, value: op.responsable_email, vacioTxt: false, onChange: so("responsable_email"), options: responsables.map((e) => [e, nomPersona(ctx.personas, e)]) })),
           h(Grid, { min: 110 },
@@ -3943,10 +3952,7 @@
             h(Field, { T, label: "Canal" }, h(Sel, { T, disabled: dis, value: op.canal_id, onChange: so("canal_id"), options: cat.ops("canal", op.canal_id) })),
             h(Field, { T, label: "Campaña" }, h(Sel, { T, disabled: dis, value: op.campana_id, onChange: so("campana_id"), options: cat.ops("campana", op.campana_id) })),
             h(Field, { T, label: "Horizonte" }, h(Sel, { T, disabled: dis, value: op.horizonte_id, onChange: so("horizonte_id"), options: cat.ops("horizonte", op.horizonte_id) })),
-            h(Field, { T, label: "Fecha de entrada" }, h(Txt, { T, disabled: dis, type: "datetime-local", value: op.fecha_entrada, onChange: so("fecha_entrada") })),
-            h(Field, { T, label: "Presupuesto (€)" }, h(Txt, { T, disabled: dis, type: "number", value: op.presupuesto_cliente, onChange: so("presupuesto_cliente") })),
-            h(Field, { T, label: "Financiación" }, h(Sel, { T, disabled: dis, vacioTxt: false, value: op.financiacion, onChange: so("financiacion"), options: SINO })),
-            h(Field, { T, label: "Entrega usado" }, h(Sel, { T, disabled: dis, vacioTxt: false, value: op.entrega_usado, onChange: so("entrega_usado"), options: SINO }))),
+            h(Field, { T, label: "Fecha de entrada" }, h(Txt, { T, disabled: dis, type: "datetime-local", value: op.fecha_entrada, onChange: so("fecha_entrada") }))),
           h(Field, { T, label: "Observaciones (notas del comercial)" }, h(Txt, { T, disabled: dis, rows: 3, value: op.observaciones, onChange: so("observaciones") })))
       : panelPest(h(BloqueHistorial, { ctx, hist: d.hist }))));
   }
@@ -4021,6 +4027,10 @@
         ver("cp") ? h(Field, { T, label: "CP" }, h(Txt, { T, disabled: disF, value: fi.cp, onChange: sf("cp") })) : null,
         h(Field, { T, label: "Cliente anterior" }, h(Sel, { T, vacioTxt: false, value: fi.cliente_anterior, onChange: sf("cliente_anterior"), options: ANTERIOR })),
         h(Field, { T, label: "Prefiere contacto por" }, h(Sel, { T, vacioTxt: false, value: fi.preferencia_contacto, onChange: sf("preferencia_contacto"), options: PREFERENCIA })),
+        // Presupuesto, financiación y entrega de usado: de Datos de la oportunidad a Cliente (Jose 23/12/2026)
+        h(Field, { T, label: "Presupuesto (€)" }, h(Txt, { T, disabled: !editable, type: "number", value: op.presupuesto_cliente, onChange: so("presupuesto_cliente") })),
+        h(Field, { T, label: "Financiación" }, h(Sel, { T, disabled: !editable, vacioTxt: false, value: op.financiacion, onChange: so("financiacion"), options: SINO })),
+        h(Field, { T, label: "Entrega usado" }, h(Sel, { T, disabled: !editable, vacioTxt: false, value: op.entrega_usado, onChange: so("entrega_usado"), options: SINO })),
         h(Field, { T, label: "Peticiones especiales (lo que pide el cliente)", span: 2 }, h(Txt, { T, disabled: !editable, rows: 3, value: op.peticiones_especiales, onChange: so("peticiones_especiales") }))),
       !d.ficha ? h("div", { style: { fontSize: "12px", color: T.inkFaint, marginTop: "8px" } }, "Oportunidad sin ficha (anónima). Si rellenas el nombre y guardas, se crea la ficha.") : null,
       d.ficha && !bcManda ? h("div", { style: { marginTop: "12px", borderTop: `1px solid ${T.border}`, paddingTop: "12px" } },
