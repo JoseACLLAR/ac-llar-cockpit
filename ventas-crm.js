@@ -586,7 +586,7 @@
           ms ? h(NivelChip, { s: ms, txt: nombreNivel(ms) }) : null,
           h(Chip, { c: colorFase(f) }, f.nombre || "—")));
     };
-    return h("div", { "data-ventas-lista": "1", style: { ...tarjeta({ overflow: "hidden" }), flex: "3 1 560px", minWidth: "320px", display: "flex", flexDirection: "column" } },
+    return h("div", { "data-ventas-lista": "1", style: { ...tarjeta({ overflow: "hidden" }), flex: "1 1 480px", minWidth: "320px", display: "flex", flexDirection: "column" } },
       h("div", { style: { display: "flex", flexWrap: "wrap", gap: "6px", padding: "12px 14px", borderBottom: `1px solid ${R.borde}` } },
         chip(filtro.resp === "__yo" || filtro.resp === yo, "Mías", () => setFiltro({ ...filtro, resp: "__yo" }), "mias"),
         chip(!filtro.resp, "Equipo", () => setFiltro({ ...filtro, resp: "" }), "equipo"),
@@ -624,7 +624,7 @@
       })();
       return () => { vivo = false; };
     }, [o && o.id]);
-    if (!o) return h("div", { "data-ventas-previa": "0", style: { ...tarjeta({ padding: "40px 26px" }), flex: "2 1 400px", minWidth: 0, color: R.suave, fontSize: "14px", textAlign: "center" } }, "Elige una oportunidad de la lista para ver su resumen.");
+    if (!o) return h("div", { "data-ventas-previa": "0", style: { ...tarjeta({ padding: "40px 26px" }), flex: "1 1 480px", minWidth: 0, color: R.suave, fontSize: "14px", textAlign: "center" } }, "Elige una oportunidad de la lista para ver su resumen.");
     const f = cat.fase[o.fase_id] || {};
     const aplazada = f.tipo === "aplazada";
     const atrasada = o.fecha_proxima_accion && new Date(o.fecha_proxima_accion) < iniDia();
@@ -643,7 +643,7 @@
       h("b", { style: { display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, b),
       h("div", { style: { color: R.suave, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, s));
     const btnR = (prim) => ({ height: "42px", padding: prim ? "0 18px" : "0 14px", borderRadius: "10px", border: prim ? "0" : "1px solid " + R.bordeHi, background: prim ? MARCA.principal : R.card, color: prim ? MARCA.negro : R.tx, fontFamily: "inherit", fontSize: prim ? "15px" : "14px", fontWeight: prim ? 700 : 400, cursor: "pointer", whiteSpace: "nowrap" });
-    return h("div", { "data-ventas-previa": o.numero, style: { ...tarjeta({ padding: "22px 26px" }), flex: "2 1 400px", minWidth: 0, display: "flex", flexDirection: "column", gap: "16px", alignSelf: "flex-start" } },
+    return h("div", { "data-ventas-previa": o.numero, style: { ...tarjeta({ padding: "22px 26px" }), flex: "1 1 480px", minWidth: 0, display: "flex", flexDirection: "column", gap: "16px", alignSelf: "flex-start" } },
       h("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "flex-start", gap: "14px" } },
         h("div", { style: { flex: 1, minWidth: "220px" } },
           h("div", { style: { fontSize: "13px", color: R.suave, display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px" } },
