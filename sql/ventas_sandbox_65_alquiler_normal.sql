@@ -3,6 +3,7 @@
 -- SOLO SANDBOX, SQL Editor. 24/12/2026. Requiere los scripts anteriores (hasta 64).
 -- ======================================================================
 -- ALQUILER EN GRADO «NORMAL» (Jose 23/12/2026): nuevo parámetro «mes de alquiler desde el que es Normal».
+-- Y parámetro del filtro por presupuesto: «Alrededor» = ± 5 % (editable en Parámetros).
 -- Empieza igual que «Prioritario», así que no cambia nada hasta que se ponga un mes menor en Parámetros.
 -- Solo se añade un parámetro y una línea a la vista ventas_stock_grado (nuestra, script 53); mismas columnas.
 -- Se puede repetir.
@@ -10,6 +11,10 @@
 insert into public.ventas_parametro (clave, valor, descripcion)
 select 'prioridad_alquiler_normal', coalesce((select valor from public.ventas_parametro where clave = 'prioridad_alquiler_prioritario'), 22),
        'Prioridad de venta: mes de alquiler desde el que es «Normal»'
+on conflict (clave) do nothing;
+-- Filtro por presupuesto en Interés y alta rápida (Jose 23/12/2026): «Alrededor» = ± este % (5 %)
+insert into public.ventas_parametro (clave, valor, descripcion) values
+  ('presupuesto_alrededor_pct', 0.05, 'Filtro por presupuesto: margen de «Alrededor» (±)')
 on conflict (clave) do nothing;
 
 create or replace view public.ventas_stock_grado with (security_invoker = true) as

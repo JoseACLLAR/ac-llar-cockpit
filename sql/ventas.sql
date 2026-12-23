@@ -6552,6 +6552,10 @@ insert into public.ventas_parametro (clave, valor, descripcion)
 select 'prioridad_alquiler_normal', coalesce((select valor from public.ventas_parametro where clave = 'prioridad_alquiler_prioritario'), 22),
        'Prioridad de venta: mes de alquiler desde el que es «Normal»'
 on conflict (clave) do nothing;
+-- Filtro por presupuesto en Interés y alta rápida (Jose 23/12/2026): «Alrededor» = ± este % (5 %)
+insert into public.ventas_parametro (clave, valor, descripcion) values
+  ('presupuesto_alrededor_pct', 0.05, 'Filtro por presupuesto: margen de «Alrededor» (±)')
+on conflict (clave) do nothing;
 
 create or replace view public.ventas_stock_grado with (security_invoker = true) as
 with par as (select public.ventas_param() p),

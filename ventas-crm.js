@@ -1039,8 +1039,8 @@
         // Jose 23/12/2026: «Texto solicitud» (antes «Autocaravana que le interesa»); en la ficha va en «Datos de la oportunidad»
         h("div", null, lbl("Texto solicitud"), h(Txt, { T, rows: 3, value: f.autoTxt || "", onChange: set("autoTxt"), placeholder: "Contenido del correo, WhatsApp, o breve explicación de lo dicho por teléfono o visita" })),
         verInt ? h("div", { style: { display: "flex", flexDirection: "column", gap: "10px" } },
-          h("div", null, lbl("Vehículos concretos (BC / HQ)"), h(VehiculosInteres, { ctx, items: intV.map((no) => ({ vehiculo_bc_no: no, estado: "interes" })), onAdd: (no) => setIntV((x) => (x.includes(no) ? x : [...x, no])), onQuitar: (no) => setIntV((x) => x.filter((y) => y !== no)), opId: null })),
-          h(SelectorIntereses, { ctx, valC: intC, valM: intM, onC: setIntC, onM: setIntM })) : null,
+          h("div", null, lbl("Filtro libre (preferencias del cliente)"), h(SelectorIntereses, { ctx, valC: intC, valM: intM, onC: setIntC, onM: setIntM })),
+          h("div", null, lbl("Filtro sobre vehículos (BC / HQ)"), h(VehiculosInteres, { ctx, items: intV.map((no) => ({ vehiculo_bc_no: no, estado: "interes" })), onAdd: (no) => setIntV((x) => (x.includes(no) ? x : [...x, no])), onQuitar: (no) => setIntV((x) => x.filter((y) => y !== no)), opId: null }))) : null,
         // Peticiones especiales: fuera del alta rápida (Jose 23/12/2026); se rellenan en la ficha (pestaña Cliente)
         h("div", null, lbl("Observaciones"), h(Txt, { T, rows: 2, value: f.obs, onChange: set("obs"), placeholder: "Notas del comercial para más adelante" }))),
       h(Paso, { n: 4, titulo: "Próxima acción" },
@@ -1189,11 +1189,12 @@
       leerSuave(sb().from("ventas_bc_producto").select("no,empresa,fecha_matriculacion").limit(5000)),                  // script 31
       leerSuave(sb().from("ventas_sync_estado").select("*")),                                       // script 31
       verRevisar ? leerSuave(sb().from("ventas_vehiculo_revisar").select("*").limit(500)) : null,  // script 31
-      leerSuave(sb().from("ventas_parametro").select("clave,valor").in("clave", ["prioridad_alquiler_normal", "prioridad_alquiler_prioritario", "prioridad_alquiler_urgente", "prioridad_alquiler_critico"])),
+      leerSuave(sb().from("ventas_parametro").select("clave,valor").in("clave", ["prioridad_alquiler_normal", "prioridad_alquiler_prioritario", "prioridad_alquiler_urgente", "prioridad_alquiler_critico", "presupuesto_alrededor_pct"])),
       crono("stock_vencimientos", leerSuave(sb().from("ventas_vehiculo_vencimiento").select("no,semaforo,dias_pago,pago_vigente,prorroga_estado").limit(2000))),  // script 45
     ]);
     { const m = Object.fromEntries((parAlq || []).map((r) => [r.clave.replace("prioridad_alquiler_", ""), Number(r.valor)]));
-      ponGradoDesc({ pri: m.prioritario, urg: m.urgente, cri: m.critico, nor: m.normal }); }
+      ponGradoDesc({ pri: m.prioritario, urg: m.urgente, cri: m.critico, nor: m.normal });
+      var alrededorPct = (parAlq || []).filter((r) => r.clave === "presupuesto_alrededor_pct").map((r) => Number(r.valor))[0]; }
     for (const x of stock) if ("grado" in x) { x._grado = true; x.nivel = x.grado || 0; x.grupo = null; x.motivo = x.grado_motivo; x.fecha_clave = x.grado_fecha; }
     const alqNos = stock.filter(esAlquiler).map((x) => x.no);
     // La simulación de prioridad de los nuevos (script 46) tarda varios segundos: se pide aparte, después (recargarStock)
@@ -1214,7 +1215,7 @@
     stock.sort((a, b) => (orden(a) < orden(b) ? -1 : 1));
     const usoPor = {};
     for (const u of uso) (usoPor[u.vehiculo_bc_no] = usoPor[u.vehiculo_bc_no] || []).push(u);
-    return { stock, stockIdx: Object.fromEntries(stock.map((s) => [s.no, s])), uso, usoPor, sync: sync || [], revisar: revisar || [] };
+    return { stock, stockIdx: Object.fromEntries(stock.map((s) => [s.no, s])), uso, usoPor, sync: sync || [], revisar: revisar || [], alrededorPct: alrededorPct == null || isNaN(alrededorPct) ? null : alrededorPct };
   }
   // Otras oportunidades con el vehículo: la que lo compromete (bloquea) y las abiertas (aviso de cruce)
   function cruceVeh(ctx, no, opId) {
@@ -1262,6 +1263,7 @@
     const [buscar, setBuscar] = useState(false);
     const [fil, setFil] = useState({});
     const [texto, setTexto] = useState("");
+    const [pres, setPres] = useState({ cifra: "", modo: "hasta" });   // filtro por presupuesto (Jose 23/12/2026)
     useEffect(() => { (async () => {
       try { setLista(await q(sb().from("ventas_vehiculo_venta").select("*").order("marca").order("modelo").limit(2000))); } catch (e) { setLista([]); }
     })(); }, []);
@@ -1276,7 +1278,13 @@
     const fueraVenta = (no) => lista != null && !(lista || []).some((p) => p.no === no);
     const desc0 = (e) => e === "descartado";
     // Filtros: cada faceta cuenta con los demás filtros aplicados
-    const pasa = (p, salvo) => FACETAS.every(([k, , f]) => k === salvo || !fil[k] || f(p) === fil[k]) &&
+    // Presupuesto: PVP IVA incluido sin IEDMT (nuevos y ocasión) o precio del mes en curso (alquiler), como en Stock.
+    // Hasta / Desde incluyen la cifra; Alrededor = ± el % de Parámetros (5 % si no está).
+    const cifra = pres.cifra === "" || pres.cifra == null || isNaN(Number(pres.cifra)) ? null : Number(pres.cifra), pctAl = ctx.st && ctx.st.alrededorPct != null ? ctx.st.alrededorPct : 0.05;
+    const pvpDe = (p) => { const pl = precioLista((ctx.st && ctx.st.stockIdx[p.no]) || p); return pl ? pl.precio : null; };
+    const pasaPres = (p) => { if (cifra == null || !(cifra > 0)) return true; const v = pvpDe(p); if (v == null) return false;
+      return pres.modo === "hasta" ? v <= cifra + 0.005 : pres.modo === "desde" ? v >= cifra - 0.005 : v >= cifra * (1 - pctAl) - 0.005 && v <= cifra * (1 + pctAl) + 0.005; };
+    const pasa = (p, salvo) => pasaPres(p) && FACETAS.every(([k, , f]) => k === salvo || !fil[k] || f(p) === fil[k]) &&
       (!texto.trim() || norm([p.no, p.marca, p.modelo, p.tipo, p.carroceria, p.distribucion, p.chasis, p.bastidor, p.matricula, p.codigo_ac].join(" ")).includes(norm(texto.trim())));
     const base = (lista || []).filter((p) => !nos.includes(p.no));
     const res = base.filter((p) => pasa(p));
@@ -1317,8 +1325,13 @@
         ? h("div", { "data-ventas-buscador": "1", style: { border: `1px solid ${T.border}`, borderRadius: "10px", padding: "8px", display: "flex", flexDirection: "column", gap: "6px", background: T.bgAlt } },
           h("div", { style: { display: "flex", gap: "6px", alignItems: "center" } },
             h("div", { style: { flex: 1 } }, h(Txt, { T, value: texto, onChange: setTexto, placeholder: "Código, bastidor, matrícula…" })),
-            h("button", { type: "button", onClick: () => { setFil({}); setTexto(""); }, style: { ...btn(T), padding: "5px 10px" } }, "Limpiar"),
+            h("button", { type: "button", onClick: () => { setFil({}); setTexto(""); setPres({ cifra: "", modo: "hasta" }); }, style: { ...btn(T), padding: "5px 10px" } }, "Limpiar"),
             h("button", { type: "button", onClick: () => setBuscar(false), style: { ...btn(T), padding: "5px 10px" } }, "Cerrar")),
+          h("div", { "data-ventas-filtro-presupuesto": "1", style: { display: "flex", flexWrap: "wrap", gap: "6px", alignItems: "center" } },
+            h("span", { style: { fontSize: "11px", fontWeight: 700, color: T.inkSoft, width: "86px", textTransform: "uppercase" } }, "Presupuesto"),
+            h("div", { style: { width: "130px" } }, h(Txt, { T, type: "number", value: pres.cifra, onChange: (v) => setPres({ ...pres, cifra: v }), placeholder: "€ IVA incl." })),
+            [["hasta", "Hasta"], ["desde", "Desde"], ["alrededor", "Alrededor (± " + String(Math.round(pctAl * 1000) / 10).replace(".", ",") + " %)"]].map(([k, l]) => chip(pres.modo === k, l, () => setPres({ ...pres, modo: k }), k)),
+            h("span", { style: { fontSize: "11px", color: T.inkFaint } }, "PVP con IVA, sin IEDMT; alquiler: precio de este mes")),
           lista == null ? h("div", { style: { fontSize: "12px", color: T.inkSoft } }, "Cargando vehículos…") :
             FACETAS.map(([k, l, f]) => {
               const cuenta = {}; for (const p of base.filter((x) => pasa(x, k))) { const v = f(p); if (v) cuenta[v] = (cuenta[v] || 0) + 1; }
@@ -1337,7 +1350,7 @@
             }),
             res.length > 60 ? h("div", { style: { padding: "4px 8px", fontSize: "12px", color: T.inkSoft } }, res.length + " vehículos: afina con los filtros.") : null,
             lista && !res.length ? h("div", { style: { padding: "6px 8px", fontSize: "12px", color: T.inkFaint } }, "Ningún vehículo con estos filtros.") : null))
-        : h("button", { type: "button", "data-ventas-buscar-veh": "1", onClick: () => setBuscar(true), style: { ...btn(T), alignSelf: "flex-start", padding: "5px 10px" } }, "+ Buscar vehículo concreto")) : null,
+        : h("button", { type: "button", "data-ventas-buscar-veh": "1", onClick: () => setBuscar(true), style: { ...btn(T), alignSelf: "flex-start", padding: "5px 10px" } }, "+ Filtro sobre vehículos")) : null,
       !items.length && disabled ? h("div", { style: { fontSize: "12.5px", color: T.inkFaint } }, "Sin vehículos concretos.") : null);
   }
   // Bloque de la agenda
@@ -2504,10 +2517,11 @@
   // Pestaña «Dirección» (Jose 19/12/2026): parámetros de precios de alquiler y comisiones, tramos de incentivo por mes,
   // coeficientes de cumplimiento, comisiones congeladas al facturar (totales por comercial y mes, Excel) e historial de
   // cambios. La ven admin y gestores; solo Dirección (admin, gerente, responsable del CRM) cambia valores (RLS en la BD).
-  const PARAM_PCT = ["ahorro_participacion", "interes_bancario_anual", "coste_capital_anual", "tesoreria_120", "tesoreria_90", "tesoreria_60", "tesoreria_30", "tesoreria_limite", "iedmt_tipo", "iedmt_reduccion", "iva", "depreciacion_mes", "exento_pct", "particular_pct_inicial", "particular_pct_final", "comision_base", "comision_mejora",
+  const PARAM_PCT = ["presupuesto_alrededor_pct", "ahorro_participacion", "interes_bancario_anual", "coste_capital_anual", "tesoreria_120", "tesoreria_90", "tesoreria_60", "tesoreria_30", "tesoreria_limite", "iedmt_tipo", "iedmt_reduccion", "iva", "depreciacion_mes", "exento_pct", "particular_pct_inicial", "particular_pct_final", "comision_base", "comision_mejora",
     "comision_nuevo", "comision_gestion", "ocasion_tope_bajo_objetivo"];
   const PARAM_ORDEN = [
     ["Mano de obra en las ofertas (editable en cada oferta)", ["mo_tarifa_hora", "mo_coste_hora"]],
+    ["Filtro por presupuesto (Interés y alta rápida)", ["presupuesto_alrededor_pct"]],
     ["Precio de alquiler", ["iedmt_tipo", "iedmt_reduccion", "iva", "depreciacion_mes", "exencion_meses", "mes_objetivo", "mes_maximo"]],
     ["Reparto del ahorro fiscal (S)", ["particular_pct_inicial", "particular_pct_final", "particular_mes_inicio", "particular_mes_fin", "exento_pct"]],
     ["Comisión de alquiler", ["comision_base", "comision_mejora"]],
@@ -3836,10 +3850,12 @@
           style: { padding: "12px 18px", fontSize: "15px", fontFamily: "inherit", background: "none", border: "none", borderBottom: `3px solid ${pest === k ? MARCA.principal : "transparent"}`, marginBottom: "-1px", fontWeight: pest === k ? 700 : 400, color: pest === k ? R.tx : R.suave, cursor: "pointer" } }, l))),
       pest === "actividad" ? panelPest(h(BloqueActividades, { ctx, sinBoton: true, o: { ...o, _intC: d.intC, _intM: d.intM, _intV: d.intV, _ficha: d.ficha, _bc: d.bc }, acts: d.acts, nueva: nuevaAct, setNueva: (v) => (v ? pedir(() => setNuevaAct(true), "registrar la actividad") : setNuevaAct(false)), onHecho: cargar }))
       : pest === "interes" ? panelPest(
-          h("div", { style: { marginBottom: "10px" } }, h(Lbl, { T }, "Vehículos concretos (BC / HQ)"),
+          // Jose 23/12/2026: primero «Filtro libre» (preferencias, aunque no las tengamos) y después «Filtro sobre vehículos»
+          h("div", { style: { marginBottom: "12px" } }, h(Lbl, { T }, "Filtro libre (preferencias del cliente)"),
+            h(SelectorIntereses, { ctx, disabled: dis, valC: d.intC, valM: d.intM, onC: (v) => toggleInteres("ventas_oportunidad_catalogo", "catalogo_id", d.intC, v), onM: (v) => toggleInteres("ventas_oportunidad_modelo", "modelo_id", d.intM, v) })),
+          h("div", { style: { marginBottom: "10px" } }, h(Lbl, { T }, "Filtro sobre vehículos (BC / HQ)"),
             cajaCambioVeh("interes"),
-            h(VehiculosInteres, { ctx, disabled: dis, items: d.vehs, opId: o.id, onAdd: vehAnadir, onEstado: vehEstado, onElegir: vehElegir, onQuitarEleccion: vehQuitarEleccion, comprometido: !!(fa.compromiso || fa.tipo === "ganada") })),
-          h(SelectorIntereses, { ctx, disabled: dis, valC: d.intC, valM: d.intM, onC: (v) => toggleInteres("ventas_oportunidad_catalogo", "catalogo_id", d.intC, v), onM: (v) => toggleInteres("ventas_oportunidad_modelo", "modelo_id", d.intM, v) }))
+            h(VehiculosInteres, { ctx, disabled: dis, items: d.vehs, opId: o.id, onAdd: vehAnadir, onEstado: vehEstado, onElegir: vehElegir, onQuitarEleccion: vehQuitarEleccion, comprometido: !!(fa.compromiso || fa.tipo === "ganada") })))
       : pest === "vehiculo" ? panelPest(
           (() => {
             // Precio de venta previsto junto al vehículo (Jose 15/12/2026): se PROPONE el precio del mes con un botón.
