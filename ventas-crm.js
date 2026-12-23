@@ -682,8 +682,9 @@
     const [verVeh, setVerVeh] = useState(null);
     if (ctx.stErr || !ctx.st || !ctx.st.stock.length) return null;
     const stock = ctx.st.stock;
-    const top = stock.filter((s) => s.nivel && s.nivel <= 2).slice(0, 4);
-    const lista = top.length ? top : stock.filter((s) => s.nivel).slice(0, 4);
+    // Jose 24/12/2026: dos filas de 6 (antes 4); se completa con los siguientes grados
+    const top = stock.filter((s) => s.nivel && s.nivel <= 2).slice(0, 12);
+    const lista = top.length >= 12 ? top : [...top, ...stock.filter((s) => s.nivel && s.nivel > 2)].slice(0, 12);
     if (!lista.length) return null;
     const abiertas = ops.filter((o) => ["abierta", "aplazada"].includes((cat.fase[o.fase_id] || {}).tipo));
     const quien = (s) => {
@@ -701,13 +702,13 @@
         h("span", { style: { flex: 1 } }),
         h("span", { style: { color: R.suave } }, Object.entries(porTipo).map(([t, n]) => t + " " + n).join(" · ")),
         h("button", { type: "button", "data-ventas-ver-stock": "1", onClick: onVerStock, style: { background: "none", border: "none", padding: 0, cursor: "pointer", fontFamily: "inherit", fontSize: "14px", color: R.tit, textDecoration: "underline" } }, "Ver todo el stock")),
-      h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "10px" } },
+      h("div", { style: { display: "grid", gridTemplateColumns: "repeat(6, minmax(0, 1fr))", gap: "10px" } },
         lista.map((s) => { const pl = precioLista(s); const c = quien(s); const urg = s.nivel === 1;
           return h("button", { key: s.no, type: "button", "data-ventas-prio": s.no, onClick: () => setVerVeh(s), style: { ...tarjeta({ borderRadius: "14px", padding: "12px 14px" }), textAlign: "left", fontFamily: "inherit", cursor: "pointer", fontSize: "13px", display: "flex", flexDirection: "column", gap: "4px", minWidth: 0, color: R.tx } },
             h("div", { style: { display: "flex", justifyContent: "space-between", gap: "8px" } }, h(NivelChip, { s }), h("b", null, pl ? eurT(pl.precio) : "—")),
             h("b", { style: { fontSize: "14px", marginTop: "4px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, [s.marca, s.modelo].filter(Boolean).join(" ") || s.no),
             h("span", { style: { color: R.suave } }, [codVeh(s), s.tipo].filter(Boolean).join(" · ")),
-            h("span", { style: { color: urg ? R.rojo : R.ambarTxt, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, title: s.motivo || "" }, s.motivo || GRADO_DESC[s.nivel || 0]),
+            h("span", { style: { color: urg ? R.rojo : R.ambarTxt, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, title: ((s._grado && claveStock(s)) || {}).motivo || s.motivo || "" }, ((s._grado && claveStock(s)) || {}).motivo || s.motivo || GRADO_DESC[s.nivel || 0]),
             h("span", { style: { marginTop: "4px", color: c.mias ? R.tit : R.suave, fontWeight: c.mias ? 700 : 400 } },
               c.mias ? "★ " + (c.mias === 1 ? "1 cliente tuyo lo busca" : c.mias + " clientes tuyos lo buscan") : c.equipo ? (c.equipo === 1 ? "1 cliente del equipo" : c.equipo + " clientes del equipo") : "Sin clientes que encajen")); })));
   }
