@@ -1123,12 +1123,42 @@
   const NIV = { 1: { bg: "#8E1B1B", bd: "#6F1010", fg: "#FFFFFF" }, 2: { bg: "#E53935", bd: "#C62828", fg: "#FFFFFF" }, 3: { bg: "#E98300", bd: "#C96F00", fg: "#1E1E1E" }, 4: { bg: "#F2D24B", bd: "#E0BE2F", fg: "#1E1E1E" }, 5: { bg: "#E6E9ED", bd: "#C9D0D8", fg: "#37424A" }, 0: { bg: "#FFFFFF", bd: "#D3D8DE", fg: "#8A94A3" } };
   const NIV_ANT = { 1: NIV[1], 2: NIV[3], 3: NIV[4], 0: NIV[0] };
   const GRADO = { 1: "Crítico", 2: "Urgente", 3: "Prioritario", 4: "Normal", 5: "Sin prisa", 0: "Sin datos" };
-  const GRADO_DESC = { 1: "pagados, ocasión y alquiler desde el mes 30", 2: "pago al fabricante en 60 días o menos, factura vencida, alquiler meses 28–29", 3: "Cetelem, pago en 61–90 días, alquiler meses 22–27", 4: "factura de compra sin vencer", 5: "pedidos sin llegar, alquiler antes del mes 22, gestión de venta", 0: "revisar" };
+  const GRADO_DESC = {};
+  // Textos de cada grado con los meses de alquiler de Parámetros (Jose 23/12/2026: antes eran fijos 22/28/30 aunque se cambiaran)
+  function ponGradoDesc(m) {
+    const pri = m.pri ?? 22, urg = m.urg ?? 28, cri = m.cri ?? 30, nor = m.nor;
+    const tramo = (a, b) => (b - 1 > a ? "meses " + a + "–" + (b - 1) : "mes " + a);
+    Object.assign(GRADO_DESC, { 1: "pagados, ocasión y alquiler desde el mes " + cri, 2: "pago al fabricante en 60 días o menos, factura vencida, alquiler " + tramo(urg, cri),
+      3: "Cetelem, pago en 61–90 días, alquiler " + tramo(pri, urg), 4: "factura de compra sin vencer" + (nor != null && nor < pri ? ", alquiler " + tramo(nor, pri) : ""),
+      5: "pedidos sin llegar, alquiler antes del mes " + (nor != null && nor < pri ? nor : pri) + ", gestión de venta", 0: "revisar" });
+  }
+  ponGradoDesc({});
   const nombreNivel = (s) => (s && s._grado ? GRADO[s.nivel || 0] : s && s.nivel ? "N" + s.nivel : "—");
   const NivelChip = ({ s, txt }) => { const k = ((s && s._grado) ? NIV : NIV_ANT)[(s && s.nivel) || 0] || NIV[0]; return h("span", { style: { display: "inline-block", minWidth: "34px", textAlign: "center", padding: "1px 6px", borderRadius: "5px", fontSize: "11.5px", fontWeight: 800, background: k.bg, color: k.fg, border: `1px solid ${k.bd}`, whiteSpace: "nowrap" } }, txt || (s && s._grado ? GRADO[s.nivel || 0] : s && s.nivel ? s.nivel + "." + s.grupo : "—")); };
   const codVeh = (p) => (p && (p.codigo_ac || p.hq_codigo || p.matricula || p.no)) || "—";
   const eur2 = eur;
   const diasEntre = (a, b) => Math.round((new Date(b + "T12:00:00") - new Date(a + "T12:00:00")) / 86400000);
+  // Stock (Jose 23/12/2026): motivo, fecha clave y días según el tipo de vehículo. null = como antes.
+  const fechaMas = (iso, meses) => { const [y, m, d] = String(iso).slice(0, 10).split("-").map(Number); const x = new Date(Date.UTC(y, m - 1 + meses, d));
+    return x.getUTCFullYear() + "-" + pad(x.getUTCMonth() + 1) + "-" + pad(x.getUTCDate()); };
+  function claveStock(s) {
+    const t = String(s.tipo || "").toLowerCase(), hoy = hoyISO(), d10 = (v) => (v ? String(v).slice(0, 10) : null);
+    const cuenta = (fecha, pasado) => { const n = diasEntre(hoy, fecha); return n >= 0 ? { txt: "Faltan " + n, rojo: false } : { txt: pasado + " " + (-n), rojo: true }; };
+    if (t === "alquiler" && s.hq_fecha_entrada) {
+      const f2 = fechaMas(s.hq_fecha_entrada, 24);   // 2 años desde la puesta en alquiler (entrada en HQ)
+      return { motivo: s.grado_motivo || s.motivo, fecha: "2 años: " + fFecha(f2), dias: cuenta(f2, "Sobrepasado") };
+    }
+    if (t !== "nuevo") return null;
+    if (s.pagado) { const fp = d10(s.fecha_pagado) || d10(s.grado_fecha);
+      return { motivo: "Pagado", fecha: fp ? "pagado " + fFecha(fp) : "—", dias: fp ? { txt: String(Math.max(0, diasEntre(fp, hoy))), rojo: true } : null }; }
+    if (s.en_cetelem) { const pv = d10(s.pago_vigente);
+      return { motivo: s.primer_interes ? "Generando intereses desde " + fFecha(s.primer_interes) : "En Cetelem, aún sin intereses",
+        fecha: pv ? "Pago def. " + fFecha(pv) : null, dias: pv ? cuenta(pv, "Vencido") : null }; }
+    if (s.factura_compra_vencimiento) { const fv = d10(s.factura_compra_vencimiento);
+      return { motivo: fv < hoy ? "Factura de compra vencida sin pagar" : "Factura de compra sin vencer", fecha: "Vencimiento " + fFecha(fv), dias: cuenta(fv, "Excedidos") }; }
+    if (!s.factura_compra_fecha) return { motivo: s.grado_motivo || s.motivo, fecha: "—", dias: null };   // pedido sin llegar
+    return null;
+  }
   // Empresa de BC donde está la unidad (script 31): nombre corto para la lista
   // Ubicación = ciudad del cockpit (Jose 20/12/2026): BC trae la dirección completa de la base; Quart de Poblet = Valencia
   const ciudadDe = (u) => {
@@ -1145,15 +1175,18 @@
   // Lecturas que pueden fallar si aún no está ejecutado su script: no bloquean la pantalla
   const leerSuave = async (pr) => { try { return await q(pr); } catch (e) { return null; } };
   async function cargarStock(verRevisar) {
-    const [stock, uso, emp, sync, revisar, venc] = await Promise.all([
+    const [stock, uso, emp, sync, revisar, parAlq, venc] = await Promise.all([
       crono("stock_vista", (async () => { const g = await leerSuave(sb().from("ventas_stock_grado").select("*").limit(2000));   // script 53
         return g || q(sb().from("ventas_stock_prioridad").select("*").limit(2000)); })()),
       crono("stock_uso", q(sb().from("ventas_vehiculo_uso").select("*").limit(10000))),
       leerSuave(sb().from("ventas_bc_producto").select("no,empresa,fecha_matriculacion").limit(5000)),                  // script 31
       leerSuave(sb().from("ventas_sync_estado").select("*")),                                       // script 31
       verRevisar ? leerSuave(sb().from("ventas_vehiculo_revisar").select("*").limit(500)) : null,  // script 31
+      leerSuave(sb().from("ventas_parametro").select("clave,valor").in("clave", ["prioridad_alquiler_normal", "prioridad_alquiler_prioritario", "prioridad_alquiler_urgente", "prioridad_alquiler_critico"])),
       crono("stock_vencimientos", leerSuave(sb().from("ventas_vehiculo_vencimiento").select("no,semaforo,dias_pago,pago_vigente,prorroga_estado").limit(2000))),  // script 45
     ]);
+    { const m = Object.fromEntries((parAlq || []).map((r) => [r.clave.replace("prioridad_alquiler_", ""), Number(r.valor)]));
+      ponGradoDesc({ pri: m.prioritario, urg: m.urgente, cri: m.critico, nor: m.normal }); }
     for (const x of stock) if ("grado" in x) { x._grado = true; x.nivel = x.grado || 0; x.grupo = null; x.motivo = x.grado_motivo; x.fecha_clave = x.grado_fecha; }
     const alqNos = stock.filter(esAlquiler).map((x) => x.no);
     // La simulación de prioridad de los nuevos (script 46) tarda varios segundos: se pide aparte, después (recargarStock)
@@ -2203,9 +2236,9 @@
     const th = (t, r) => h("th", { style: { textAlign: r ? "right" : "left", fontSize: "11px", color: R.suave, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".4px", padding: "8px 8px", borderBottom: `1px solid ${R.borde}`, background: R.fila, whiteSpace: "nowrap" } }, t);
     const td = (c, st) => h("td", { style: { padding: "7px 8px", borderBottom: `1px solid ${R.linea}`, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", ...st } }, c);
     // Un bloque por grupo de prioridad (nivel): se ven 10 vehículos y el resto con scroll dentro del grupo
-    const colg = h("colgroup", null, ["88px", "240px", "140px", "260px", "150px", null, "160px", "60px", "140px", "64px", "124px"].map((w, i) => h("col", { key: i, style: w ? { width: w } : null })));
+    const colg = h("colgroup", null, ["92px", "250px", "100px", "110px", "130px", null, "158px", "130px", "92px", "58px", "122px"].map((w, i) => h("col", { key: i, style: w ? { width: w } : null })));
     const cabecera = () => { const f = th;
-      return h("thead", null, h("tr", null, f(ctx.st.stock.some((x) => x._grado) ? "Prioridad" : "Nivel"), f("Vehículo"), f("Código"), f("Tipo"), f(h("span", { title: "Alquiler: precio del mes actual para particular (cuadro de precios). Nuevos y ocasión: " + NOTA_PVP + "." }, "Precio IVA incl. ⓘ"), 1), f("Motivo"), f("Fecha clave"), f("Días", 1), f("Intereses Cetelem", 1), f("Oport.", 1), f(""))); };
+      return h("thead", null, h("tr", null, f(ctx.st.stock.some((x) => x._grado) ? "Prioridad" : "Nivel"), f("Vehículo"), f("Código"), f("Tipo"), f(h("span", { title: "Alquiler: precio del mes actual para particular (cuadro de precios). Nuevos y ocasión: " + NOTA_PVP + "." }, "Precio IVA incl. ⓘ"), 1), f("Motivo"), f("Fecha clave"), f("Días", 1), f(h("span", { title: "Intereses de Cetelem acumulados" }, "Intereses"), 1), f("Oport.", 1), f(""))); };
     const grupos = [];
     let filas = null;
     for (const s of lista) {
@@ -2215,6 +2248,7 @@
       grupos[grupos.length - 1].n++;
       const dias = s.fecha_clave ? diasEntre(s.fecha_clave, hoyISO()) : null;
       const cuentaAtras = s.nivel === 2 && s.grupo === 2 && s.dias_para_pagar != null;
+      const cl = s._grado ? claveStock(s) : null;
       const atrasPago = s._grado && [2, 3, 4].includes(s.nivel) && String(s.tipo || "").toLowerCase() === "nuevo" && s.dias_pago != null;
       const usos = ((ctx.st.usoPor[s.no]) || []).filter((u) => !u.anulada && u.estado !== "descartado" && ["abierta", "aplazada"].includes(u.fase_tipo));
       filas.push(h("tr", { key: s.no, "data-ventas-stock": s.no },
@@ -2222,13 +2256,14 @@
         td(h("button", { type: "button", "data-ventas-stock-ver": s.no, title: "Ver los datos del vehículo", onClick: () => setVerVeh(s), style: { background: "none", border: "none", padding: 0, cursor: "pointer", fontFamily: "inherit", fontSize: "inherit", fontWeight: 700, color: T.ink, textDecoration: "underline", textDecorationColor: T.borderHi, textUnderlineOffset: "3px", maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, [s.marca, s.modelo].filter(Boolean).join(" ") || s.no), { maxWidth: "260px", overflow: "hidden", textOverflow: "ellipsis" }),
         td(esManual(s.no) ? h("span", { title: "Alta manual" }, codVeh(s), " ", h(Chip, { c: "gris" }, "M"))
           : /costa\s*blanca/i.test(s.empresa || "") ? h("span", { title: "Empresa de BC: " + s.empresa }, codVeh(s), " ", h(Chip, { c: "gris" }, "CB")) : codVeh(s), { color: T.inkSoft }),
-        td(s.alq ? h("span", null, s.tipo || "—", " ", chipMesAlquiler(s.alq.n, { mes_objetivo: s.alq.mes_objetivo, mes_maximo: s.alq.mes_maximo }))
+        td(s.alq && !s._grado ? h("span", null, s.tipo || "—", " ", chipMesAlquiler(s.alq.n, { mes_objetivo: s.alq.mes_objetivo, mes_maximo: s.alq.mes_maximo }))
           : s.venc ? h("span", null, s.tipo || "—", " ", s._grado ? null : chipSemaforo(s.venc), s.prio && s.prio.activo ? h("span", { "data-ventas-vender-primero": s.no, title: "Simulación: comisión " + eur2(s.prio.total) + " al PVP (ordinaria " + eur2(s.prio.a) + ")" }, " ", h(Chip, { c: "verde" }, "★ Vender primero")) : null) : (s.tipo || "—")),
         (() => { const pl = precioLista(s); return h("td", { title: pl ? pl.txt : "", style: { padding: "7px 8px", borderBottom: `1px solid ${R.linea}`, whiteSpace: "nowrap", textAlign: "right", fontVariantNumeric: "tabular-nums" } }, pl ? eurT(pl.precio) : "—"); })(),
-        td(h("span", { title: s.motivo || "" }, s.motivo), { color: T.inkSoft, overflow: "hidden", textOverflow: "ellipsis" }),
-        td(atrasPago ? "pago definitivo " + fFecha(s.pago_vigente) : s._grado ? (String(s.tipo || "").toLowerCase() === "alquiler" ? "entrada HQ " : "desde ") + fFecha(s.fecha_clave)
+        td(h("span", { title: (cl && cl.motivo) || s.motivo || "" }, (cl && cl.motivo) || s.motivo), { color: T.inkSoft, overflow: "hidden", textOverflow: "ellipsis" }),
+        cl && cl.fecha ? td(cl.fecha) : td(atrasPago ? "pago definitivo " + fFecha(s.pago_vigente) : s._grado ? (String(s.tipo || "").toLowerCase() === "alquiler" ? "entrada HQ " : "desde ") + fFecha(s.fecha_clave)
           : s.nivel === 1 ? "en stock " + fFecha(s.fecha_clave) : cuentaAtras ? "pagar antes del " + fFecha(s.fecha_limite_pago) : fFecha(s.fecha_clave)),
-        atrasPago ? td(s.dias_pago < 0 ? "vencido " + (-s.dias_pago) : "quedan " + s.dias_pago, { textAlign: "right", color: s.dias_pago <= 60 ? CH.rojo.fg : T.ink, fontWeight: s.dias_pago <= 60 ? 700 : 400 })
+        cl && cl.dias ? td(cl.dias.txt, { textAlign: "right", color: cl.dias.rojo ? CH.rojo.fg : T.ink, fontWeight: cl.dias.rojo ? 700 : 400 })
+        : atrasPago ? td(s.dias_pago < 0 ? "vencido " + (-s.dias_pago) : "quedan " + s.dias_pago, { textAlign: "right", color: s.dias_pago <= 60 ? CH.rojo.fg : T.ink, fontWeight: s.dias_pago <= 60 ? 700 : 400 })
         : s._grado ? td(dias == null ? "—" : String(dias), { textAlign: "right" })
         : cuentaAtras
           // Cetelem (Jose 12/12/2026): cuenta atrás hasta el último día para pagar (un año desde la factura de compra)
@@ -2473,7 +2508,7 @@
     ["Comparador: comisión actual de alquiler", ["comparador_alquiler_fijo", "comparador_alquiler_mes"]],
     ["Nuevos en stock (simulación): ahorro y tesorería", ["ahorro_participacion", "interes_bancario_anual", "coste_capital_anual", "horizonte_meses", "tesoreria_120", "tesoreria_90", "tesoreria_60", "tesoreria_30", "tesoreria_limite"]],
     ["Vencimientos de nuevos y semáforo", ["pago_definitivo_meses", "prorroga_meses", "semaforo_critico", "semaforo_urgente", "semaforo_preferente", "semaforo_preventivo"]],
-    ["Prioridad de venta en Stock (alquiler: mes desde el que sube de grado)", ["prioridad_alquiler_prioritario", "prioridad_alquiler_urgente", "prioridad_alquiler_critico"]],
+    ["Prioridad de venta en Stock (alquiler: mes desde el que sube de grado)", ["prioridad_alquiler_normal", "prioridad_alquiler_prioritario", "prioridad_alquiler_urgente", "prioridad_alquiler_critico"]],
   ];
   const PARAM_TXT = {
     mo_tarifa_hora: "Precio por hora que se cobra al cliente", mo_coste_hora: "Coste por hora del taller",
@@ -2713,7 +2748,7 @@
             if (!r || !r.length) throw new Error("Sin permiso para cambiarlo (solo Dirección).");
           }
         }
-        setMsg("Guardado. Se aplica a los cálculos desde ahora; las comisiones ya congeladas no cambian."); await cargar();
+        setMsg("Guardado. Se aplica a los cálculos desde ahora; las comisiones ya congeladas no cambian."); await cargar(); if (ctx.recargarStock) ctx.recargarStock();
       } catch (e) { setErr(errTxt(e)); }
       setOcupado(false);
     }
