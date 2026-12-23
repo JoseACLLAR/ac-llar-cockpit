@@ -1718,7 +1718,7 @@
 
   function ComisionOp({ ctx, o, nv }) {
     const { T } = ctx;
-    const ve = ctx.verCom && (ctx.rol === "admin" || ctx.gestor || (ctx.rol === "comercial" && String(o.responsable_email || "").toLowerCase() === String(ctx.yo || "").toLowerCase()));
+    const ve = ctx.verCom && (ctx.rol === "admin" || ctx.fijaObj || (ctx.rol === "comercial" && String(o.responsable_email || "").toLowerCase() === String(ctx.yo || "").toLowerCase()));
     const [recalc, setRecalc] = useState(false);
     // «Recalcular» una comisión congelada (Jose 20/12/2026; solo Dirección): vuelve a poner el importe de la factura
     async function recalcular() {
@@ -1897,7 +1897,7 @@
       if (!ctx.verCom) return setCom({});
       const c = {};
       for (const o of ops) {
-        const ve = ctx.rol === "admin" || ctx.gestor || String(o.responsable_email || "").toLowerCase() === String(ctx.yo || "").toLowerCase();
+        const ve = ctx.rol === "admin" || ctx.fijaObj || String(o.responsable_email || "").toLowerCase() === String(ctx.yo || "").toLowerCase();
         if (!ve) continue;
         const cg = await leerSuave(sb().from("ventas_comision").select("comision_total, calculada_at").eq("oportunidad_id", o.id).maybeSingle());
         if (cg) { c[o.id] = { total: cg.comision_total, cong: cg.calculada_at }; continue; }
