@@ -253,13 +253,14 @@
     const ops = await q(sb().from("ventas_oportunidad_resumen").select("*").eq("anulada", false).order("fecha_entrada", { ascending: false }).limit(3000));
     const ids = ops.map((o) => o.id);
     // Todo a la vez (Jose 21/12/2026: la carga iba lenta)
-    const [fichas, icat, imod, iveh, vehs] = await Promise.all([
+    const [fichas, icat, imod, iveh, vehs, corr] = await Promise.all([
       enTrozos("ventas_ficha", "*", "id", ops.map((o) => o.ficha_id)),
       enTrozos("ventas_oportunidad_catalogo", "oportunidad_id,catalogo_id", "oportunidad_id", ids),
       enTrozos("ventas_oportunidad_modelo", "oportunidad_id,modelo_id", "oportunidad_id", ids),
       // vehículos concretos del interés (script 09); si aún no existe la tabla, sin ellos
       enTrozos("ventas_oportunidad_vehiculo", "oportunidad_id,vehiculo_bc_no,estado", "oportunidad_id", ids).catch(() => []),
       leerProductos(ops.map((o) => o.vehiculo_bc_no).filter(Boolean)),
+      enTrozos("ventas_oportunidad_responsable", "oportunidad_id,email,porcentaje", "oportunidad_id", ids).catch(() => []),   // script 66
     ]);
     const cliDe = await leerClientesBC(fichas);
     const intV = {};
@@ -269,7 +270,8 @@
     const intC = {}, intM = {};
     for (const r of icat) (intC[r.oportunidad_id] = intC[r.oportunidad_id] || []).push(r.catalogo_id);
     for (const r of imod) (intM[r.oportunidad_id] = intM[r.oportunidad_id] || []).push(r.modelo_id);
-    return ops.map((o) => { const fi = fichaIdx[o.ficha_id] || null; return { ...o, _ficha: fi, _bc: cliDe(fi, o.vehiculo_bc_no && vehIdx[o.vehiculo_bc_no] ? vehIdx[o.vehiculo_bc_no].empresa : null), _intC: intC[o.id] || [], _intM: intM[o.id] || [], _intV: intV[o.id] || [], _veh: o.vehiculo_bc_no ? vehIdx[o.vehiculo_bc_no] || null : null }; });
+    const corrDe = {}; for (const r of corr || []) (corrDe[r.oportunidad_id] = corrDe[r.oportunidad_id] || []).push(r);
+    return ops.map((o) => { const fi = fichaIdx[o.ficha_id] || null; return { ...o, _corr: corrDe[o.id] || [], _ficha: fi, _bc: cliDe(fi, o.vehiculo_bc_no && vehIdx[o.vehiculo_bc_no] ? vehIdx[o.vehiculo_bc_no].empresa : null), _intC: intC[o.id] || [], _intM: intM[o.id] || [], _intV: intV[o.id] || [], _veh: o.vehiculo_bc_no ? vehIdx[o.vehiculo_bc_no] || null : null }; });
   }
   const nombreModelo = (cat, id) => { let m = cat.modelo[id]; if (m && m.fusionado_en && cat.modelo[m.fusionado_en]) m = cat.modelo[m.fusionado_en]; if (!m) return null; const marca = cat.nom(m.marca_id); return (marca && marca !== "—" && !/^otras$/i.test(marca) ? marca + " " : "") + m.nombre; };
   const nombreCli = (fi, bc) => (bc && bc.nombre) || (fi && (fi.nombre || fi.persona_contacto)) || (fi ? "(ficha sin nombre)" : "(anónimo)");
@@ -278,7 +280,18 @@
 
   // Puede editar la oportunidad (refleja la policy; la base de datos decide de verdad)
   const textoProx = (cat, o) => [((cat.accion[o.accion_siguiente_id] || {}).nombre || ""), o.proxima_accion_nota || (o.accion_siguiente_id ? "" : "Sin próxima acción")].filter(Boolean).join(": ") + (o.fecha_proxima_accion ? " · " + fFechaHora(o.fecha_proxima_accion) : "");
-  const puedeEditar = (ctx, o) => ctx.rol === "admin" || ctx.gestor || (ctx.rol === "comercial" && o && o.responsable_email === ctx.yo);
+  // Varios responsables (Jose 23/12/2026, script 66): el principal y los corresponsables; reparto a partes iguales
+  // salvo que Dirección ponga % a los corresponsables (el principal se queda el resto hasta 100)
+  const esMia = (o, yo) => !!o && !!yo && (o.responsable_email === yo || (o._corr || []).some((c) => c.email === yo));
+  function cuotaDe(o, email) {
+    const cs = (o && o._corr) || [];
+    if (!cs.length) return o && o.responsable_email === email ? 1 : 0;
+    const conPct = cs.some((c) => c.porcentaje != null);
+    if (o.responsable_email === email) return conPct ? Math.max(0, 100 - cs.reduce((t, c) => t + Number(c.porcentaje || 0), 0)) / 100 : 1 / (cs.length + 1);
+    const c = cs.find((x) => x.email === email); if (!c) return 0;
+    return conPct ? Number(c.porcentaje || 0) / 100 : 1 / (cs.length + 1);
+  }
+  const puedeEditar = (ctx, o) => ctx.rol === "admin" || ctx.gestor || (ctx.rol === "comercial" && esMia(o, ctx.yo));
 
   // ================= agenda =================
   function clasificar(o, cat, ahora) {
@@ -356,12 +369,13 @@
   const enTemp = (iso, y) => !!iso && tempDe(String(iso).slice(0, 10)) === y;
   // Conseguidos por mes y tipo: compromisos en el mes de su señal (o de la factura si se facturó sin señal),
   // menos las señales devueltas (Compromiso → Perdida) en el mes en que se pierden (Jose 09/12/2026).
-  function conseguidosPorMes(ops, cat) {
+  function conseguidosPorMes(ops, cat, peso) {
     const r = {}; const suma = (mes, t, n) => { if (!mes || !t) return; r[mes] = r[mes] || {}; r[mes][t] = (r[mes][t] || 0) + n; };
     for (const o of ops) {
       if (o.anulada || !o.fecha_compromiso) continue;
-      suma(mesDe(o.fecha_compromiso), o.tipo_vehiculo_id, 1);
-      if ((cat.fase[o.fase_id] || {}).tipo === "perdida") suma(mesDe(o.fecha_perdida || o.fecha_compromiso), o.tipo_vehiculo_id, -1);
+      const p = peso ? peso(o) : 1;   // aportación de cada responsable según el reparto (script 66)
+      suma(mesDe(o.fecha_compromiso), o.tipo_vehiculo_id, p);
+      if ((cat.fase[o.fase_id] || {}).tipo === "perdida") suma(mesDe(o.fecha_perdida || o.fecha_compromiso), o.tipo_vehiculo_id, -p);
     }
     return r;
   }
@@ -492,7 +506,7 @@
     const obj = (objetivos || []).filter((x) => x.centro_id == null && !x.responsable_email);
     const plan = {}; for (const x of obj) { const m = mesDe(x.mes); plan[m] = plan[m] || {}; plan[m][x.tipo_vehiculo_id] = (plan[m][x.tipo_vehiculo_id] || 0) + Number(x.unidades || 0); }
     const cons = conseguidosPorMes(ops, cat);
-    const mias = conseguidosPorMes(ops.filter((o) => o.responsable_email === yo), cat);
+    const mias = conseguidosPorMes(ops.filter((o) => esMia(o, yo)), cat, (o) => cuotaDe(o, yo));
     const sumMes = (src, m) => Object.values(src[m] || {}).reduce((s, n) => s + n, 0);
     const meses = mesesTemp(temp).filter((m) => m <= mes);
     const tipos = (cat.porLista.estado_vehiculo || []).filter((c) => (plan[mes] || {})[c.id] || (cons[mes] || {})[c.id]);
@@ -501,7 +515,7 @@
     const fin = new Date(Number(mes.slice(0, 4)), Number(mes.slice(5, 7)), 0);
     const quedan = Math.max(0, Math.round((fin - iniDia()) / 864e5) + 1);
     const faltan = Math.max(0, planMes - consMes);
-    const acuerdo = ops.filter((o) => o.responsable_email === yo && (cat.fase[o.fase_id] || {}).clave === "acuerdo").length;
+    const acuerdo = ops.filter((o) => esMia(o, yo) && (cat.fase[o.fase_id] || {}).clave === "acuerdo").length;
     const abiertas = opsFiltro.filter((o) => (cat.fase[o.fase_id] || {}).tipo === "abierta");
     const ponderado = opsFiltro.filter((o) => ["abierta", "aplazada"].includes((cat.fase[o.fase_id] || {}).tipo)).reduce((s, o) => s + Number(o.valor_ponderado || 0), 0);
     const lblR = (t) => h("div", { style: { fontSize: "12px", fontWeight: 700, color: R.suave, textTransform: "uppercase" } }, t);
@@ -530,7 +544,7 @@
             verDetalle ? "Ocultar el detalle de objetivos" : "Ver el detalle de objetivos (temporada y saldos)")),
         h("div", { "data-ventas-aportacion": "1", style: { width: "180px", borderLeft: `1px solid ${R.linea}`, paddingLeft: "20px" } },
           lblR("Tu aportación"),
-          h("div", { style: { fontSize: "28px", fontWeight: 700, marginTop: "2px", color: R.tx } }, Math.max(0, miasMes), h("span", { style: { fontSize: "14px", color: R.suave, fontWeight: 400 } }, " de " + Math.max(0, consMes))),
+          h("div", { style: { fontSize: "28px", fontWeight: 700, marginTop: "2px", color: R.tx } }, String(Math.round(Math.max(0, miasMes) * 100) / 100).replace(".", ","), h("span", { style: { fontSize: "14px", color: R.suave, fontWeight: 400 } }, " de " + Math.max(0, consMes))),
           h("div", { style: { fontSize: "13px", color: R.suave } }, "Temporada: " + consTemp + (planTemp ? " / " + planTemp : "") + " equipo"),
           acuerdo ? h("div", { style: { fontSize: "13px", marginTop: "4px" } }, acuerdo + (acuerdo === 1 ? " tuya" : " tuyas") + " en " + ((cat.fases.find((f) => f.clave === "acuerdo") || {}).nombre || "Acuerdo verbal")) : null)),
       h("div", { style: { flex: "1 1 300px", display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" } },
@@ -572,7 +586,7 @@
           ms ? h(NivelChip, { s: ms, txt: nombreNivel(ms) }) : null,
           h(Chip, { c: colorFase(f) }, f.nombre || "—")));
     };
-    return h("div", { "data-ventas-lista": "1", style: { ...tarjeta({ overflow: "hidden" }), flex: "0 1 440px", minWidth: "300px", display: "flex", flexDirection: "column" } },
+    return h("div", { "data-ventas-lista": "1", style: { ...tarjeta({ overflow: "hidden" }), flex: "3 1 560px", minWidth: "320px", display: "flex", flexDirection: "column" } },
       h("div", { style: { display: "flex", flexWrap: "wrap", gap: "6px", padding: "12px 14px", borderBottom: `1px solid ${R.borde}` } },
         chip(filtro.resp === "__yo" || filtro.resp === yo, "Mías", () => setFiltro({ ...filtro, resp: "__yo" }), "mias"),
         chip(!filtro.resp, "Equipo", () => setFiltro({ ...filtro, resp: "" }), "equipo"),
@@ -610,7 +624,7 @@
       })();
       return () => { vivo = false; };
     }, [o && o.id]);
-    if (!o) return h("div", { "data-ventas-previa": "0", style: { ...tarjeta({ padding: "40px 26px" }), flex: "1 1 480px", minWidth: 0, color: R.suave, fontSize: "14px", textAlign: "center" } }, "Elige una oportunidad de la lista para ver su resumen.");
+    if (!o) return h("div", { "data-ventas-previa": "0", style: { ...tarjeta({ padding: "40px 26px" }), flex: "2 1 400px", minWidth: 0, color: R.suave, fontSize: "14px", textAlign: "center" } }, "Elige una oportunidad de la lista para ver su resumen.");
     const f = cat.fase[o.fase_id] || {};
     const aplazada = f.tipo === "aplazada";
     const atrasada = o.fecha_proxima_accion && new Date(o.fecha_proxima_accion) < iniDia();
@@ -629,7 +643,7 @@
       h("b", { style: { display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, b),
       h("div", { style: { color: R.suave, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, s));
     const btnR = (prim) => ({ height: "42px", padding: prim ? "0 18px" : "0 14px", borderRadius: "10px", border: prim ? "0" : "1px solid " + R.bordeHi, background: prim ? MARCA.principal : R.card, color: prim ? MARCA.negro : R.tx, fontFamily: "inherit", fontSize: prim ? "15px" : "14px", fontWeight: prim ? 700 : 400, cursor: "pointer", whiteSpace: "nowrap" });
-    return h("div", { "data-ventas-previa": o.numero, style: { ...tarjeta({ padding: "22px 26px" }), flex: "1 1 480px", minWidth: 0, display: "flex", flexDirection: "column", gap: "16px", alignSelf: "flex-start" } },
+    return h("div", { "data-ventas-previa": o.numero, style: { ...tarjeta({ padding: "22px 26px" }), flex: "2 1 400px", minWidth: 0, display: "flex", flexDirection: "column", gap: "16px", alignSelf: "flex-start" } },
       h("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "flex-start", gap: "14px" } },
         h("div", { style: { flex: 1, minWidth: "220px" } },
           h("div", { style: { fontSize: "13px", color: R.suave, display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px" } },
@@ -676,7 +690,7 @@
       const modelo = norm([s.marca, s.modelo].filter(Boolean).join(" "));
       const encaja = (o) => o._intV.includes(s.no) || o.vehiculo_bc_no === s.no || (modelo && o._intM.some((id) => { const n = norm(nombreModelo(cat, id)); return n && (n === modelo || n === norm(s.modelo || "")); }));
       const todos = abiertas.filter(encaja);
-      return { mias: todos.filter((o) => o.responsable_email === yo).length, equipo: todos.length };
+      return { mias: todos.filter((o) => esMia(o, yo)).length, equipo: todos.length };
     };
     const porTipo = {}; for (const s of stock) { const t = s.tipo || "Otros"; porTipo[t] = (porTipo[t] || 0) + 1; }
     return h("div", { "data-ventas-prioridad": "1", style: { ...tarjeta({ padding: "14px 20px" }), display: "flex", flexDirection: "column", gap: "10px", marginTop: "12px" } },
@@ -789,7 +803,7 @@
     const ctx = { T, F, cat, yo, rol, gestor, fijaObj, verCom, setVerCom, ops, personas, recargar, st, stErr, recargarStock, recargarCat };
     const responsables = useMemo(() => [...new Set([yo, ...personas.map((p) => p.email), ...ops.map((o) => o.responsable_email)].filter(Boolean))].sort(), [ops, yo, personas]);
     const filtradas = useMemo(() => ops.filter((o) =>
-      (!filtro.resp || (filtro.resp === "__yo" ? o.responsable_email === yo : o.responsable_email === filtro.resp)) &&
+      (!filtro.resp || (filtro.resp === "__yo" ? esMia(o, yo) : esMia(o, filtro.resp))) &&
       (!filtro.centro || String(o.centro_responsable_id) === String(filtro.centro)) &&
       (vista !== "buscar" || !filtro.fase || String(o.fase_id) === String(filtro.fase)) &&
       (!cat || coincide(o, cat, texto))), [ops, filtro, texto, cat, vista, yo]);
@@ -2698,10 +2712,11 @@
     const [nuevoT, setNuevoT] = useState(null); const [nuevoC, setNuevoC] = useState(null);
     const [desde, setDesde] = useState(() => hoyISO().slice(0, 4) + "-01"); const [hasta, setHasta] = useState(() => hoyISO().slice(0, 7));
     const [err, setErr] = useState(""); const [msg, setMsg] = useState(""); const [ocupado, setOcupado] = useState(false);
+    const [reparto, setReparto] = useState([]);   // comisión repartida entre responsables (script 66)
     async function cargar() {
       setErr("");
       try {
-        const [p, t, c, k, hh, to, es, vv] = await Promise.all([
+        const [p, t, c, k, hh, to, es, vv, rep] = await Promise.all([
           q(sb().from("ventas_parametro").select("*").order("clave")),
           q(sb().from("ventas_comision_tramo").select("*").order("tipo_comprador").order("mes_desde")),
           q(sb().from("ventas_comision_coef").select("*").order("cumplimiento_desde", { ascending: false })),
@@ -2710,6 +2725,7 @@
           leerSuave(sb().from("ventas_comision_ocasion_tramo").select("*").order("dias_desde")),
           leerSuave(sb().from("ventas_comision_especial").select("*").order("desde", { ascending: false })),
           leerSuave(sb().from("ventas_vehiculo_vencimiento").select("*").neq("semaforo", "pagado").order("dias_pago", { ascending: true })),
+          leerSuave(sb().from("ventas_comision_reparto").select("oportunidad_id,email,porcentaje").limit(5000)),   // script 66
         ]);
         setVencs(vv || []);
         setPrio((await leerSuave(sb().rpc("ventas_nuevo_prioridad"))) || []);
@@ -2720,7 +2736,7 @@
         const hoyMs = new Date(hoyISO() + "T00:00:00").getTime();
         setVehOc(oc.map((x) => { const d = dd.find((y) => y.no === x.no) || {}; const c = d.factura_compra_fecha || d.fecha_stock;
           return { ...x, dias: c ? Math.round((hoyMs - new Date(String(c).slice(0, 10) + "T00:00:00").getTime()) / 86400000) : null }; }));
-        setPar(p || []); setTramos(t || []); setCoefs(c || []); setComis(k || []); setHist(hh || []); setBor({});
+        setPar(p || []); setTramos(t || []); setCoefs(c || []); setComis(k || []); setReparto(rep || []); setHist(hh || []); setBor({});
         setTramosOc(to || []); setEspeciales(es || []);
       } catch (e) { setErr(errTxt(e) + " (¿están ejecutado el script 43?)"); }
     }
@@ -2801,9 +2817,11 @@
     const grupoCom = (c) => { const m = (c.detalle || {}).modalidad || "alquiler"; return m === "nuevo_pedido" || m === "nuevo_stock" ? "nuevo" : m; };
     const vacio = () => ({ n: 0, alquiler: 0, nuevo: 0, ocasion: 0, gestion: 0, x: 0, t: 0 });
     const porCom = {};
-    for (const c of enPer) {
-      const e = c.responsable_email || "—"; const x = porCom[e] || (porCom[e] = vacio()); const g = grupoCom(c);
-      x.n++; x[g] = (x[g] || 0) + Number(c.comision_total || 0) - det(c, "incentivo_extra"); x.x += det(c, "incentivo_extra"); x.t += Number(c.comision_total || 0);
+    const repDe = {}; for (const r of reparto) (repDe[r.oportunidad_id] = repDe[r.oportunidad_id] || []).push(r);
+    const partes = (c) => (repDe[c.oportunidad_id] && repDe[c.oportunidad_id].length ? repDe[c.oportunidad_id].map((r) => [r.email, Number(r.porcentaje) / 100]) : [[c.responsable_email || "—", 1]]);
+    for (const c of enPer) for (const [e, f] of partes(c)) {
+      const x = porCom[e] || (porCom[e] = vacio()); const g = grupoCom(c);
+      x.n += f; x[g] = (x[g] || 0) + f * (Number(c.comision_total || 0) - det(c, "incentivo_extra")); x.x += f * det(c, "incentivo_extra"); x.t += f * Number(c.comision_total || 0);
     }
     const tot = Object.values(porCom).reduce((s, x) => { const r = { ...s }; for (const k of Object.keys(r)) r[k] += x[k] || 0; return r; }, vacio());
     function exportar() {
@@ -2868,8 +2886,8 @@
           : h("div", { style: { overflowX: "auto" } }, h("table", { style: { borderCollapse: "collapse", minWidth: "640px" } },
             h("thead", null, h("tr", null, th("Comercial"), th("Ventas", "right"), th("Alquiler", "right"), th("Nuevos", "right"), th("Ocasión", "right"), th("Gestión", "right"), th("Extra", "right"), th("Total", "right"))),
             h("tbody", null, ...Object.entries(porCom).sort((a, b) => b[1].t - a[1].t).map(([e, x]) => h("tr", { key: e },
-              td(nomPersona(personas, e)), td(x.n, "right"), td(eur2(x.alquiler), "right"), td(eur2(x.nuevo), "right"), td(eur2(x.ocasion), "right"), td(eur2(x.gestion), "right"), td(eur2(x.x), "right"), td(h("b", null, eur2(x.t)), "right"))),
-              h("tr", null, td(h("b", null, "Total")), td(h("b", null, tot.n), "right"), td(eur2(tot.alquiler), "right"), td(eur2(tot.nuevo), "right"), td(eur2(tot.ocasion), "right"), td(eur2(tot.gestion), "right"), td(eur2(tot.x), "right"),
+              td(nomPersona(personas, e)), td(String(Math.round(x.n * 100) / 100).replace(".", ","), "right"), td(eur2(x.alquiler), "right"), td(eur2(x.nuevo), "right"), td(eur2(x.ocasion), "right"), td(eur2(x.gestion), "right"), td(eur2(x.x), "right"), td(h("b", null, eur2(x.t)), "right"))),
+              h("tr", null, td(h("b", null, "Total")), td(h("b", null, String(Math.round(tot.n * 100) / 100).replace(".", ",")), "right"), td(eur2(tot.alquiler), "right"), td(eur2(tot.nuevo), "right"), td(eur2(tot.ocasion), "right"), td(eur2(tot.gestion), "right"), td(eur2(tot.x), "right"),
                 td(h("b", { style: { color: MARCA.principal } }, eurT(tot.t)), "right")))))),
       esPar ? null : !verCom ? null : bloque("Nuevos en stock · prioridad de venta (simulación al PVP, hoy)",
         h("div", { style: { fontSize: "12px", color: T.inkSoft, marginBottom: "6px" } }, "Unidades equivalentes = misma marca, modelo y distribución. Comisión ordinaria A (8 % del margen) + B compensación + C ahorro + D tesorería. B, C y D aún no se pagan."),
@@ -3962,6 +3980,7 @@
           h(Field, { T, label: "Texto solicitud" }, h(Txt, { T, disabled: dis, rows: 3, value: op.autocaravana_interes_txt, onChange: so("autocaravana_interes_txt"), placeholder: "Contenido del correo, WhatsApp, o breve explicación de lo dicho por teléfono o visita" })),
           fa.tipo === "aplazada" ? h(Field, { T, label: "Fecha de reactivación", req: true }, h(Txt, { T, disabled: dis, type: "date", value: op.fecha_reactivacion, onChange: so("fecha_reactivacion") })) : null,
           h(Field, { T, label: "Responsable" + (puedeReasignar ? "" : " (lo cambia jefe de ventas, gerente o admin)") }, h(Sel, { T, disabled: dis || !puedeReasignar, value: op.responsable_email, vacioTxt: false, onChange: so("responsable_email"), options: responsables.map((e) => [e, nomPersona(ctx.personas, e)]) })),
+          h(Corresponsables, { ctx, o, principal: op.responsable_email, onCambio: cargar }),
           h(Grid, { min: 110 },
             h(Field, { T, label: "Centro responsable" }, h(Sel, { T, disabled: dis, value: op.centro_responsable_id, onChange: so("centro_responsable_id"), options: cat.ops("centro", op.centro_responsable_id) })),
             h(Field, { T, label: "Centro de origen" }, h(Sel, { T, disabled: dis, value: op.centro_origen_id, onChange: so("centro_origen_id"), options: cat.ops("centro", op.centro_origen_id) })),
@@ -3971,6 +3990,51 @@
             h(Field, { T, label: "Fecha de entrada" }, h(Txt, { T, disabled: dis, type: "datetime-local", value: op.fecha_entrada, onChange: so("fecha_entrada") }))),
           h(Field, { T, label: "Observaciones (notas del comercial)" }, h(Txt, { T, disabled: dis, rows: 3, value: op.observaciones, onChange: so("observaciones") })))
       : panelPest(h(BloqueHistorial, { ctx, hist: d.hist }))));
+  }
+
+  // Corresponsables (Jose 23/12/2026, script 66): los añade o quita el jefe de ventas y superiores; el % lo cambia
+  // Dirección (gerente, responsable del CRM, admin). Sin % puestos, reparto a partes iguales.
+  function Corresponsables({ ctx, o, principal, onCambio }) {
+    const { T } = ctx;
+    const [lista, setLista] = useState(null);
+    const [nuevo, setNuevo] = useState("");
+    const [pcts, setPcts] = useState(null);
+    const [err, setErr] = useState("");
+    const nomC = (e) => ((ctx.personas || []).find((p) => p.email === e) || {}).nombre || corto(e);
+    const puede = ctx.rol === "admin" || ctx.gestor, dir = ctx.rol === "admin" || ctx.fijaObj;
+    async function leer() { const r = await leerSuave(sb().from("ventas_oportunidad_responsable").select("*").eq("oportunidad_id", o.id).order("created_at")); setLista(r); }
+    useEffect(() => { leer(); }, [o.id]);
+    if (lista == null) return null;   // sin script 66 no sale nada
+    const tmp = { responsable_email: principal, _corr: lista };
+    const pctTxt = (e) => String(Math.round(cuotaDe(tmp, e) * 1000) / 10).replace(".", ",") + " %";
+    async function hacer(fn) { setErr(""); try { await fn(); await leer(); setNuevo(""); setPcts(null); if (onCambio) await onCambio(); if (ctx.recargar) ctx.recargar(); } catch (e) { setErr(errTxt(e)); } }
+    const candidatos = (ctx.personas || []).map((p) => p.email).filter((e) => e && e !== principal && !lista.some((c) => c.email === e));
+    async function guardarPcts() {
+      const vals = lista.map((c) => [c.email, pcts[c.email] === "" || pcts[c.email] == null ? null : Number(String(pcts[c.email]).replace(",", "."))]);
+      const todos = vals.every(([, v]) => v != null), ninguno = vals.every(([, v]) => v == null);
+      if (!todos && !ninguno) throw new Error("Pon el % de todos los corresponsables, o de ninguno (a partes iguales).");
+      if (todos && vals.reduce((t, [, v]) => t + v, 0) > 100) throw new Error("Los corresponsables suman más del 100 %.");
+      for (const [e, v] of vals) await q(sb().from("ventas_oportunidad_responsable").update({ porcentaje: v }).eq("oportunidad_id", o.id).eq("email", e).select("email"));
+    }
+    return h("div", { "data-ventas-corresponsables": "1", style: { margin: "4px 0 12px" } },
+      h(Lbl, { T }, "Corresponsables (comisión y aportación a objetivos repartidas)"),
+      h("div", { style: { display: "flex", flexWrap: "wrap", gap: "6px", alignItems: "center", fontSize: "12.5px" } },
+        lista.length ? h(Chip, { c: "azul", title: "Responsable principal" }, nomC(principal) + " · " + pctTxt(principal)) : null,
+        lista.map((c) => h("span", { key: c.email, style: { display: "inline-flex", alignItems: "center", gap: "4px" } },
+          h(Chip, { c: "gris" }, nomC(c.email) + " · " + pctTxt(c.email)),
+          pcts ? h("input", { value: pcts[c.email] ?? "", onChange: (e) => setPcts({ ...pcts, [c.email]: e.target.value }), placeholder: "%", style: { ...inp(T), width: "60px", padding: "2px 6px" } }) : null,
+          puede && !pcts ? h("button", { type: "button", "aria-label": "Quitar", onClick: () => hacer(() => q(sb().from("ventas_oportunidad_responsable").delete().eq("oportunidad_id", o.id).eq("email", c.email).select("email"))), style: { ...btn(T), padding: "0 6px", fontSize: "12px" } }, "✕") : null)),
+        !lista.length ? h("span", { style: { color: T.inkFaint } }, "Ninguno: todo para el responsable.") : null,
+        puede && !pcts && candidatos.length ? h("span", { style: { display: "inline-flex", gap: "4px", alignItems: "center" } },
+          h("select", { value: nuevo, onChange: (e) => setNuevo(e.target.value), style: { ...inp(T), width: "auto", padding: "2px 6px" } },
+            h("option", { value: "" }, "Añadir corresponsable…"), candidatos.map((e) => h("option", { key: e, value: e }, nomC(e)))),
+          nuevo ? h("button", { type: "button", "data-ventas-corresp-add": "1", onClick: () => hacer(() => q(sb().from("ventas_oportunidad_responsable").insert({ oportunidad_id: o.id, email: nuevo }).select("email"))), style: { ...btn(T, "p"), padding: "1px 8px", fontSize: "12px" } }, "Añadir") : null) : null,
+        dir && lista.length && !pcts ? h("button", { type: "button", onClick: () => setPcts(Object.fromEntries(lista.map((c) => [c.email, c.porcentaje == null ? "" : String(Number(c.porcentaje))]))), style: { ...btn(T), padding: "1px 8px", fontSize: "12px" } }, "Cambiar %") : null,
+        pcts ? h(React.Fragment, null,
+          h("button", { type: "button", onClick: () => hacer(guardarPcts), style: { ...btn(T, "p"), padding: "1px 8px", fontSize: "12px" } }, "Guardar %"),
+          h("button", { type: "button", onClick: () => setPcts(null), style: { ...btn(T), padding: "1px 8px", fontSize: "12px" } }, "Cancelar"),
+          h("span", { style: { fontSize: "11.5px", color: T.inkFaint } }, "Vacío en todos = a partes iguales; el principal se queda el resto")) : null),
+      err ? h(Aviso, { T, tipo: "error" }, err) : null);
   }
 
   function BloqueCliente({ ctx, d, fi, sf, op, so, editable, bcManda, recargar, setErr }) {
