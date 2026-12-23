@@ -812,9 +812,9 @@
       h("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px", marginBottom: "10px" } },
         h("div", { style: { fontSize: "18px", fontWeight: 800, marginRight: "4px", borderLeft: `4px solid ${MARCA.principal}`, paddingLeft: "8px" } }, "Ventas"),
         h("div", { role: "tablist", style: { display: "flex", gap: "4px" } }, tabBtn("agenda", "Agenda"), tabBtn("buscar", "Buscar"), tabBtn("stock", "Stock"), verDir ? tabBtn("direccion", "Dirección") : null, verDir ? tabBtn("parametros", "Parámetros") : null),
-        vista === "objetivos" || vista === "direccion" || vista === "parametros" ? h("div", { style: { flex: 1 } }) : h("div", { style: { flex: "1 1 200px", minWidth: "160px" } }, h(Txt, { T, value: texto, onChange: setTexto, placeholder: vista === "buscar" ? "Buscar: nombre, teléfono, correo, modelo, nº…" : "Filtrar…" })),
-        vista === "objetivos" || vista === "direccion" || vista === "parametros" || vista === "agenda" ? null : filtroSel(filtro.resp, "Responsable: todos", (v) => setFiltro({ ...filtro, resp: v || "" }), [["__yo", "Mías"], ...responsables.map((e) => [e, nomPersona(personas, e)])]),
-        vista === "objetivos" || vista === "direccion" || vista === "parametros" || vista === "agenda" ? null : filtroSel(filtro.centro, "Centro: todos", (v) => setFiltro({ ...filtro, centro: v || "" }), cat.ops("centro")),
+        vista === "objetivos" || vista === "direccion" || vista === "parametros" ? h("div", { style: { flex: 1 } }) : h("div", { style: { flex: "1 1 200px", minWidth: "160px" } }, h(Txt, { T, value: texto, onChange: setTexto, placeholder: vista === "buscar" ? "Buscar: nombre, teléfono, correo, modelo, nº…" : vista === "stock" ? "Buscar en el stock: marca, modelo, código, matrícula, bastidor…" : "Filtrar…" })),
+        vista === "objetivos" || vista === "direccion" || vista === "parametros" || vista === "agenda" || vista === "stock" ? null : filtroSel(filtro.resp, "Responsable: todos", (v) => setFiltro({ ...filtro, resp: v || "" }), [["__yo", "Mías"], ...responsables.map((e) => [e, nomPersona(personas, e)])]),
+        vista === "objetivos" || vista === "direccion" || vista === "parametros" || vista === "agenda" || vista === "stock" ? null : filtroSel(filtro.centro, "Centro: todos", (v) => setFiltro({ ...filtro, centro: v || "" }), cat.ops("centro")),
         vista === "buscar" ? filtroSel(filtro.fase, "Fase: todas", (v) => setFiltro({ ...filtro, fase: v || "" }), cat.fases.filter((f) => f.activo || ops.some((o) => String(o.fase_id) === String(f.id))).map((f) => [f.id, f.nombre])) : null, // solo fases en uso (Jose 21/12/2026)
         h("button", { "data-ventas-nueva": "1", onClick: () => setAlta({}), style: btn(T, "p") }, "+ Nueva oportunidad")),
       err ? h("div", { style: { marginBottom: "10px" } }, h(Aviso, { T, tipo: "error" }, err)) : null,
@@ -841,7 +841,7 @@
             h(PrioridadVenta, { ctx, onVerStock: () => setVista("stock"), onNueva: (no) => setAlta({ veh: no }) }),
             h(CerradasTemporada, { ctx, opsFiltro: filtradas, onAbrir: setAbierta }));
         })()
-        : vista === "stock" ? h(StockPantalla, { ctx, onAbrir: setAbierta, onNueva: (no) => setAlta({ veh: no }) })
+        : vista === "stock" ? h(StockPantalla, { ctx, texto, onAbrir: setAbierta, onNueva: (no) => setAlta({ veh: no }) })
         // «Objetivos» va dentro de Dirección (Jose 21/12/2026: pestaña quitada)
         : vista === "direccion" && verDir ? h("div", { style: { display: "flex", flexDirection: "column", gap: "18px" } },
           h("div", { "data-ventas-dir-objetivos": "1" }, h(Objetivos, { ctx, objetivos, onGuardado: recargar })),
@@ -2168,7 +2168,7 @@
         : h("div", { style: { fontSize: "12px", color: T.inkFaint, padding: "4px 0 2px 18px" } }, "Nada que revisar: los nuevos de BC tienen temporada y no hay bastidores repetidos.")) : null);
   }
 
-  function StockVender({ ctx, onAbrir, onNueva }) {
+  function StockVender({ ctx, texto, onAbrir, onNueva }) {
     const { T } = ctx;
     const [abierto, setAbierto] = useState(() => lsGet("ver_stock", true));
     const [fNivel, setFNivel] = useState("");
@@ -2193,7 +2193,12 @@
     if (ctx.stErr) return h("section", { style: { ...caja(T), padding: "8px 12px", marginBottom: "10px" } }, h(Aviso, { T, tipo: "error" }, "Stock a vender: " + ctx.stErr));
     if (!ctx.st) return h("section", { "data-ventas-stock-cargando": "1", style: { ...caja(T), fontSize: "13px", color: T.inkSoft } }, "Cargando el stock…");
     const tipos = [...new Set(ctx.st.stock.map((s) => s.tipo).filter(Boolean))];
-    const lista = ctx.st.stock.filter((s) => (!fNivel || String(s.nivel || 0) === fNivel) && (!fTipo || s.tipo === fTipo));
+    // Buscador de la barra de arriba en Stock (Jose 23/12/2026): marca, modelo, código, matrícula, nº, bastidor… Cada palabra debe aparecer.
+    const palabras = norm(texto).split(/\s+/).filter(Boolean);
+    const casa = (s) => { if (!palabras.length) return true;
+      const t = norm([s.marca, s.modelo, s.no, s.codigo_ac, s.hq_codigo, s.matricula, s.bastidor, s.descripcion, s.tipo, s.carroceria, s.distribucion, s.ubicacion].filter(Boolean).join(" "));
+      return palabras.every((p) => t.includes(p)); };
+    const lista = ctx.st.stock.filter((s) => (!fNivel || String(s.nivel || 0) === fNivel) && (!fTipo || s.tipo === fTipo) && casa(s));
     const pill = (on, txt, onClick) => h("button", { type: "button", onClick, "aria-pressed": on, style: { cursor: "pointer", padding: "4px 12px", borderRadius: "999px", fontSize: "12.5px", fontFamily: "inherit", border: `1px solid ${on ? MARCA.secundario : R.bordeHi}`, background: on ? MARCA.secundario : R.card, color: on ? "#FFFFFF" : R.tx } }, txt);
     const th = (t, r) => h("th", { style: { textAlign: r ? "right" : "left", fontSize: "11px", color: R.suave, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".4px", padding: "8px 8px", borderBottom: `1px solid ${R.borde}`, background: R.fila, whiteSpace: "nowrap" } }, t);
     const td = (c, st) => h("td", { style: { padding: "7px 8px", borderBottom: `1px solid ${R.linea}`, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", ...st } }, c);
@@ -2431,7 +2436,7 @@
 
   // Pestaña Stock: lista a vender (cada vehículo abre su ventana con entrada en stock y pagado; Jose 13/12/2026),
   // modelos de interés y carga de extractos de Cetelem.
-  function StockPantalla({ ctx, onAbrir, onNueva }) {
+  function StockPantalla({ ctx, texto, onAbrir, onNueva }) {
     const { T } = ctx;
     const puede = ctx.rol === "admin" || ctx.gestor;
     const [alta, setAlta] = useState(false);
@@ -2443,7 +2448,7 @@
         ok ? h(Chip, { c: "verde" }, ok) : null),
       alta ? h(VehiculoManualForm, { ctx, onClose: () => setAlta(false), onGuardado: (no) => { setAlta(false); setOk("Dado de alta " + no); } }) : null,
       h(ManualesCoinciden, { ctx }),
-      h(StockVender, { ctx, onAbrir, onNueva }),
+      h(StockVender, { ctx, texto, onAbrir, onNueva }),
       h(RevisarBC, { ctx }),
       h(ModelosInteres, { ctx }),
       h("section", { style: caja(T) }, h(Titulo, { T }, "Extractos de Cetelem"),
