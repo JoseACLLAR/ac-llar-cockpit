@@ -2671,6 +2671,54 @@
 
   // Promociones del fabricante (script 59): % o importe sobre la factura de compra y parte repercutida al cliente.
   const PROMO_TCLI = { "": "cualquiera", particular: "Particular", empresa: "Empresa", alquilador: "Alquilador" };   // script 63
+  // Incentivo extraordinario por oportunidad (Jose 24/12/2026): sale de la ficha y solo está en Dirección. Lo suma la
+  // comisión de alquiler (ventas_comision_alq_calc); queda en el historial de la oportunidad. Solo Dirección lo cambia.
+  function IncentivoExtraDir({ ctx, th, td, setErr, setMsg }) {
+    const { T, fijaObj, personas } = ctx;
+    const [filas, setFilas] = useState(null); const [ed, setEd] = useState(null);   // { id, numero, valor, motivo }
+    const [num, setNum] = useState("");
+    const cols = "id,numero,vehiculo_bc_no,responsable_email,incentivo_extra,incentivo_extra_motivo";
+    async function cargar() { try { setFilas(await q(sb().from("ventas_oportunidad").select(cols).not("incentivo_extra", "is", null).order("numero", { ascending: false }))); } catch (e) { setFilas([]); setErr(errTxt(e)); } }
+    useEffect(() => { cargar(); }, []);
+    async function buscar() {
+      setErr(""); const n = Number(String(num).replace(/\D/g, ""));
+      if (!n) return setErr("Escribe el nº de la oportunidad.");
+      try { const r = await q(sb().from("ventas_oportunidad").select(cols).eq("numero", n).limit(1));
+        if (!r.length) return setErr("No hay ninguna oportunidad con el nº " + n + ".");
+        const x = r[0]; setEd({ id: x.id, numero: x.numero, valor: x.incentivo_extra != null ? String(x.incentivo_extra) : "", motivo: x.incentivo_extra_motivo || "" }); setNum("");
+      } catch (e) { setErr(errTxt(e)); }
+    }
+    async function guardar() {
+      setErr(""); setMsg("");
+      const v = ed.valor === "" ? null : Number(String(ed.valor).replace(",", "."));
+      if (ed.valor !== "" && !isFinite(v)) return setErr("Importe no válido.");
+      if (v && !ed.motivo.trim()) return setErr("Indica el motivo del incentivo.");
+      try { const r = await q(sb().from("ventas_oportunidad").update({ incentivo_extra: v, incentivo_extra_motivo: v ? ed.motivo.trim() : null }).eq("id", ed.id).select("id"));
+        if (!r || !r.length) throw new Error("Sin permiso para cambiarlo.");
+        setMsg("Incentivo de la oportunidad #" + ed.numero + (v ? " guardado." : " quitado.")); setEd(null); cargar();
+      } catch (e) { setErr(errTxt(e)); }
+    }
+    const inpS = { ...inp(T), padding: "2px 6px" };
+    return h("div", { "data-ventas-dir-incentivo": "1" },
+      h("div", { style: { fontSize: "12px", color: T.inkSoft, marginBottom: "6px" } }, "Importe en € que se suma a la comisión de alquiler de una oportunidad concreta, con su motivo. Queda en el historial de la oportunidad."),
+      filas === null ? h("div", { style: { fontSize: "12.5px", color: T.inkFaint } }, "Cargando…")
+      : !filas.length ? h("div", { style: { fontSize: "12.5px", color: T.inkFaint, marginBottom: "6px" } }, "Ninguna oportunidad con incentivo extraordinario.")
+      : h("table", { style: { borderCollapse: "collapse", marginBottom: "6px" } },
+          h("thead", null, h("tr", null, th("Oportunidad"), th("Vehículo"), th("Comercial"), th("Incentivo", "right"), th("Motivo"), fijaObj ? th("") : null)),
+          h("tbody", null, ...filas.map((x) => h("tr", { key: x.id },
+            td("#" + x.numero), td(x.vehiculo_bc_no || "—"), td(nomPersona(personas, x.responsable_email)), td(eur2(x.incentivo_extra), "right"),
+            td(x.incentivo_extra_motivo || "—", "left", { whiteSpace: "normal", maxWidth: "280px" }),
+            fijaObj ? td(h("button", { type: "button", onClick: () => setEd({ id: x.id, numero: x.numero, valor: String(x.incentivo_extra), motivo: x.incentivo_extra_motivo || "" }), style: { ...btn(T), padding: "0 8px", fontSize: "12px" } }, "Cambiar")) : null)))),
+      !fijaObj ? null : ed ? h("div", { style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap", fontSize: "12.5px", background: T.bgAlt, borderRadius: "8px", padding: "6px 8px" } },
+          h("b", null, "#" + ed.numero), "Importe (€)", h(NumInp, { T, "data-ventas-dir-inc-valor": "1", value: ed.valor, onChange: (v) => setEd({ ...ed, valor: v }), placeholder: "vacío = quitar", style: { ...inpS, width: "110px" } }),
+          "Motivo", h("input", { "data-ventas-dir-inc-motivo": "1", value: ed.motivo, onChange: (e) => setEd({ ...ed, motivo: e.target.value }), style: { ...inpS, width: "280px" } }),
+          h("button", { type: "button", "data-ventas-dir-inc-ok": "1", onClick: guardar, style: { ...btn(T, "p"), padding: "1px 10px", fontSize: "12px" } }, "Guardar"),
+          h("button", { type: "button", onClick: () => setEd(null), style: { ...btn(T), padding: "1px 10px", fontSize: "12px" } }, "Cancelar"))
+        : h("div", { style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap", fontSize: "12.5px" } },
+          "Oportunidad nº", h("input", { "data-ventas-dir-inc-num": "1", value: num, onChange: (e) => setNum(e.target.value), onKeyDown: (e) => { if (e.key === "Enter") buscar(); }, style: { ...inpS, width: "90px" } }),
+          h("button", { type: "button", "data-ventas-dir-inc-buscar": "1", onClick: buscar, style: { ...btn(T), padding: "1px 10px", fontSize: "12px" } }, "Poner o cambiar incentivo")));
+  }
+
   function Promociones({ ctx, th, td, setErr, setMsg, onCambio }) {
     const { T, fijaObj } = ctx;
     const [filas, setFilas] = useState(null); const [ed, setEd] = useState(null);   // fila en edición (o nueva: id null)
@@ -2872,6 +2920,16 @@
                 h("button", { type: "button", "data-ventas-dir-tramo-ok": t, onClick: () => { const d0 = num(nuevoT.desde), im = num(nuevoT.importe); if (d0 == null || im == null) return setErr("Indica el mes desde y el importe."); insertar("ventas_comision_tramo", { tipo_comprador: t, mes_desde: d0, mes_hasta: num(nuevoT.hasta), importe: im }, setNuevoT); }, style: { ...btn(T, "p"), padding: "0 8px", fontSize: "12px" } }, "Añadir"),
                 h("button", { type: "button", onClick: () => setNuevoT(null), style: { ...btn(T), padding: "0 8px", fontSize: "12px", marginLeft: "4px" } }, "✕"))))
             : h("tr", null, h("td", { colSpan: 4, style: { padding: "4px 8px" } }, h("button", { type: "button", "data-ventas-dir-tramo-nuevo": t, onClick: () => setNuevoT({ tipo: t, desde: "", hasta: "", importe: "" }), style: { ...btn(T), padding: "1px 10px", fontSize: "12px" } }, "+ Tramo")))) : null)));
+    // Parámetros por materias con títulos (Jose 24/12/2026)
+    const grupoPar = (titulos) => PARAM_ORDEN.filter(([t]) => titulos.includes(t));
+    const tablasPar = (grp) => (
+        h("div", { style: { display: "flex", gap: "16px", flexWrap: "wrap" } },
+          ...grp.map(([tit, ks]) => h("div", { key: tit, style: { flex: "1 1 320px" } },
+            h("div", { style: { fontWeight: 700, fontSize: "12.5px", marginBottom: "4px" } }, tit),
+            h("table", { style: { borderCollapse: "collapse", width: "100%" } }, h("tbody", null, ...ks.filter((k) => pIdx[k]).map((k) => h("tr", { key: k },
+              td(h("span", { title: pIdx[k].descripcion || k }, PARAM_TXT[k] || pIdx[k].descripcion || k), "left", { whiteSpace: "normal" }),
+              td(h("span", null, celdaEd("p:" + k, verPar(k, pIdx[k].valor)), esPct(k) ? " %" : k.startsWith("comparador_") ? " €" : k.startsWith("mo_") ? " €/h" : k.startsWith("semaforo_") ? " días" : k.includes("mes") ? " meses" : ""), "right")))))))));
+    const tituloPar = (t) => h("h3", { "data-ventas-par-materia": t, style: { fontSize: "17px", fontWeight: 800, color: T.ink, margin: "16px 0 8px", paddingBottom: "4px", borderBottom: "2px solid " + MARCA.principal } }, t);
     return h("div", { "data-ventas-direccion": esPar ? "parametros" : "informes" },
       !esPar ? null : h("div", { style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap", marginBottom: "10px" } },
         h("div", { style: { fontSize: "13px", color: T.inkSoft, flex: 1 } }, fijaObj ? "Puedes cambiar los valores (Dirección). Los cambios quedan en el historial y se aplican a los cálculos desde ese momento; las comisiones congeladas al facturar no cambian."
@@ -2943,14 +3001,14 @@
               td(v.prorroga_estado || "—", "left", { color: T.inkSoft }), td(v.capital_pendiente != null ? eur(v.capital_pendiente) : "—", "right"), td(Number(v.intereses_cetelem) ? eur2(v.intereses_cetelem) : "—", "right"))))));
         })(),
         h("div", { style: { fontSize: "11.5px", color: T.inkFaint, marginTop: "4px" } }, "Solo nuevos que siguen siendo nuestros (sin venta ni consumo en BC). Pagado = abono total en Cetelem, o factura de compra pagada por banco o confirming vencido en BC. La prórroga se apunta en la ventana del vehículo (Stock). Primer vencimiento = vencimiento de la factura de compra en BC; pago definitivo = factura + 12 meses (+4 con prórroga concedida).")),
-      !esPar ? null : bloque("Parámetros",
-        h("div", { style: { display: "flex", gap: "16px", flexWrap: "wrap" } },
-          ...[...PARAM_ORDEN, ...(sinOrden.length ? [["Otros", sinOrden.map((p) => p.clave)]] : [])].map(([tit, ks]) => h("div", { key: tit, style: { flex: "1 1 320px" } },
-            h("div", { style: { fontWeight: 700, fontSize: "12.5px", marginBottom: "4px" } }, tit),
-            h("table", { style: { borderCollapse: "collapse", width: "100%" } }, h("tbody", null, ...ks.filter((k) => pIdx[k]).map((k) => h("tr", { key: k },
-              td(h("span", { title: pIdx[k].descripcion || k }, PARAM_TXT[k] || pIdx[k].descripcion || k), "left", { whiteSpace: "normal" }),
-              td(h("span", null, celdaEd("p:" + k, verPar(k, pIdx[k].valor)), esPct(k) ? " %" : k.startsWith("comparador_") ? " €" : k.startsWith("mo_") ? " €/h" : k.startsWith("semaforo_") ? " días" : k.includes("mes") ? " meses" : ""), "right")))))))),
+      esPar ? tituloPar("Precios y ofertas") : null,
+      !esPar ? null : bloque("Mano de obra y filtro por presupuesto", tablasPar(grupoPar(["Mano de obra en las ofertas (editable en cada oferta)", "Filtro por presupuesto (Interés y alta rápida)"]))),
+      !esPar ? null : bloque("Precio de alquiler y reparto del ahorro fiscal", tablasPar(grupoPar(["Precio de alquiler", "Reparto del ahorro fiscal (S)"])),
         h("div", { style: { fontSize: "11.5px", color: T.inkFaint, marginTop: "6px" } }, "IEDMT efectivo de alquiler = " + pctTxt(Number((pIdx.iedmt_tipo || {}).valor) * (1 - Number((pIdx.iedmt_reduccion || {}).valor))) + " (tipo × (1 − reducción)).")),
+      !esPar ? null : bloque("IEDMT por comunidad autónoma (ofertas de nuevos)", h(IedmtCcaa, { ctx, th, td, setErr, setMsg, onCambio: cargar })),
+      !esPar ? null : bloque("Promociones del fabricante", h(Promociones, { ctx, th, td, setErr, setMsg, onCambio: cargar })),
+      esPar ? tituloPar("Comisiones") : null,
+      !esPar ? null : bloque("Porcentajes de comisión", tablasPar(grupoPar(["Comisión de alquiler", "Comisión de nuevos, ocasión y gestión", "Comparador: comisión actual de alquiler"]))),
       !esPar ? null : bloque("Alquiler · B incentivo por mes de factura",
         h("div", { style: { fontSize: "12px", color: T.inkSoft, marginBottom: "6px" } }, "Mes que cuenta: el de la factura, para los dos tipos de comprador. Se multiplica por el coeficiente de cumplimiento."),
         h("div", { style: { display: "flex", gap: "16px", flexWrap: "wrap" } }, tablaTramos("particular"), tablaTramos("exento"))),
@@ -3032,9 +3090,10 @@
                   style: { ...btn(T, "p"), padding: "0 8px", fontSize: "12px" } }, "Añadir"),
                 h("button", { type: "button", onClick: () => setNuevoE(null), style: { ...btn(T), padding: "0 8px", fontSize: "12px", marginLeft: "4px" } }, "✕")))) : null))) : null,
         fijaObj && !nuevoE ? h("button", { type: "button", "data-ventas-dir-esp-nueva": "1", onClick: () => setNuevoE({ veh: "", tipo: "", pct: "", imp: "", obj: "", desde: hoyISO(), hasta: "", plazo: "", motivo: "", pctStd: null, dias: null }), style: { ...btn(T), padding: "1px 10px", fontSize: "12px", marginTop: "4px" } }, "+ Liquidación especial") : null),
-      esPar || !verCom ? null : h(ComparadorComisiones, { ctx, cmp, setCmp, desde: cmpDesde, setDesde: setCmpDesde, hasta: cmpHasta, setHasta: setCmpHasta, bloque, th, td, setErr }),
-      !esPar ? null : bloque("IEDMT por comunidad autónoma (ofertas de nuevos)", h(IedmtCcaa, { ctx, th, td, setErr, setMsg, onCambio: cargar })),
-      !esPar ? null : bloque("Promociones del fabricante", h(Promociones, { ctx, th, td, setErr, setMsg, onCambio: cargar })),
+      esPar ? tituloPar("Stock y tesorería") : null,
+      !esPar ? null : bloque("Simulación, vencimientos y prioridad de venta", tablasPar(grupoPar(["Nuevos en stock (simulación): ahorro y tesorería", "Vencimientos de nuevos y semáforo", "Prioridad de venta en Stock (alquiler: mes desde el que sube de grado)"]))),
+      esPar && sinOrden.length ? bloque("Otros parámetros", tablasPar([["Otros", sinOrden.map((p) => p.clave)]])) : null,
+      esPar ? tituloPar("Historial") : null,
       !esPar ? null : bloque("Historial de cambios",
         !hist.length ? h("div", { style: { fontSize: "12.5px", color: T.inkFaint } }, "Sin cambios todavía.")
           : h("div", { style: { maxHeight: "260px", overflowY: "auto" } }, h("table", { style: { borderCollapse: "collapse", width: "100%" } },
@@ -3042,6 +3101,8 @@
             h("tbody", null, ...hist.map((r) => h("tr", { key: r.id },
               td(fFecha(r.fecha) + " " + String(r.fecha || "").slice(11, 16)), td(nomPersona(personas, r.autor_email)), td(String(r.tabla || "").replace("ventas_", "")), td(r.clave),
               td(valHist(r.valor_anterior), "left", { color: T.inkSoft }), td(valHist(r.valor_nuevo)))))))),
+      esPar || !verCom ? null : h(ComparadorComisiones, { ctx, cmp, setCmp, desde: cmpDesde, setDesde: setCmpDesde, hasta: cmpHasta, setHasta: setCmpHasta, bloque, th, td, setErr }),
+      esPar || !verCom ? null : bloque("Alquiler · incentivo extraordinario por oportunidad", h(IncentivoExtraDir, { ctx, th, td, setErr, setMsg })),
       // Barra fija abajo mientras haya cambios sin guardar (el botón de arriba queda lejos)
       fijaObj && nCambios ? h("div", { "data-ventas-dir-barra": "1", style: { position: "sticky", bottom: 0, zIndex: 5, display: "flex", gap: "8px", alignItems: "center", padding: "8px 12px", marginTop: "8px",
           background: CH.ambar.bg, border: `1px solid ${CH.ambar.bd}`, borderRadius: "10px", color: "#1E1E1E", fontSize: "13px" } },
