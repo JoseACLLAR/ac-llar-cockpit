@@ -4108,7 +4108,7 @@
                 h(Field, { T, label: "Gastos directos, sin IVA (€)" }, h(Txt, { T, disabled: dis, type: "number", value: op.gestion_gastos, onChange: so("gestion_gastos") }))) : null,
 
               calcAp ? h("div", { style: { fontWeight: 800, color: T.ink, fontSize: "14px", marginTop: "10px" } }, "Cálculo del precio") : null,
-              calcAp ? h(CalculoOfertaOp, { ctx, o, enLinea: true, ajTick, onHecho: () => { cargar(); setAjTick((x) => x + 1); },
+              calcAp ? h(CalculoOfertaOp, { ctx, o, prov: (d.bc && d.bc.provincia) || (d.ficha && d.ficha.provincia) || null, enLinea: true, ajTick, onHecho: () => { cargar(); setAjTick((x) => x + 1); },
                 promosEl: alq ? null : h(AjustesVenta, { ctx, o, op, so, dis, sv, pl, enCalc: true, tipoCli: d.ficha ? d.ficha.tipo_cliente : "particular", onCambio: () => setAjTick((x) => x + 1) }),
                 comEl: h(ComisionOp, { key: "com" + ajTick, ctx, o, nv, recargar: cargar, setErr }) }) : null,
               nv && !calcAp ? h(ComisionOp, { key: "com" + ajTick, ctx, o, nv, recargar: cargar, setErr }) : null,
@@ -4504,7 +4504,19 @@
         : h("div", { style: { fontSize: "12.5px", color: R.suave, marginTop: "6px" } }, "No hay productos en BC con ese nº o descripción.")) : null);
   }
 
-  function ConfOferta({ ctx, o, conf, onClose, onHecho, enLinea, ajTick, promosEl, comEl }) {
+  // Comunidad autónoma por provincia, para el IEDMT de los nuevos (Jose 24/12/2026, script 78)
+  const PROV_CCAA = (() => { const m = {}; const add = (cc, ps) => ps.split(",").forEach((p) => { m[norm(p)] = cc; });
+    add("Comunitat Valenciana", "Valencia,València,Alicante,Alacant,Castellón,Castelló,Castellon"); add("Andalucía", "Almería,Cádiz,Córdoba,Granada,Huelva,Jaén,Málaga,Sevilla");
+    add("Aragón", "Huesca,Teruel,Zaragoza"); add("Asturias", "Asturias,Oviedo"); add("Illes Balears", "Baleares,Illes Balears,Islas Baleares,Mallorca");
+    add("Canarias", "Las Palmas,Santa Cruz de Tenerife,Tenerife"); add("Cantabria", "Cantabria,Santander"); add("Castilla-La Mancha", "Albacete,Ciudad Real,Cuenca,Guadalajara,Toledo");
+    add("Castilla y León", "Ávila,Burgos,León,Palencia,Salamanca,Segovia,Soria,Valladolid,Zamora"); add("Cataluña", "Barcelona,Girona,Gerona,Lleida,Lérida,Tarragona");
+    add("Extremadura", "Badajoz,Cáceres"); add("Galicia", "A Coruña,La Coruña,Coruña,Lugo,Ourense,Orense,Pontevedra"); add("La Rioja", "La Rioja,Rioja,Logroño");
+    add("Comunidad de Madrid", "Madrid"); add("Región de Murcia", "Murcia"); add("Navarra", "Navarra,Nafarroa"); add("País Vasco", "Álava,Araba,Bizkaia,Vizcaya,Gipuzkoa,Guipúzcoa");
+    add("Ceuta", "Ceuta"); add("Melilla", "Melilla"); return m; })();
+  const ccaaDe = (prov) => PROV_CCAA[norm(prov || "")] || null;
+  const IEDMT_SIT = [["normal", "Normal"], ["familia_numerosa", "Familia numerosa (−50 % más en la base)"], ["exento", "Exento"]];
+
+  function ConfOferta({ ctx, o, conf, onClose, onHecho, enLinea, ajTick, promosEl, comEl, prov }) {
     const { T } = ctx;
     // Jose 24/12/2026: si cambia el vehículo de la oportunidad, manda el nuevo (cabecera con su precio de BC); el resto se mantiene
     const veh = o.vehiculo_bc_no || (conf && conf.vehiculo_bc_no) || o.precio_vehiculo_bc_no || null;
@@ -4523,6 +4535,14 @@
     // Descuento al cliente (Jose 24/12/2026, script 72): línea propia, en € y/o en % (el % sobre el total antes de descuentos)
     const [dtoE, setDtoE] = useState(o.dto_cliente_eur == null ? "" : String(o.dto_cliente_eur));
     const [dtoP, setDtoP] = useState(o.dto_cliente_pct == null ? "" : String(r2(Number(o.dto_cliente_pct) * 100)));
+    // IEDMT de los nuevos (script 78): comunidad del cliente (por su provincia si no se eligió) y situación
+    const [iCcaa, setICcaa] = useState(o.iedmt_ccaa || ccaaDe(prov) || "Comunitat Valenciana");
+    const [iSit, setISit] = useState(o.iedmt_situacion || "normal");
+    const [iTab, setITab] = useState(null); const [iRed, setIRed] = useState(0.30);
+    useEffect(() => { (async () => {
+      const [t, p] = await Promise.all([leerSuave(sb().from("ventas_iedmt_ccaa").select("ccaa,tramo4,orden").order("orden").order("ccaa")), leerSuave(sb().from("ventas_parametro").select("valor").eq("clave", "iedmt_reduccion").maybeSingle())]);
+      setITab(t || []); if (p && isFinite(Number(p.valor))) setIRed(Number(p.valor));
+    })(); }, []);
     const [pack, setPack] = useState([]);                       // líneas del pack de accesorios (script 67)
     const [mo, setMo] = useState({ tarifa: 45, coste: 20 });    // tarifa y coste hora de Parámetros
     // Mano de obra taller del vehículo (Jose 24/12/2026, script 70): línea propia del producto BC MOTALLER, a la tarifa
@@ -4622,6 +4642,10 @@
         }
         // Descuento al cliente y cierre: el total pasa a ser el precio de la oportunidad (IVA incluido)
         try {
+          if (esNuevoV && (iCcaa !== o.iedmt_ccaa || iSit !== (o.iedmt_situacion || "normal"))) {
+            try { await q(sb().from("ventas_oportunidad").update({ iedmt_ccaa: iCcaa, iedmt_situacion: iSit }).eq("id", o.id)); }
+            catch (e4) { throw new Error(/iedmt_/i.test(errTxt(e4)) ? "Falta ejecutar el script 78 en Supabase (IEDMT)." : errTxt(e4)); }
+          }
           await q(sb().rpc("ventas_precio_calculo_cerrar", { p_conf: idConf, p_dto_eur: num(dtoE), p_dto_pct: num(dtoP) == null ? null : num(dtoP) / 100 }));
         } catch (e4) { onHecho(); throw new Error("Se guardó el cálculo, pero no el descuento ni el precio de la oportunidad: " + errTxt(e4)); }
         if (paraOferta) { setOcup(false); return idConf; }
@@ -4669,6 +4693,12 @@
     const dtoMal = num(dtoP) != null && (num(dtoP) < 0 || num(dtoP) >= 100) || dEur < 0 || dCon + pCon > baseCon;
     const totCon = r2(baseCon - pCon - dCon);
     const totSin = l && l.aplica ? r2(Number(l.precio_sin_iva) + moV.sin + acc.sin - pSin - dSin) : 0;
+    // IEDMT (nuevos): sobre el total sin IVA final; reducción de autocaravana y, con familia numerosa, otro 50 %
+    const esNuevoV = !!(l && l.aplica && /^nuevo/.test(String(l.modalidad || "")));
+    const iTipo = (() => { const x = (iTab || []).find((t) => t.ccaa === iCcaa); return x ? Number(x.tramo4) : 0.16; })();
+    const iRedT = iRed + (iSit === "familia_numerosa" ? 0.5 : 0);
+    const iBase = r2(totSin * Math.max(0, 1 - iRedT));
+    const iImp = iSit === "exento" ? 0 : r2(iBase * iTipo);
     // Alquiler (script 73): sin margen del vehículo; el resultado de las líneas entra en la mejora (C) de la comisión
     const esA = !!(l && l.aplica && l.modalidad === "alquiler");
     const marTot = l && l.aplica ? r2((esA ? 0 : vMar) + moV.margen + acc.margen - pSin - dSin) : 0;
@@ -4806,7 +4836,23 @@
                   : fila("Margen total" + (dCon ? " (con el descuento)" : ""), eurT(marTot), { b: true, linea: true }),
                 esA ? h("div", { style: { fontSize: "11.5px", color: R.suave } }, "Suma (o resta, si es negativo) en la mejora C de la comisión: 8 % de (exceso sobre el neto objetivo + este resultado).")
                   : fila("% sobre el total sin IVA", pct(totSin > 0 ? marTot / totSin : null)),
-                h("div", { style: { fontSize: "11.5px", color: R.suave, marginTop: "4px" } }, "El total, IVA incluido, es el precio de la oportunidad al guardar.")),
+                h("div", { style: { fontSize: "11.5px", color: R.suave, marginTop: "4px" } }, "El total, IVA incluido, es el precio de la oportunidad al guardar."),
+                // Jose 24/12/2026: IEDMT de las nuevas, al final y sin IVA; no es margen ni comisión (lo liquidamos en nombre del cliente)
+                esNuevoV ? h("div", { "data-ventas-conf-iedmt": "1", style: { marginTop: "10px", borderTop: "1px solid " + R.borde, paddingTop: "8px" } },
+                  h("div", { style: { fontWeight: 800, color: R.tit, marginBottom: "4px" } }, "Impuesto de matriculación (IEDMT)"),
+                  h("div", { style: { display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center", marginBottom: "6px" } },
+                    h("select", { "data-ventas-iedmt-ccaa": "1", disabled: fijo, value: iCcaa, onChange: (e) => setICcaa(e.target.value), style: { ...inp(T), width: "auto", padding: "2px 6px" } },
+                      ...((iTab && iTab.length ? iTab : [{ ccaa: iCcaa }]).map((t) => h("option", { key: t.ccaa, value: t.ccaa }, t.ccaa)))),
+                    h("select", { "data-ventas-iedmt-sit": "1", disabled: fijo, value: iSit, onChange: (e) => setISit(e.target.value), style: { ...inp(T), width: "auto", padding: "2px 6px" } },
+                      ...IEDMT_SIT.map(([k, t]) => h("option", { key: k, value: k }, t)))),
+                  iSit === "exento" ? fila("Exento", eur2(0)) : h(React.Fragment, null,
+                    fila("Total sin IVA (con accesorios y descuentos)", eur2(totSin)),
+                    fila("− Reducción " + numES(iRedT * 100, 0) + " % (autocaravana" + (iSit === "familia_numerosa" ? " + familia numerosa" : "") + ")", eur2(r2(totSin - iBase))),
+                    fila("= Base imponible", eur2(iBase)),
+                    fila("× Tipo " + numES(iTipo * 100, 2) + " % (" + iCcaa + ", máximo de emisiones)", eur2(iImp))),
+                  fila("= IEDMT (sin IVA)", eurT(iImp), { b: true, linea: true }),
+                  fila("Total a pagar por el cliente (IVA incl. + IEDMT)", eurT(r2(totCon + iImp)), { b: true }),
+                  h("div", { style: { fontSize: "11.5px", color: R.suave, marginTop: "2px" } }, "No entra en el margen, la comisión ni el precio de la oportunidad: lo paga el cliente y AC-LLAR lo liquida a Hacienda en su nombre. Se guarda con «Guardar el cálculo».")) : null),
 ))),
 ));
     // En la pestaña «Determinación del precio» (Jose 24/12/2026) el cálculo va dentro de la pestaña, sin ventana
@@ -4817,7 +4863,7 @@
 
   // Cálculo vivo de la oferta en «Vehículo y precio» (flujo nuevo, parte 1; Jose 24/12/2026, script 70): un solo cálculo por
   // oportunidad (el borrador más reciente). Aquí se ve el resumen y se abre la ventana del cálculo.
-  function CalculoOfertaOp({ ctx, o, onHecho, enLinea, ajTick, promosEl, comEl }) {
+  function CalculoOfertaOp({ ctx, o, onHecho, enLinea, ajTick, promosEl, comEl, prov }) {
     const { T } = ctx;
     const [c, setC] = useState(undefined);       // undefined = cargando; null = sin cálculo; false = sin script 62
     const [abrir, setAbrir] = useState(false);
@@ -4829,7 +4875,7 @@
     if (c === undefined) return h("div", { style: { color: T.inkFaint, fontSize: "12.5px" } }, "Cargando el cálculo…");
     if (c === false) return h(Aviso, { T }, "Falta ejecutar el script 62 en Supabase.");
     // Jose 24/12/2026: el cálculo se compone dentro de la pestaña (la key lo rehace al guardar el primero)
-    if (enLinea) return h(ConfOferta, { key: (c ? c.id : "nuevo") + "|" + (o.vehiculo_bc_no || ""), ctx, o, conf: c, enLinea: true, ajTick, promosEl, comEl, onClose: () => {}, onHecho: () => { cargar(); if (onHecho) onHecho(); } });
+    if (enLinea) return h(ConfOferta, { key: (c ? c.id : "nuevo") + "|" + (o.vehiculo_bc_no || ""), ctx, o, conf: c, enLinea: true, ajTick, promosEl, comEl, prov, onClose: () => {}, onHecho: () => { cargar(); if (onHecho) onHecho(); } });
     return h("div", { "data-ventas-calculo-op": o.id, style: { border: "1px solid " + T.border, borderRadius: "10px", padding: "10px 12px", marginTop: "6px", display: "flex", gap: "12px", alignItems: "center", flexWrap: "wrap", fontSize: "13px" } },
       abrir ? h(ConfOferta, { ctx, o, conf: c, onClose: () => setAbrir(false), onHecho: () => { cargar(); if (onHecho) onHecho(); } }) : null,
       h("b", { style: { color: T.ink } }, "Cálculo de la oferta"),
@@ -4858,6 +4904,8 @@
         out.push({ tipo: "descuento", desc: "Descuento", cant: null, con: -r2(Number(d.eur)) });
       } else if (x.tipo === "descuento") {
         out.push({ tipo: "descuento", desc: d.promocion != null ? String(x.descripcion || "").replace(/ \(parte del cliente\)$/, "") : Number(d.pct) > 0 ? "Descuento " + numES(Number(d.pct) * 100, 2) + " %" : "Descuento", cant: null, con });
+      } else if (x.tipo === "iedmt") {
+        out.push({ tipo: "iedmt", desc: "Impuesto de matriculación (IEDMT), sin IVA" + (d.situacion === "exento" ? " · exento" : d.situacion === "familia_numerosa" ? " · familia numerosa" : ""), cant: null, con, det: d });
       } else {
         const t = x.bc_no && !vistos.has(x.bc_no) ? txt(x.bc_no) : []; if (x.bc_no) vistos.add(x.bc_no);
         out.push({ tipo: x.tipo, no: x.bc_no, desc: x.descripcion || "", cant, con, regalo: !!d.regalo, textos: t });
@@ -4903,7 +4951,7 @@
     if (!w) { window.alert("El navegador ha bloqueado la ventana nueva: permite las ventanas emergentes para el cockpit y vuelve a pulsar."); return; }
     const fi = o._ficha || {}, bc = o._bc || {};
     const veh = (ls || []).find((x) => x.tipo === "vehiculo"); const rebu = !!(veh && veh.detalle && veh.detalle.rebu);
-    const lc = lineasCliente(ls), prods = lc.filter((x) => x.tipo !== "descuento"), dtos = lc.filter((x) => x.tipo === "descuento");
+    const lc = lineasCliente(ls), prods = lc.filter((x) => x.tipo !== "descuento" && x.tipo !== "iedmt"), dtos = lc.filter((x) => x.tipo === "descuento"), ied = lc.find((x) => x.tipo === "iedmt");
     const totOf = r2(prods.reduce((t, x) => t + (x.regalo ? 0 : Number(x.con) || 0), 0));
     const filas = prods.map((x) => "<tr><td>" + escH(x.desc) + (x.textos && x.textos.length ? "<div class='tx'>" + x.textos.map(escH).join("<br>") + "</div>" : "") + "</td><td class='n'>" + escH(numES(x.cant, Number.isInteger(x.cant) ? 0 : 2)) + "</td><td class='n'>" + escH(x.regalo ? "Regalo" : separado ? eur2(x.con) : "") + "</td></tr>").join("")
       + "<tr class='to'><td colspan='2'>Total oferta</td><td class='n'>" + escH(eur2(totOf)) + "</td></tr>"
@@ -4933,7 +4981,9 @@
       + (vc.length ? "<div class='veh'>" + vc.map(([t, v]) => "<div><span>" + escH(t) + "</span>" + escH(v) + "</div>").join("") + "</div>" : "")
       + "<table><thead><tr><th>Descripción</th><th class='n'>Cant.</th><th class='n'>Importe IVA incl.</th></tr></thead><tbody>" + filas + "</tbody></table>"
       + "<table class='tot'>" + (rebu ? "" : "<tr><td>Base imponible</td><td class='n'>" + escH(eur2(sin)) + "</td></tr><tr><td>IVA</td><td class='n'>" + escH(eur2(r2(tot - sin))) + "</td></tr>")
-      + "<tr class='g'><td>Total IVA incluido</td><td class='n'>" + escH(eurT(tot)) + "</td></tr></table>"
+      + "<tr class='g'><td>Total IVA incluido</td><td class='n'>" + escH(eurT(tot)) + "</td></tr>"
+      + (ied ? "<tr><td>" + escH(ied.desc) + "</td><td class='n'>" + escH(eur2(ied.con)) + "</td></tr><tr class='g'><td>Total a pagar</td><td class='n'>" + escH(eurT(r2(tot + Number(ied.con || 0)))) + "</td></tr>" : "")
+      + "</table>"
       + (rebu ? "<div class='nota'>Vehículo en régimen especial de bienes usados (REBU).</div>" : "")
       + (of.condiciones ? "<div class='nota'><b>Condiciones:</b> " + escH(of.condiciones).replace(/\n/g, "<br>") + "</div>" : "")
       + ((conds || []).length ? "<div class='cond'><b>Condiciones</b><ul>" + conds.map((c) => "<li>" + escH(c) + "</li>").join("") + "</ul></div>" : "")
@@ -4999,7 +5049,7 @@
     const pie = h("div", { style: { display: "flex", gap: "8px", justifyContent: "flex-end", flexWrap: "wrap" } },
       h("button", { type: "button", "data-ventas-oferta-volver": of.id, disabled: ocup || !ls, onClick: volver, style: { ...btn(T), opacity: ocup || !ls ? 0.6 : 1 } }, ocup ? "Cargando…" : "Volver a la determinación del precio"),
       h("button", { type: "button", "data-ventas-oferta-imprimir": of.id, disabled: !ls, onClick: () => imprimirOferta({ ctx, o, of, conf, ls, num, veh: vd, separado, emp: extra.emp, conds }), style: btn(T, "p") }, "Imprimir o guardar en PDF"));
-    const lc = ls ? lineasCliente(ls) : [], prods = lc.filter((x) => x.tipo !== "descuento"), dtos = lc.filter((x) => x.tipo === "descuento");
+    const lc = ls ? lineasCliente(ls) : [], prods = lc.filter((x) => x.tipo !== "descuento" && x.tipo !== "iedmt"), dtos = lc.filter((x) => x.tipo === "descuento"), ied = lc.find((x) => x.tipo === "iedmt");
     const totOf = r2(prods.reduce((t, x) => t + (x.regalo ? 0 : Number(x.con) || 0), 0));
     const vc = vehCampos(vd); const com = nomComercial(ctx, o.responsable_email);
     return h(PanelLat, { T, titulo: "Oferta nº " + num + " · " + fFecha(of.fecha), sub: ["Oportunidad nº " + o.numero, com ? "comercial " + com : null, of.vehiculo_bc_no, eurT(of.importe) + " IVA incl.", "estado: " + (of.estado || "—")].filter(Boolean).join(" · "), ancho: 1000, pie, onClose },
@@ -5019,7 +5069,9 @@
             ...dtos.map((x, i) => h("tr", { key: "d" + i }, td(x.desc, "left", false, CH.ambar.fg), td(""), td(eur2(x.con), null, false, CH.ambar.fg))),
             rebu ? null : h("tr", { style: { borderTop: "1px solid " + R.borde } }, td("Base imponible", "left"), td(""), td(eur2(sin))),
             rebu ? null : h("tr", null, td("IVA", "left"), td(""), td(eur2(r2(tot - sin)))),
-            h("tr", { style: { borderTop: "1px solid " + R.borde } }, td("Total IVA incluido", "left", true), td(""), td(eurT(tot), null, true))))),
+            h("tr", { style: { borderTop: "1px solid " + R.borde } }, td("Total IVA incluido", "left", true), td(""), td(eurT(tot), null, true)),
+            ied ? h("tr", null, td(ied.desc, "left"), td(""), td(eur2(ied.con))) : null,
+            ied ? h("tr", { style: { borderTop: "1px solid " + R.borde } }, td("Total a pagar", "left", true), td(""), td(eurT(r2(tot + Number(ied.con || 0))), null, true)) : null))),
         rebu ? h("div", { style: { fontSize: "12px", color: R.suave } }, "Vehículo en régimen especial de bienes usados (REBU).") : null,
         of.condiciones ? h("div", { style: { fontSize: "12.5px" } }, h("b", null, "Condiciones: "), of.condiciones) : null,
         h("div", { "data-ventas-oferta-conds": "1", style: { fontSize: "12px", color: R.suave } }, h("b", null, "Condiciones generales"),
