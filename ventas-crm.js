@@ -4517,7 +4517,7 @@
   const ccaaDe = (prov) => PROV_CCAA[norm(prov || "")] || null;
   const IEDMT_SIT = [["normal", "Normal"], ["familia_numerosa", "Familia numerosa (−50 % más en la base)"], ["exento", "Exento"]];
 
-  const VENTAS_VER = "24/12 19:50";   // se sube en cada entrega para saber qué versión tiene abierta el navegador
+  const VENTAS_VER = "24/12 20:00";   // se sube en cada entrega para saber qué versión tiene abierta el navegador
   function ConfOferta({ ctx, o, conf, onClose, onHecho, enLinea, ajTick, promosEl, comEl, prov, aviso }) {
     const { T } = ctx;
     // Jose 24/12/2026: si cambia el vehículo de la oportunidad, manda el nuevo (cabecera con su precio de BC); el resto se mantiene
@@ -4640,7 +4640,12 @@
       return () => { vivo = false; };
     }, [listo, l && l.vehiculo, l && l.modalidad]);
     // Textos de BC + equipamiento ensamblado (alquiler), por nº de producto
-    const txtAll = ens && ens.length && l ? { ...textos, [l.vehiculo]: [...(textos[l.vehiculo] || []), ...ens] } : textos;
+    // Lo guardado ya puede llevar el equipamiento (una o varias veces): se quita y se pone una sola vez, al final
+    const txtAll = (() => {
+      if (!l || !ens || !ens.length) return textos;
+      const quitar = new Set(ens), base = (textos[l.vehiculo] || []).filter((t) => !quitar.has(t));
+      return { ...textos, [l.vehiculo]: [...base, ...ens] };
+    })();
     // Lo que se guarda, en un objeto: lo usa también la comisión al momento (script 80)
     const accPayload = () => pack.map((a) => ({ bc_no: a.no, descripcion: a.desc, cantidad: a.cant || 1, coste: a.mat, horas: a.hs || 0, pct: a.pct, regalo: !!a.regalo, tarifa_hora: a.regalo ? 0 : tarAcc(a, mo.tarifa), coste_hora: mo.coste }));
     async function guardar(paraOferta) {   // paraOferta: devuelve el id del cálculo y no avisa todavía
