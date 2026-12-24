@@ -6973,7 +6973,7 @@ revoke execute on function public.ventas_oferta_calculo_guardar(uuid, uuid, text
 grant execute on function public.ventas_oferta_calculo_guardar(uuid, uuid, text, numeric, numeric, numeric, numeric, boolean, text) to authenticated;
 
 -- ======================================================================
--- 57. MANO DE OBRA TALLER EN LA COMISIÓN (Jose 24/12/2026). Detalle: sql/ventas_sandbox_71_mo_comision.sql
+-- 57. COMISIÓN SOBRE EL MARGEN TOTAL DE LA OFERTA (vehículo, mano de obra taller y accesorios; Jose 24/12/2026). Detalle: sql/ventas_sandbox_71_mo_comision.sql
 -- ======================================================================
 -- ---------------------------------------------------------------- 1. Datos en la oportunidad
 alter table public.ventas_oportunidad add column if not exists mo_cobra boolean;              -- vacío = se cobra
@@ -6992,6 +6992,9 @@ as $$
     'mo_cobrado', case when coalesce(o.mo_cobra, true)
                        then round(coalesce(o.mo_horas_vehiculo, 0) * coalesce(o.mo_tarifa_hora, (public.ventas_param() ->> 'mo_tarifa_hora')::numeric, 45), 2)
                        else 0 end,
+    'acc_margen', coalesce((select sum(x.margen * x.cantidad) from public.ventas_oferta_conf_linea x
+                             where x.tipo = 'accesorio' and x.conf_id = (select c.id from public.ventas_oferta_conf c
+                               where c.oportunidad_id = o.id and c.estado = 'borrador' order by c.updated_at desc, c.created_at desc limit 1)), 0),
     'promo_fabricante', coalesce((select sum(x.importe_fabricante) from public.ventas_oportunidad_promocion x where x.oportunidad_id = o.id), 0),
     'promo_cliente', coalesce((select sum(x.importe_cliente) from public.ventas_oportunidad_promocion x where x.oportunidad_id = o.id), 0),
     'promociones', coalesce((select jsonb_agg(jsonb_build_object('id', x.promocion_id, 'nombre', x.nombre, 'fabricante', x.importe_fabricante, 'cliente', x.importe_cliente) order by x.nombre)
@@ -7036,11 +7039,13 @@ begin
    order by e.desde desc, e.id desc limit 1;
   -- Ajustes de la venta (script 60, Jose 22/12/2026): promociones del fabricante (bajan el coste) y horas de
   -- preparación del vehículo (suben el coste al coste por hora del taller). Mismo dato en oferta, precio y ficha.
-  -- Script 71 (Jose 24/12/2026): si la mano de obra taller se cobra, lo cobrado (sin IVA) sube el margen y la comisión.
+  -- Script 71 (Jose 24/12/2026): margen TOTAL de la oferta. Si la mano de obra taller se cobra, lo cobrado (sin IVA) sube
+  -- el margen; el margen del pack y los accesorios del cálculo también suma.
   aj := public.ventas_op_ajustes(p_op, veh);
   if modal in ('ocasion', 'nuevo_stock', 'nuevo_pedido') and coste is not null then
     coste := coste - coalesce((aj ->> 'promo_fabricante')::numeric, 0) + coalesce((aj ->> 'mo_coste')::numeric, 0)
-             - coalesce((aj ->> 'mo_cobrado')::numeric, 0);   -- script 71: lo cobrado al cliente suma al margen
+             - coalesce((aj ->> 'mo_cobrado')::numeric, 0)    -- script 71: lo cobrado al cliente suma al margen
+             - coalesce((aj ->> 'acc_margen')::numeric, 0);   -- script 71: y el margen de los accesorios de la oferta
   end if;
   r := public.ventas_comision_venta_formula(par, modal, precio, coste, d.intereses_cetelem, dias,
                                             case when modal in ('ocasion', 'nuevo_stock', 'nuevo_pedido') then pvp end,

@@ -2,13 +2,15 @@
 -- CRM de ventas AC-LLAR · script SANDBOX 71 (= sección 57 de sql/ventas.sql)
 -- SOLO SANDBOX, SQL Editor. 24/12/2026. Requiere los scripts anteriores (hasta 70).
 -- ======================================================================
--- MANO DE OBRA TALLER EN LA COMISIÓN (Jose 24/12/2026): «SI NO SE COBRAN ES UN COSTE QUE MINORA EL MARGEN Y EN
--- CONSECUENCIA MINORA LA COMISION. SI SE COBRAN AUMENTA EL MARGEN Y AUMENTA LA COMISION».
+-- COMISIÓN SOBRE EL MARGEN TOTAL DE LA OFERTA (Jose 24/12/2026, tarjeta: «vehículo, mano de obra y accesorios»).
+-- Mano de obra taller: «SI NO SE COBRAN ES UN COSTE QUE MINORA EL MARGEN Y EN CONSECUENCIA MINORA LA COMISION. SI SE
+-- COBRAN AUMENTA EL MARGEN Y AUMENTA LA COMISION».
 --  · La oportunidad guarda si la mano de obra taller se cobra (mo_cobra; vacío = sí, como sale en el cálculo) y la
 --    tarifa hora al cliente (mo_tarifa_hora; vacío = la de Parámetros). Las graba «Guardar el cálculo».
---  · ventas_op_ajustes devuelve además lo cobrado (horas × tarifa, sin IVA, si se cobra).
---  · La comisión de nuevos y ocasión resta del coste lo cobrado: margen = precio − (coste − promociones + horas × coste
---    hora − horas × tarifa cobrada). Es la misma función del script 60 con ese único cambio.
+--  · ventas_op_ajustes devuelve además lo cobrado (horas × tarifa, sin IVA, si se cobra) y el margen de los accesorios
+--    (pack y accesorios de BC) del cálculo de la oferta de la oportunidad (el borrador más reciente).
+--  · La comisión de nuevos y ocasión usa el margen total: margen = precio del vehículo − (coste − promociones + horas ×
+--    coste hora − horas × tarifa cobrada − margen de los accesorios). Es la misma función del script 60 con ese cambio.
 -- Solo toca objetos del CRM de ventas: dos columnas opcionales nuevas en su propia tabla de oportunidades y tres
 -- funciones propias. Nada del compañero. Se puede repetir.
 -- ======================================================================
@@ -30,6 +32,9 @@ as $$
     'mo_cobrado', case when coalesce(o.mo_cobra, true)
                        then round(coalesce(o.mo_horas_vehiculo, 0) * coalesce(o.mo_tarifa_hora, (public.ventas_param() ->> 'mo_tarifa_hora')::numeric, 45), 2)
                        else 0 end,
+    'acc_margen', coalesce((select sum(x.margen * x.cantidad) from public.ventas_oferta_conf_linea x
+                             where x.tipo = 'accesorio' and x.conf_id = (select c.id from public.ventas_oferta_conf c
+                               where c.oportunidad_id = o.id and c.estado = 'borrador' order by c.updated_at desc, c.created_at desc limit 1)), 0),
     'promo_fabricante', coalesce((select sum(x.importe_fabricante) from public.ventas_oportunidad_promocion x where x.oportunidad_id = o.id), 0),
     'promo_cliente', coalesce((select sum(x.importe_cliente) from public.ventas_oportunidad_promocion x where x.oportunidad_id = o.id), 0),
     'promociones', coalesce((select jsonb_agg(jsonb_build_object('id', x.promocion_id, 'nombre', x.nombre, 'fabricante', x.importe_fabricante, 'cliente', x.importe_cliente) order by x.nombre)
@@ -74,11 +79,13 @@ begin
    order by e.desde desc, e.id desc limit 1;
   -- Ajustes de la venta (script 60, Jose 22/12/2026): promociones del fabricante (bajan el coste) y horas de
   -- preparación del vehículo (suben el coste al coste por hora del taller). Mismo dato en oferta, precio y ficha.
-  -- Script 71 (Jose 24/12/2026): si la mano de obra taller se cobra, lo cobrado (sin IVA) sube el margen y la comisión.
+  -- Script 71 (Jose 24/12/2026): margen TOTAL de la oferta. Si la mano de obra taller se cobra, lo cobrado (sin IVA) sube
+  -- el margen; el margen del pack y los accesorios del cálculo también suma.
   aj := public.ventas_op_ajustes(p_op, veh);
   if modal in ('ocasion', 'nuevo_stock', 'nuevo_pedido') and coste is not null then
     coste := coste - coalesce((aj ->> 'promo_fabricante')::numeric, 0) + coalesce((aj ->> 'mo_coste')::numeric, 0)
-             - coalesce((aj ->> 'mo_cobrado')::numeric, 0);   -- script 71: lo cobrado al cliente suma al margen
+             - coalesce((aj ->> 'mo_cobrado')::numeric, 0)    -- script 71: lo cobrado al cliente suma al margen
+             - coalesce((aj ->> 'acc_margen')::numeric, 0);   -- script 71: y el margen de los accesorios de la oferta
   end if;
   r := public.ventas_comision_venta_formula(par, modal, precio, coste, d.intereses_cetelem, dias,
                                             case when modal in ('ocasion', 'nuevo_stock', 'nuevo_pedido') then pvp end,
