@@ -868,7 +868,7 @@
           h("div", { "data-ventas-tiempos": "1", style: { fontSize: "12px", color: T.inkFaint } }, "Tiempos de la última carga (segundos): " +
             Object.entries(TIEMPOS).map(([k, v]) => k.replace(/_/g, " ") + " " + (v / 1000).toLocaleString("es-ES", { maximumFractionDigits: 1 })).join(" · ")))
         : vista === "parametros" && verDir ? h("div", { "data-ventas-parametros": "1", style: { display: "flex", flexDirection: "column", gap: "18px" } },
-          h(Direccion, { ctx, modo: "parametros" }))
+          h(Direccion, { ctx, modo: "parametros" }), h(EmpresasOferta, { ctx }))
         : h("section", { style: { ...caja(T), padding: 0, overflow: "hidden" } },
           h("div", { style: { padding: "6px 10px", fontSize: "12px", color: T.inkSoft } }, filtradas.length + " oportunidades (no se muestran las anuladas)"),
           filtradas.slice(0, 300).map((o) => h(FilaOp, { key: o.id, ctx, o, ancha: true, onAbrir: setAbierta, onActividad: setActDe })),
@@ -4872,9 +4872,33 @@
     ["motor", "Motor"], ["bastidor", "Bastidor"], ["matricula", "Matrícula"], ["fecha_matriculacion", "1.ª matriculación"], ["kilometros", "Kilómetros"]];
   const vehCampos = (v) => VEH_CAMPOS.map(([k, t]) => [t, v && v[k] != null && String(v[k]).trim() !== ""
     ? (k === "kilometros" ? numES(v[k], 0) + " km" : k === "fecha_matriculacion" ? fFecha(v[k]) : String(v[k])) : null]).filter((x) => x[1] && !(x[0] === "Kilómetros" && x[1] === "0 km"));
+  // Empresa que emite la oferta: la del vehículo en BC (Jose 24/12/2026; datos en Parámetros, script 77)
+  const claveEmpresa = (emp) => (/costa/i.test(String(emp || "")) ? "costa_blanca" : "produccion");
+  const EMPRESAS_DOC = [["produccion", "LIBERTY ROAD (AC-LLAR PRODUCCION en BC)"], ["costa_blanca", "AC-LLAR Costa Blanca"]];
+  // Datos del cliente para el documento: los de BC si está vinculado y, si faltan, los de la ficha
+  const datosCliente = (fi, bc) => {
+    fi = fi || {}; bc = bc || {};
+    const loc = [bc.cp || fi.cp, bc.ciudad || fi.localidad].filter(Boolean).join(" "), prov = bc.provincia || fi.provincia;
+    return { nombre: nombreCli(fi, bc), nif: bc.nif || fi.nif, contacto: fi.persona_contacto && fi.persona_contacto !== (bc.nombre || fi.nombre) ? fi.persona_contacto : null,
+      direccion: bc.direccion || null, localidad: [loc, prov && prov !== (bc.ciudad || fi.localidad) ? "(" + prov + ")" : null].filter(Boolean).join(" ") || null,
+      telefono: telCli(fi, bc) || null, email: mailCli(fi, bc) || null, bc: fi.bc_no || null };
+  };
+  // Condiciones generales de la oferta (Jose 24/12/2026)
+  function condicionesOferta({ fecha, dias, campanas, nuevo }) {
+    const f0 = new Date(String(fecha || hoyISO()).slice(0, 10) + "T12:00:00"); const fin = new Date(f0); fin.setDate(fin.getDate() + (Number(dias) || 30));
+    const camp = (campanas || []).filter((c) => c.hasta);
+    const out = [];
+    if (camp.length) {
+      const hasta = camp.map((c) => c.hasta).sort()[0];
+      out.push("Oferta sujeta a " + (camp.length > 1 ? "las campañas " : "la campaña ") + camp.map((c) => "«" + c.nombre + "»").join(", ") + ": es válida hasta el fin de la campaña, el " + fFecha(hasta) + ".");
+    } else out.push("Oferta válida durante " + (Number(dias) || 30) + " días desde su fecha, hasta el " + fFecha(fin.toISOString().slice(0, 10)) + ".");
+    out.push("La oferta se refiere a un vehículo concreto de nuestro stock. Mientras no se formalice la reserva, no podemos garantizar que siga disponible, ya que podría venderse a otro cliente.");
+    if (nuevo) out.push("El Impuesto Especial sobre Determinados Medios de Transporte (impuesto de matriculación) es una estimación provisional: su importe definitivo lo confirmará su comercial antes de la firma.");
+    return out;
+  }
   const nomComercial = (ctx, e) => { const p = (ctx.personas || []).find((x) => x.email === e); return p && p.nombre ? p.nombre : ""; };
 
-  function imprimirOferta({ ctx, o, of, conf, ls, num, veh: vd, separado }) {
+  function imprimirOferta({ ctx, o, of, conf, ls, num, veh: vd, separado, emp, conds }) {
     const w = window.open("", "_blank");
     if (!w) { window.alert("El navegador ha bloqueado la ventana nueva: permite las ventanas emergentes para el cockpit y vuelve a pulsar."); return; }
     const fi = o._ficha || {}, bc = o._bc || {};
@@ -4886,7 +4910,9 @@
       + dtos.map((x) => "<tr class='dto'><td colspan='2'>" + escH(x.desc) + "</td><td class='n'>" + escH(eur2(x.con)) + "</td></tr>").join("");
     const vc = vehCampos(vd); const com = nomComercial(ctx, o.responsable_email);
     const tot = Number(conf.total_con_iva), sin = Number(conf.total_sin_iva);
-    const cli = [nombreCli(fi, bc), bc.nif || fi.nif, fi.localidad, telCli(fi, bc), mailCli(fi, bc)].filter(Boolean);
+    const dc = datosCliente(fi, bc); const cli = [dc.nombre];
+    const cliL = [dc.nif ? "NIF " + dc.nif : null, dc.contacto ? "Contacto: " + dc.contacto : null, dc.direccion, dc.localidad, dc.telefono ? "Tel. " + dc.telefono : null, dc.email].filter(Boolean);
+    const e = emp || {}; const empL = [e.cif ? "CIF " + e.cif : null, e.domicilio, [e.cp, e.localidad].filter(Boolean).join(" ") + (e.provincia ? " (" + e.provincia + ")" : ""), e.telefono ? "Tel. " + e.telefono : null, e.email, e.web].filter((x) => x && String(x).trim());
     const html = "<!DOCTYPE html><html lang='es'><head><meta charset='utf-8'><title>" + escH("Oferta " + num + " · " + (cli[0] || "")) + "</title><style>"
       + "@page{size:A4;margin:16mm 14mm}body{font-family:Arial,Helvetica,sans-serif;color:#1E1E1E;font-size:12.5px;margin:0}"
       + ".bar{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:3px solid #E98300;padding-bottom:10px;margin-bottom:18px}"
@@ -4895,20 +4921,23 @@
       + "table{width:100%;border-collapse:collapse}th{text-align:left;font-size:11px;color:#37424A;text-transform:uppercase;border-bottom:1px solid #C9CED4;padding:6px 8px}"
       + "td{padding:7px 8px;border-bottom:1px solid #EEF0F2;vertical-align:top}.n{text-align:right;white-space:nowrap}th.n{text-align:right}"
       + ".tx{color:#5A646C;font-size:11.5px;margin-top:3px}.dto td{color:#B25E00}.to td{font-weight:bold;border-top:1px solid #37424A}"
+      + ".emp{font-size:10.5px;color:#37424A;margin-top:6px;line-height:1.45}.emp b{font-size:11.5px;color:#1E1E1E}.et{display:block;font-size:10px;color:#5A646C;text-transform:uppercase}"
+      + ".cond{margin-top:18px;font-size:11px;color:#37424A;line-height:1.5}.cond ul{margin:4px 0 0 16px;padding:0}"
       + ".veh{display:grid;grid-template-columns:repeat(3,1fr);gap:4px 16px;border:1px solid #C9CED4;border-radius:8px;padding:10px 14px;margin-bottom:16px}.veh span{color:#5A646C;font-size:10.5px;display:block;text-transform:uppercase}"
       + ".tot{margin-left:auto;margin-top:12px;width:320px}.tot td{border:0;padding:4px 8px}.tot .g td{font-size:16px;font-weight:bold;border-top:2px solid #1E1E1E;padding-top:8px}"
       + ".nota{margin-top:18px;color:#37424A;font-size:11.5px;line-height:1.5}.pie{margin-top:28px;font-size:10.5px;color:#5A646C;border-top:1px solid #C9CED4;padding-top:8px}"
       + ".acc{position:fixed;top:10px;right:10px}.acc button{background:#E98300;color:#1E1E1E;border:0;border-radius:8px;padding:8px 16px;font-weight:bold;cursor:pointer}@media print{.acc{display:none}}"
       + "</style></head><body><div class='acc'><button id='imp'>Imprimir o guardar en PDF</button></div>"
-      + "<div class='bar'><img src='" + LOGO_ACLLAR + "' alt='AC-LLAR'><div class='r'><b>Oferta nº " + escH(num) + "</b>" + escH(fFecha(of.fecha)) + (o.numero ? " · Oportunidad nº " + escH(o.numero) : "") + (com ? "<br>Comercial: " + escH(com) : "") + "</div></div>"
-      + "<div class='cli'><b>" + escH(cli[0] || "") + "</b><br>" + cli.slice(1).map(escH).join(" · ") + "</div>"
+      + "<div class='bar'><div><img src='" + LOGO_ACLLAR + "' alt='AC-LLAR'>" + (e.razon_social ? "<div class='emp'><b>" + escH(e.razon_social) + "</b><br>" + empL.map(escH).join(" · ") + "</div>" : "") + "</div><div class='r'><b>Oferta nº " + escH(num) + "</b>" + escH(fFecha(of.fecha)) + (o.numero ? " · Oportunidad nº " + escH(o.numero) : "") + (com ? "<br>Comercial: " + escH(com) : "") + "</div></div>"
+      + "<div class='cli'><span class='et'>Cliente</span><b>" + escH(dc.nombre || "") + "</b><br>" + cliL.map(escH).join(" · ") + "</div>"
       + (vc.length ? "<div class='veh'>" + vc.map(([t, v]) => "<div><span>" + escH(t) + "</span>" + escH(v) + "</div>").join("") + "</div>" : "")
       + "<table><thead><tr><th>Descripción</th><th class='n'>Cant.</th><th class='n'>Importe IVA incl.</th></tr></thead><tbody>" + filas + "</tbody></table>"
       + "<table class='tot'>" + (rebu ? "" : "<tr><td>Base imponible</td><td class='n'>" + escH(eur2(sin)) + "</td></tr><tr><td>IVA</td><td class='n'>" + escH(eur2(r2(tot - sin))) + "</td></tr>")
       + "<tr class='g'><td>Total IVA incluido</td><td class='n'>" + escH(eurT(tot)) + "</td></tr></table>"
       + (rebu ? "<div class='nota'>Vehículo en régimen especial de bienes usados (REBU).</div>" : "")
       + (of.condiciones ? "<div class='nota'><b>Condiciones:</b> " + escH(of.condiciones).replace(/\n/g, "<br>") + "</div>" : "")
-      + "<div class='pie'>AC-LLAR · vacaciones en autocaravana</div></body></html>";
+      + ((conds || []).length ? "<div class='cond'><b>Condiciones</b><ul>" + conds.map((c) => "<li>" + escH(c) + "</li>").join("") + "</ul></div>" : "")
+      + "<div class='pie'>" + escH([e.razon_social || "AC-LLAR · vacaciones en autocaravana", e.registro].filter(Boolean).join(" · ")) + "</div></body></html>";
     w.document.open(); w.document.write(html); w.document.close();
     const b = w.document.getElementById("imp"); if (b) b.addEventListener("click", () => w.print());
   }
@@ -4927,6 +4956,17 @@
       const [a, b] = await Promise.all([leerSuave(sb().from("ventas_vehiculo_datos").select("*").eq("no", no).maybeSingle()), leerSuave(sb().from("ventas_producto").select("*").eq("no", no).maybeSingle())]);
       const m = { ...(b || {}) }; Object.entries(a || {}).forEach(([k, v]) => { if (v != null && String(v).trim() !== "") m[k] = v; }); setVd(m);
     })(); }, [conf.id]);
+    const [extra, setExtra] = useState({ emp: null, dias: 30, camp: [] });
+    useEffect(() => { if (!ls) return; (async () => {
+      const vl = ls.find((x) => x.tipo === "vehiculo"); const empBC = (vl && vl.detalle && vl.detalle.empresa) || (vd && vd.empresa) || null;
+      const ids = [...new Set(ls.filter((x) => x.tipo === "descuento" && x.detalle && x.detalle.promocion != null).map((x) => x.detalle.promocion))];
+      const [em, pa, pr] = await Promise.all([leerSuave(sb().from("ventas_empresa_doc").select("*").eq("empresa", claveEmpresa(empBC)).maybeSingle()),
+        leerSuave(sb().from("ventas_parametro").select("valor").eq("clave", "oferta_validez_dias").maybeSingle()),
+        ids.length ? leerSuave(sb().from("ventas_promocion").select("id,nombre,hasta").in("id", ids)) : Promise.resolve([])]);
+      setExtra({ emp: em || null, dias: pa && Number(pa.valor) > 0 ? Number(pa.valor) : 30, camp: pr || [] });
+    })(); }, [ls, vd && vd.empresa]);
+    const nuevoV = /^nuevo/i.test(String((vd && vd.tipo) || ""));
+    const conds = condicionesOferta({ fecha: of.fecha, dias: extra.dias, campanas: extra.camp, nuevo: nuevoV });
     const th = (t, al) => h("th", { style: { textAlign: al || "right", padding: "5px 8px", fontSize: "11.5px", color: R.suave, borderBottom: "1px solid " + R.borde, whiteSpace: "nowrap" } }, t);
     const td = (v, al, b, col) => h("td", { style: { textAlign: al || "right", padding: "4px 8px", fontVariantNumeric: "tabular-nums", fontWeight: b ? 800 : 400, whiteSpace: al === "left" ? "normal" : "nowrap", color: col || undefined } }, v);
     const veh = (ls || []).find((x) => x.tipo === "vehiculo"); const rebu = !!(veh && veh.detalle && veh.detalle.rebu);
@@ -4958,7 +4998,7 @@
     }
     const pie = h("div", { style: { display: "flex", gap: "8px", justifyContent: "flex-end", flexWrap: "wrap" } },
       h("button", { type: "button", "data-ventas-oferta-volver": of.id, disabled: ocup || !ls, onClick: volver, style: { ...btn(T), opacity: ocup || !ls ? 0.6 : 1 } }, ocup ? "Cargando…" : "Volver a la determinación del precio"),
-      h("button", { type: "button", "data-ventas-oferta-imprimir": of.id, disabled: !ls, onClick: () => imprimirOferta({ ctx, o, of, conf, ls, num, veh: vd, separado }), style: btn(T, "p") }, "Imprimir o guardar en PDF"));
+      h("button", { type: "button", "data-ventas-oferta-imprimir": of.id, disabled: !ls, onClick: () => imprimirOferta({ ctx, o, of, conf, ls, num, veh: vd, separado, emp: extra.emp, conds }), style: btn(T, "p") }, "Imprimir o guardar en PDF"));
     const lc = ls ? lineasCliente(ls) : [], prods = lc.filter((x) => x.tipo !== "descuento"), dtos = lc.filter((x) => x.tipo === "descuento");
     const totOf = r2(prods.reduce((t, x) => t + (x.regalo ? 0 : Number(x.con) || 0), 0));
     const vc = vehCampos(vd); const com = nomComercial(ctx, o.responsable_email);
@@ -4981,7 +5021,36 @@
             rebu ? null : h("tr", null, td("IVA", "left"), td(""), td(eur2(r2(tot - sin)))),
             h("tr", { style: { borderTop: "1px solid " + R.borde } }, td("Total IVA incluido", "left", true), td(""), td(eurT(tot), null, true))))),
         rebu ? h("div", { style: { fontSize: "12px", color: R.suave } }, "Vehículo en régimen especial de bienes usados (REBU).") : null,
-        of.condiciones ? h("div", { style: { fontSize: "12.5px" } }, h("b", null, "Condiciones: "), of.condiciones) : null));
+        of.condiciones ? h("div", { style: { fontSize: "12.5px" } }, h("b", null, "Condiciones: "), of.condiciones) : null,
+        h("div", { "data-ventas-oferta-conds": "1", style: { fontSize: "12px", color: R.suave } }, h("b", null, "Condiciones generales"),
+          h("ul", { style: { margin: "4px 0 0 18px", padding: 0 } }, ...conds.map((c, i) => h("li", { key: i }, c)))),
+        !extra.emp || !extra.emp.razon_social ? h("div", { style: { fontSize: "12px", color: CH.ambar.fg } }, "Faltan los datos de la empresa que emite la oferta: Dirección los rellena en Parámetros › «Datos de la empresa en las ofertas».") : null));
+  }
+
+  // Datos de la empresa que emite las ofertas (Jose 24/12/2026, script 77): los rellena Dirección en Parámetros
+  function EmpresasOferta({ ctx }) {
+    const { T } = ctx;
+    const [ls, setLs] = useState(null); const [ed, setEd] = useState({}); const [err, setErr] = useState(""); const [msg, setMsg] = useState("");
+    async function cargar() { try { setLs(await q(sb().from("ventas_empresa_doc").select("*"))); } catch (e) { setLs(false); } }
+    useEffect(() => { cargar(); }, []);
+    if (ls === false) return h("div", { style: { ...caja(T), fontSize: "12.5px", color: T.inkFaint } }, "Datos de la empresa en las ofertas: falta ejecutar el script 77.");
+    if (!ls) return null;
+    const CAMPOS = [["razon_social", "Razón social"], ["nombre_comercial", "Nombre comercial"], ["cif", "CIF"], ["domicilio", "Domicilio"], ["cp", "CP"], ["localidad", "Localidad"],
+      ["provincia", "Provincia"], ["telefono", "Teléfono"], ["email", "Correo"], ["web", "Web"], ["registro", "Registro Mercantil"]];
+    const val = (k, c) => (ed[k] && ed[k][c] != null ? ed[k][c] : ((ls.find((x) => x.empresa === k) || {})[c] || ""));
+    async function guardar(k) {
+      setErr(""); setMsg("");
+      try { await q(sb().from("ventas_empresa_doc").upsert({ empresa: k, ...Object.fromEntries(CAMPOS.map(([c]) => [c, vacio(String(val(k, c)).trim())])), updated_at: new Date().toISOString(), updated_by: ctx.yo || null })); setEd((x) => ({ ...x, [k]: undefined })); await cargar(); setMsg("Guardado."); }
+      catch (e) { setErr(errTxt(e)); }
+    }
+    return h("div", { "data-ventas-empresas-oferta": "1", style: { ...caja(T), display: "flex", flexDirection: "column", gap: "10px" } },
+      h("div", { style: { fontSize: "15px", color: R.tit, fontWeight: 700 } }, "Datos de la empresa en las ofertas"),
+      h("div", { style: { fontSize: "12px", color: T.inkFaint } }, "Salen en la cabecera y el pie de la oferta. La empresa es la del vehículo en BC. Solo los cambia Dirección."),
+      err ? h(Aviso, { T, tipo: "error" }, err) : null, msg ? h(Aviso, { T, tipo: "ok" }, msg) : null,
+      ...EMPRESAS_DOC.map(([k, t]) => h("div", { key: k, style: { borderTop: "1px solid " + T.border, paddingTop: "8px" } },
+        h("b", null, t),
+        h(Grid, { min: 200 }, ...CAMPOS.map(([c, l]) => h(Field, { T, key: c, label: l }, h(Txt, { T, disabled: !ctx.fijaObj, value: val(k, c), onChange: (v) => setEd((x) => ({ ...x, [k]: { ...(x[k] || {}), [c]: v } })) })))),
+        ctx.fijaObj && ed[k] ? h("div", { style: { marginTop: "6px" } }, h("button", { type: "button", "data-ventas-empresa-guardar": k, onClick: () => guardar(k), style: btn(T, "p") }, "Guardar")) : null)));
   }
 
   function BloqueOfertas({ ctx, o, ofs, onHecho, irCalculo }) {
