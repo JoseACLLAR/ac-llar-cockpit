@@ -198,6 +198,37 @@ async function sincronizarDocumentos(sb: any, tk: string, empresas: string[], ca
   return { ok: true, ...data };
 }
 
+// Pedidos de compra ABIERTOS (API v2.0 purchaseOrders) con línea de autocaravana, de todas las empresas (Jose 23-24/12/2026):
+// fecha prometida por el proveedor para la prioridad «Sin prisa». Solo GET. De la línea se toma expectedReceiptDate
+// («Fecha recepción esperada», que BC calcula desde la prometida); si no viene, la fecha solicitada de la cabecera.
+async function sincronizarPedidosCompra(sb: any, tk: string, empresas: string[], caravanas: Set<string>) {
+  const api = `https://api.businesscentral.dynamics.com/v2.0/${env("VENTAS_BC_TENANT_ID")}/${env("VENTAS_BC_ENTORNO")}/api/v2.0`;
+  const cias = await leerTodo(`${api}/companies`, tk);
+  const filas: any[] = [];
+  const fecha = (v: unknown) => { const t = String(v ?? "").slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(t) && !t.startsWith("0001") ? t : null; };
+  for (const e of empresas) {
+    const cia = cias.find((c) => c.name === e);
+    if (!cia) throw new Error(`No encuentro la empresa ${e} en BC`);
+    const base = `${api}/companies(${cia.id})/purchaseOrders`;
+    const lin = "lineType,lineObjectNumber,quantity,receivedQuantity";
+    const pedidos = await leerConOpcional(
+      `${base}?$select=number,orderDate,vendorName,requestedReceiptDate&$expand=purchaseOrderLines($select=${lin},expectedReceiptDate)`,
+      `${base}?$select=number,orderDate,vendorName&$expand=purchaseOrderLines($select=${lin})`, tk);
+    for (const d of pedidos) {
+      for (const l of d.purchaseOrderLines ?? []) {
+        if (l.lineType !== "Item" || !esAutocaravana(caravanas, l.lineObjectNumber)) continue;
+        const pendiente = Number(l.quantity ?? 0) - Number(l.receivedQuantity ?? 0);
+        if (pendiente <= 0) continue;   // ya recibida
+        filas.push({ Empresa: e, number: d.number, orderDate: d.orderDate, vendorName: d.vendorName, lineObjectNumber: l.lineObjectNumber,
+          fechaPrometida: fecha(l.expectedReceiptDate) ?? fecha(d.requestedReceiptDate), pendiente });
+      }
+    }
+  }
+  const { data, error } = await sb.rpc("ventas_bc_sync_pedidos_compra", { p_filas: filas });
+  if (error) throw new Error(`Base de datos (pedidos de compra): ${error.message}`);
+  return { ok: true, ...data };
+}
+
 async function sincronizarCompras(sb: any, tk: string, empresas: string[], caravanas: Set<string>, cuerpo: any) {
   const api = `https://api.businesscentral.dynamics.com/v2.0/${env("VENTAS_BC_TENANT_ID")}/${env("VENTAS_BC_ENTORNO")}/api/v2.0`;
   const cias = await leerTodo(`${api}/companies`, tk);
@@ -733,6 +764,15 @@ async function cargaCompleta(sb: any, cuerpo: any): Promise<Response> {
       await sb.rpc("ventas_sync_error", { p_clave: "bc_documentos", p_error: msg });
       documentos = { ok: false, error: msg };
     }
+    // 7 bis. Pedidos de compra abiertos con autocaravana: fecha prometida del proveedor (script 69). Un fallo aquí no deshace nada.
+    let pedidosCompra: unknown;
+    try {
+      pedidosCompra = await sincronizarPedidosCompra(sb, tk, empresas, new Set(nums));
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      await sb.rpc("ventas_sync_error", { p_clave: "bc_pedidos_compra", p_error: msg });
+      pedidosCompra = { ok: false, error: msg };
+    }
     // 8. Flota de alquiler de HQ (conexión propia de solo lectura). Un fallo aquí no deshace nada.
     let hq: unknown;
     try {
@@ -742,7 +782,7 @@ async function cargaCompleta(sb: any, cuerpo: any): Promise<Response> {
       await sb.rpc("ventas_sync_error", { p_clave: "hq_flota", p_error: msg });
       hq = { ok: false, error: msg };
     }
-    return Response.json({ ok: true, empresas, leidos_bc: productos.length, originales_act: { ...diagOrig, nuevos: diagOrig.nuevos.slice(0, 20) }, con_salida: conSalida.size, resultado: data, compras, liquidaciones, ventas, documentos, hq });
+    return Response.json({ ok: true, empresas, leidos_bc: productos.length, originales_act: { ...diagOrig, nuevos: diagOrig.nuevos.slice(0, 20) }, con_salida: conSalida.size, resultado: data, compras, liquidaciones, ventas, documentos, pedidosCompra, hq });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     await sb.rpc("ventas_sync_error", { p_clave: "bc_productos", p_error: msg });

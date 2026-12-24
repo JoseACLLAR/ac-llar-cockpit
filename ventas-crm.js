@@ -1180,7 +1180,14 @@
         fecha: pv ? "Pago def. " + fFecha(pv) : null, dias: pv ? cuenta(pv, "Vencido") : null }; }
     if (s.factura_compra_vencimiento) { const fv = d10(s.factura_compra_vencimiento);
       return { motivo: fv < hoy ? "Factura de compra vencida sin pagar" : "Factura de compra sin vencer", fecha: "Vencimiento " + fFecha(fv), dias: cuenta(fv, "Excedidos") }; }
-    if (!s.factura_compra_fecha) return { motivo: s.grado_motivo || s.motivo, fecha: "—", dias: null };   // pedido sin llegar
+    if (!s.factura_compra_fecha) {   // pedido sin llegar: fecha prometida del proveedor y días que faltan (negativos si ya pasó)
+      const pc = s.pedido_compra, fp = pc && d10(pc.fecha_prometida);
+      if (fp) { const n = diasEntre(hoy, fp);
+        return { motivo: "Pedido sin llegar" + (pc.proveedor ? " (" + pc.proveedor + ")" : "") + " · pedido de compra " + pc.numero,
+          fecha: "Prometida " + fFecha(fp), dias: { txt: String(n), rojo: n < 0 } }; }
+      const fc = d10(s.grado_fecha);   // sin fecha prometida: la de creación del vehículo, como antes
+      return { motivo: s.grado_motivo || s.motivo, fecha: fc ? "desde " + fFecha(fc) : "—", dias: fc ? { txt: String(diasEntre(fc, hoy)), rojo: false } : null };
+    }
     return null;
   }
   // Empresa de BC donde está la unidad (script 31): nombre corto para la lista
@@ -1199,7 +1206,7 @@
   // Lecturas que pueden fallar si aún no está ejecutado su script: no bloquean la pantalla
   const leerSuave = async (pr) => { try { return await q(pr); } catch (e) { return null; } };
   async function cargarStock(verRevisar) {
-    const [stock, uso, emp, sync, revisar, parAlq, venc] = await Promise.all([
+    const [stock, uso, emp, sync, revisar, parAlq, venc, pedCompra] = await Promise.all([
       crono("stock_vista", (async () => { const g = await leerSuave(sb().from("ventas_stock_grado").select("*").limit(2000));   // script 53
         return g || q(sb().from("ventas_stock_prioridad").select("*").limit(2000)); })()),
       crono("stock_uso", q(sb().from("ventas_vehiculo_uso").select("*").limit(10000))),
@@ -1208,11 +1215,17 @@
       verRevisar ? leerSuave(sb().from("ventas_vehiculo_revisar").select("*").limit(500)) : null,  // script 31
       leerSuave(sb().from("ventas_parametro").select("clave,valor").in("clave", ["prioridad_alquiler_normal", "prioridad_alquiler_prioritario", "prioridad_alquiler_urgente", "prioridad_alquiler_critico", "presupuesto_alrededor_pct"])),
       crono("stock_vencimientos", leerSuave(sb().from("ventas_vehiculo_vencimiento").select("no,semaforo,dias_pago,pago_vigente,prorroga_estado").limit(2000))),  // script 45
+      leerSuave(sb().from("ventas_bc_pedido_compra").select("vehiculo_bc_no,numero,proveedor,fecha_prometida").eq("activo", true).limit(2000)),  // script 69
     ]);
     { const m = Object.fromEntries((parAlq || []).map((r) => [r.clave.replace("prioridad_alquiler_", ""), Number(r.valor)]));
       ponGradoDesc({ pri: m.prioritario, urg: m.urgente, cri: m.critico, nor: m.normal });
       var alrededorPct = (parAlq || []).filter((r) => r.clave === "presupuesto_alrededor_pct").map((r) => Number(r.valor))[0]; }
     for (const x of stock) if ("grado" in x) { x._grado = true; x.nivel = x.grado || 0; x.grupo = null; x.motivo = x.grado_motivo; x.fecha_clave = x.grado_fecha; }
+    // Fecha prometida por el proveedor (pedido de compra abierto en BC, script 69): la más cercana de sus pedidos.
+    // En «Sin prisa» manda el orden (Jose 23/12/2026); sin ella, la fecha de creación del vehículo como antes.
+    { const pp = {};
+      for (const r of pedCompra || []) { const a = pp[r.vehiculo_bc_no]; if (!a || (r.fecha_prometida && (!a.fecha_prometida || r.fecha_prometida < a.fecha_prometida))) pp[r.vehiculo_bc_no] = r; }
+      for (const x of stock) if (pp[x.no]) { x.pedido_compra = pp[x.no]; if (x._grado && x.nivel === 5 && pp[x.no].fecha_prometida) x.fecha_clave = pp[x.no].fecha_prometida; } }
     const alqNos = stock.filter(esAlquiler).map((x) => x.no);
     // La simulación de prioridad de los nuevos (script 46) tarda varios segundos: se pide aparte, después (recargarStock)
     const [plAlq, rebu] = await Promise.all([
