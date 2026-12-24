@@ -3936,11 +3936,8 @@
                   h("input", { type: "checkbox", "data-ventas-exencion-ok": nv, disabled: dis || !esGestor, checked: op.exencion_confirmada === "true", onChange: (e) => so("exencion_confirmada")(String(e.target.checked)) }),
                   "Exención confirmada (gestor)") : null,
                 tipoC === "exento" && op.exencion_confirmada !== "true" ? h(Chip, { c: "ambar" }, "Sin confirmar: se calcula como si Liberty pagara el IEDMT") : null,
-                h("label", { style: { display: "flex", gap: "4px", alignItems: "center" }, title: "Alquiler real por HQ hasta cumplir los 2 años y venta después" },
-                  h("input", { type: "checkbox", "data-ventas-alquiler-puente": nv, disabled: dis, checked: op.alquiler_puente === "true", onChange: (e) => so("alquiler_puente")(String(e.target.checked)) }),
-                  "Alquiler puente"),
-                op.alquiler_puente === "true" && cu && !dis && op.fecha_prevista_factura !== String(cu.fin_fiscal).slice(0, 10)
-                  ? h("button", { type: "button", "data-ventas-puente-fecha": nv, onClick: () => so("fecha_prevista_factura")(String(cu.fin_fiscal).slice(0, 10)), style: { ...btn(T), padding: "1px 8px", fontSize: "12px" } }, "Factura prevista el " + fFecha(cu.fin_fiscal) + " (2 años)") : null) : null,
+                // Jose 24/12/2026: quitado «Alquiler puente»
+                null) : null,
               // Un solo precio (Jose 22/12/2026): ya no hay «Precio pactado» en la ficha. Desde Compromiso, este precio es el
               // pactado (importe_compromiso, que siguen usando objetivos, ponderado y comisión) y solo Dirección lo corrige.
               // Nuevos y ocasión (Jose 24/12/2026): precio y descuento al cliente son UN MISMO dato aquí y en el cálculo de la
