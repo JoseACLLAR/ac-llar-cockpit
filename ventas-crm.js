@@ -4841,6 +4841,36 @@
       h("button", { type: "button", "data-ventas-calculo-abrir": "1", onClick: () => setAbrir(true), style: { ...btn(T, "p"), marginLeft: "auto" } }, c ? "Abrir el cálculo" : "Hacer el cálculo"));
   }
 
+  // Ver una oferta hecha con «Pasar a oferta» (Jose 24/12/2026): solo lectura de la copia del cálculo (no cambia)
+  function VerOfertaCalculo({ ctx, of, conf, onClose }) {
+    const { T } = ctx;
+    const [ls, setLs] = useState(null); const [err, setErr] = useState("");
+    useEffect(() => { (async () => {
+      try { setLs(await q(sb().from("ventas_oferta_conf_linea").select("*").eq("conf_id", conf.id).order("orden"))); } catch (e) { setErr(errTxt(e)); }
+    })(); }, [conf.id]);
+    const th = (t, al) => h("th", { style: { textAlign: al || "right", padding: "5px 8px", fontSize: "11.5px", color: R.suave, borderBottom: "1px solid " + R.borde, whiteSpace: "nowrap" } }, t);
+    const td = (v, al, b) => h("td", { style: { textAlign: al || "right", padding: "4px 8px", fontVariantNumeric: "tabular-nums", fontWeight: b ? 800 : 400, whiteSpace: al === "left" ? "normal" : "nowrap" } }, v);
+    const prod = (ls || []).filter((x) => x.tipo !== "texto");
+    const txt = (no) => (ls || []).filter((x) => x.tipo === "texto" && x.bc_no === no).sort((a, b) => Number((a.detalle || {}).n || 0) - Number((b.detalle || {}).n || 0));
+    const vistos = new Set();
+    const TIPO = { vehiculo: "Vehículo", mano_obra: "Mano de obra", accesorio: "Accesorio", iedmt: "IEDMT", descuento: "Descuento" };
+    return h(PanelLat, { T, titulo: "Oferta del " + fFecha(of.fecha), sub: [of.vehiculo_bc_no, eurT(of.importe) + " IVA incl.", "estado: " + (of.estado || "—")].filter(Boolean).join(" · "), ancho: 1200, onClose },
+      h("div", { "data-ventas-ver-oferta": of.id, style: { display: "flex", flexDirection: "column", gap: "10px", fontSize: "13px" } },
+        err ? h(Aviso, { T, tipo: "error" }, err) : null,
+        h("div", { style: { fontSize: "12px", color: R.suave } }, "Es la copia del cálculo en el momento de pasarla a oferta: no cambia aunque luego toques el cálculo. Creada " + fFechaHora(conf.created_at) + "."),
+        !ls ? h("div", { style: { color: R.suave } }, "Cargando…") : h("div", { style: { overflowX: "auto" } }, h("table", { style: { width: "100%", borderCollapse: "collapse" } },
+          h("thead", null, h("tr", null, th("Tipo", "left"), th("Nº", "left"), th("Descripción", "left"), th("Cant."), th("Precio IVA incl."), th("Precio sin IVA"), th("Margen"))),
+          h("tbody", null, ...prod.flatMap((x) => {
+            const fila = h("tr", { key: x.id }, td(TIPO[x.tipo] || x.tipo, "left"), td(x.bc_no || "", "left"), td(x.descripcion || "", "left"), td(numES(x.cantidad, 2)),
+              td(eur2(r2(Number(x.precio_con_iva) * Number(x.cantidad)))), td(eur2(r2(Number(x.precio_sin_iva) * Number(x.cantidad)))), td(x.margen == null ? "—" : eur2(r2(Number(x.margen) * Number(x.cantidad)))));
+            if (!x.bc_no || vistos.has(x.bc_no)) return [fila];
+            vistos.add(x.bc_no);
+            return [fila, ...txt(x.bc_no).map((t) => h("tr", { key: t.id }, td(""), td(""), h("td", { colSpan: 5, style: { padding: "1px 8px", fontSize: "12px", color: R.suave } }, t.descripcion || "")))];
+          }),
+            h("tr", { style: { borderTop: "1px solid " + R.borde } }, td(""), td(""), td("Total", "left", true), td(""), td(eurT(conf.total_con_iva), null, true), td(eur2(conf.total_sin_iva), null, true), td(eur2(conf.margen), null, true))))),
+        conf.notas ? h("div", { style: { fontSize: "12.5px" } }, h("b", null, "Notas: "), conf.notas) : null));
+  }
+
   function BloqueOfertas({ ctx, o, ofs, onHecho }) {
     const { T, cat } = ctx;
     const vacia = { fecha: hoyISO(), vehiculo_bc_no: o.vehiculo_bc_no || null, presupuesto_bc: "", importe: "", condiciones: "", estado: "presentada" };
@@ -4878,6 +4908,7 @@
     // Borradores confeccionados en el CRM (script 62)
     const [confs, setConfs] = useState(null);     // null = sin script 62
     const [verConf, setVerConf] = useState(null); // { conf } o { conf: null } para uno nuevo
+    const [verOf, setVerOf] = useState(null);     // { of, conf }: oferta hecha con «Pasar a oferta» (Jose 24/12/2026)
     async function cargarConfs() {
       try { setConfs(await q(sb().from("ventas_oferta_conf").select("*").eq("oportunidad_id", o.id).neq("estado", "anulada").order("updated_at", { ascending: false }))); }
       catch (e) { setConfs(null); }
@@ -4955,6 +4986,7 @@
     return h("div", null,
       verDoc ? h(VerDocBC, { T, ...verDoc, onClose: () => setVerDoc(null) }) : null,
       verConf ? h(ConfOferta, { ctx, o, conf: verConf.conf, onClose: () => setVerConf(null), onHecho: () => { cargarConfs(); onHecho(); } }) : null,
+      verOf ? h(VerOfertaCalculo, { ctx, of: verOf.of, conf: verOf.conf, onClose: () => setVerOf(null) }) : null,
       h(Aviso, { T, tipo: "error" }, err),
       // Jose 24/12/2026: en Ofertas no se calcula nada; el cálculo está en «Determinación del precio»
       false && confs != null ? h("div", { "data-ventas-confs": "1", style: { ...caja(T), marginBottom: "12px", padding: "10px 12px" } },
@@ -5006,6 +5038,7 @@
         h("div", { style: { flex: 1, minWidth: "180px" } }, h("b", null, of.marca + " " + of.modelo), of.vehiculo_bc_no ? " · " + of.vehiculo_bc_no : "", of.estado_vehiculo_id ? " · " + cat.nom(of.estado_vehiculo_id) : "", of.presupuesto_bc ? " · Presup. " + of.presupuesto_bc : "",
           of.condiciones ? h("div", { style: { color: T.inkSoft, fontSize: "12px" } }, of.condiciones) : null),
         h("div", { style: { fontWeight: 700 } }, eurT(of.importe)),
+        (() => { const fc = (confs || []).find((c) => c.oferta_id === of.id); return fc ? h("button", { type: "button", "data-ventas-ver-oferta-calc": of.id, onClick: () => setVerOf({ of, conf: fc }), style: { ...btn(T), padding: "3px 10px", fontSize: "12px" } }, "Ver") : null; })(),
         (of.oferta_bc_no || of.presupuesto_bc) && envios != null ? h("button", { type: "button", "data-ventas-ver-bc": "1", onClick: () => setVerDoc({ numero: of.oferta_bc_no || of.presupuesto_bc, tipo: "oferta", empresa: ((envios || []).find((x) => x.accion === "oferta" && x.ok && x.documento_no === (of.oferta_bc_no || of.presupuesto_bc)) || {}).empresa }), style: { ...btn(T), padding: "3px 10px", fontSize: "12px" } }, "Ver en BC") : null,
         of.oferta_bc_no && puedeBC && envios != null ? (pedidoDe(of.oferta_bc_no)
           ? h(Chip, { c: "verde" }, "Pedido BC " + (pedidoDe(of.oferta_bc_no).documento_no || ""))
