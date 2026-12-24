@@ -1817,7 +1817,7 @@
         fabricante ? h("span", null, "· el fabricante devuelve " + eurT(fabricante) + " (baja el coste)") : null) : null);
   }
 
-  function ComisionOp({ ctx, o, nv }) {
+  function ComisionOp({ ctx, o, nv, previa }) {
     const { T } = ctx;
     const ve = ctx.verCom && (ctx.rol === "admin" || ctx.fijaObj || (ctx.rol === "comercial" && String(o.responsable_email || "").toLowerCase() === String(ctx.yo || "").toLowerCase()));
     const [recalc, setRecalc] = useState(false);
@@ -1853,7 +1853,7 @@
     }
     useEffect(() => { if (ve) calcular(sim); }, [o.id, o.updated_at, nv]);
     if (!ve) return null;
-    const x = cong && !sim ? cong.detalle : r;
+    const x = cong && !sim ? cong.detalle : !sim && previa ? previa : r;   // previa: con lo que hay en pantalla, sin guardar (script 80)
     const linea = (t, v, b) => h("div", { style: { display: "flex", justifyContent: "space-between", gap: "10px", padding: "1px 0", fontWeight: b ? 800 : 400, color: b ? T.ink : T.inkSoft } }, h("span", null, t), h("span", { style: { fontVariantNumeric: "tabular-nums" } }, v));
     const pct = (v) => (v == null ? "—" : (Math.round(Number(v) * 1000) / 10).toLocaleString("es-ES") + " %");
     return h("div", { "data-ventas-comision": o.id, style: { marginTop: "8px", border: `1px solid ${T.border}`, borderRadius: "10px", padding: "6px 10px", fontSize: "12.5px" } },
@@ -4517,7 +4517,7 @@
   const ccaaDe = (prov) => PROV_CCAA[norm(prov || "")] || null;
   const IEDMT_SIT = [["normal", "Normal"], ["familia_numerosa", "Familia numerosa (−50 % más en la base)"], ["exento", "Exento"]];
 
-  const VENTAS_VER = "24/12 19:20";   // se sube en cada entrega para saber qué versión tiene abierta el navegador
+  const VENTAS_VER = "24/12 19:45";   // se sube en cada entrega para saber qué versión tiene abierta el navegador
   function ConfOferta({ ctx, o, conf, onClose, onHecho, enLinea, ajTick, promosEl, comEl, prov, aviso }) {
     const { T } = ctx;
     // Jose 24/12/2026: si cambia el vehículo de la oportunidad, manda el nuevo (cabecera con su precio de BC); el resto se mantiene
@@ -4534,6 +4534,8 @@
     const [ocup, setOcup] = useState(false);
     const [listo, setListo] = useState(false);
     const [okG, setOkG] = useState(aviso || "");
+    const [previa, setPrevia] = useState(null); const [previaEst, setPreviaEst] = useState("");
+    const prevBase = useRef(null), prevN = useRef(0), prevFalta = useRef(false);
     // Descuento al cliente (Jose 24/12/2026, script 72): línea propia, en € y/o en % (el % sobre el total antes de descuentos)
     const [dtoE, setDtoE] = useState(o.dto_cliente_eur == null ? "" : String(o.dto_cliente_eur));
     const [dtoP, setDtoP] = useState(o.dto_cliente_pct == null ? "" : String(r2(Number(o.dto_cliente_pct) * 100)));
@@ -4617,6 +4619,8 @@
     }
     const clavePack = pack.map((a) => a.no).join("|");
     useEffect(() => { if (listo) leerTextos(false); }, [listo, l && l.vehiculo, clavePack]);
+    // Lo que se guarda, en un objeto: lo usa también la comisión al momento (script 80)
+    const accPayload = () => pack.map((a) => ({ bc_no: a.no, descripcion: a.desc, cantidad: a.cant || 1, coste: a.mat, horas: a.hs || 0, pct: a.pct, regalo: !!a.regalo, tarifa_hora: a.regalo ? 0 : tarAcc(a, mo.tarifa), coste_hora: mo.coste }));
     async function guardar(paraOferta) {   // paraOferta: devuelve el id del cálculo y no avisa todavía
       setErr(""); setOcup(true);
       try {
@@ -4630,7 +4634,7 @@
         }
         const idConf = (g && g.id) || (conf && conf.id);
         try {
-          await q(sb().rpc("ventas_oferta_borrador_accesorios", { p_conf: idConf, p_lineas: pack.map((a) => ({ bc_no: a.no, descripcion: a.desc, cantidad: a.cant || 1, coste: a.mat, horas: a.hs || 0, pct: a.pct, regalo: !!a.regalo, tarifa_hora: a.regalo ? 0 : tarAcc(a, mo.tarifa), coste_hora: mo.coste })) }));
+          await q(sb().rpc("ventas_oferta_borrador_accesorios", { p_conf: idConf, p_lineas: accPayload() }));
         } catch (e2) {
           onHecho();
           throw new Error(/ventas_oferta_borrador_accesorios|function|schema cache/i.test(errTxt(e2)) ? "El vehículo se guardó, pero el pack no: falta ejecutar el script 67 en Supabase." : "El vehículo se guardó, pero el pack no: " + errTxt(e2));
@@ -4650,6 +4654,7 @@
           }
           await q(sb().rpc("ventas_precio_calculo_cerrar", { p_conf: idConf, p_dto_eur: num(dtoE), p_dto_pct: num(dtoP) == null ? null : num(dtoP) / 100 }));
         } catch (e4) { onHecho(); throw new Error("Se guardó el cálculo, pero no el descuento ni el precio de la oportunidad: " + errTxt(e4)); }
+        prevBase.current = prevClave; setPrevia(null);
         if (paraOferta) { setOcup(false); return idConf; }
         onHecho(); if (!enLinea) onClose(); else setOkG("Cálculo guardado: el total, IVA incluido, es ahora el precio de la oportunidad.");
       } catch (e) { setErr(errTxt(e)); }
@@ -4679,6 +4684,23 @@
       return { hs, ch: chv, tar, coste: r2(hs * chv), sin: r2(hs * pu), con: r2(hs * r2(pu * 1.21)), margen: r2(hs * (pu - chv)) };
     })();
     const packMal = accC.some((c) => !c.ok);
+    // Jose 24/12/2026 («si quito descuentos no actualiza las comisiones»): la comisión se recalcula al momento con lo que
+    // hay en pantalla, sin guardar (script 80: guarda dentro de un bloque que se deshace siempre y devuelve la comisión)
+    const prevEstado = l && l.aplica ? { conf: conf ? conf.id : null, vehiculo: l.vehiculo, coste_hora: num(ch), tarifa_hora: moV.tar, cobra_mo: cobraMo,
+      accesorios: accPayload(), dto_eur: num(dtoE), dto_pct: num(dtoP) == null ? null : num(dtoP) / 100,
+      ...(/^nuevo/.test(String(l.modalidad || "")) ? { iedmt_ccaa: iCcaa, iedmt_situacion: iSit } : {}) } : null;
+    const prevClave = prevEstado ? JSON.stringify(prevEstado) : "";
+    useEffect(() => {
+      if (!comEl || !listo || !prevEstado || packMal || prevFalta.current) return;
+      if (prevBase.current == null) { prevBase.current = prevClave; return; }   // al abrir: lo guardado, ya lo calcula la ficha
+      if (prevClave === prevBase.current) { setPrevia(null); return; }
+      const n = ++prevN.current; setPreviaEst("calc");
+      const t = setTimeout(async () => {
+        try { const r = await q(sb().rpc("ventas_comision_previa", { p_op: o.id, p_estado: prevEstado })); if (n === prevN.current) { setPrevia(r); setPreviaEst(""); } }
+        catch (e) { if (n !== prevN.current) return; if (/ventas_comision_previa|schema cache|function/i.test(errTxt(e))) { prevFalta.current = true; setPreviaEst("falta"); } else setPreviaEst("err:" + errTxt(e)); setPrevia(null); }
+      }, 700);
+      return () => clearTimeout(t);
+    }, [prevClave, listo, packMal]);
     const sumA = (k) => r2(accC.reduce((t, c) => t + (c.ok ? c[k] || 0 : 0), 0));
     const acc = { coste: sumA("coste"), sin: sumA("precio"), margen: sumA("margen"), cMat: sumA("cMat"), cMo: sumA("cMo"), pMat: sumA("pMat"), pMo: sumA("pMo") };
     const fijo = !!(l && l.precio_fijado);
@@ -4784,7 +4806,13 @@
               // Jose 24/12/2026: la comisión, a la izquierda, sobre el precio y el margen finales (sin IVA); se recalcula al guardar
               comEl ? h("div", { "data-ventas-conf-comision": "1", style: { marginTop: "10px", borderTop: "1px solid " + R.borde, paddingTop: "8px" } },
                 h("div", { style: { fontWeight: 800, color: R.tit, fontSize: "14px", marginBottom: "2px" } }, "Comisión"),
-                h("div", { style: { fontSize: "11.5px", color: R.suave, marginBottom: "4px" } }, "Sobre el margen final sin IVA de la determinación del precio (se recalcula al guardar el cálculo)."), comEl) : null),
+                h("div", { "data-ventas-conf-com-nota": previa ? "previa" : previaEst || "guardada", style: { fontSize: "11.5px", color: previa || previaEst === "calc" ? CH.ambar.fg : R.suave, marginBottom: "4px" } },
+                  previaEst === "calc" ? "Recalculando con lo que ves en pantalla…"
+                    : previa ? "Recalculada con lo que ves en pantalla, SIN GUARDAR. Pulsa «Guardar el cálculo» para que quede."
+                    : previaEst === "falta" ? "Para que se recalcule al momento falta ejecutar el script 80. Mientras, pulsa «Guardar el cálculo» para recalcular la comisión."
+                    : previaEst.indexOf("err:") === 0 ? "No se pudo recalcular sin guardar (" + previaEst.slice(4) + "). Pulsa «Guardar el cálculo» para recalcularla."
+                    : "Sobre el margen final sin IVA de la determinación del precio. Cambia al momento al tocar líneas o descuentos."),
+                React.cloneElement(comEl, { previa })) : null),
             // La cuenta, paso a paso
             h("div", { "data-ventas-conf-cuenta": "1", style: { background: R.fondo || T.bgAlt, border: "1px solid " + R.borde, borderRadius: "10px", padding: "10px 14px", alignSelf: "start" } },
               h("div", { style: { fontWeight: 800, color: R.tit, marginBottom: "4px", fontSize: "14px" } }, "Determinación del precio"),
