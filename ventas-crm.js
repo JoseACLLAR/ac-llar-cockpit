@@ -3759,6 +3759,7 @@
     const { T, F, cat, yo } = ctx;
     const [d, setD] = useState(null); // datos cargados
     const [precioPreg, setPrecioPreg] = useState(null);
+    const [vtTick, setVtTick] = useState(0); const [vtMsg, setVtMsg] = useState("");   // «Volver a la determinación del precio» desde una oferta: rehacer el cálculo en pantalla
     const [ajTick, setAjTick] = useState(0);   // ajustes de la venta cambiados: recalcular la comisión // { nv, precio, txt }: precio pendiente de confirmar (Jose 15/12/2026)
     const [verVehPrecio, setVerVehPrecio] = useState(false); // ventana del vehículo con el cuadro de precios
     const [datosVeh, setDatosVeh] = useState({});            // datos de precio de vehículos que no están en la lista de stock
@@ -4108,13 +4109,13 @@
                 h(Field, { T, label: "Gastos directos, sin IVA (€)" }, h(Txt, { T, disabled: dis, type: "number", value: op.gestion_gastos, onChange: so("gestion_gastos") }))) : null,
 
               calcAp ? h("div", { style: { fontWeight: 800, color: T.ink, fontSize: "14px", marginTop: "10px" } }, "Cálculo del precio") : null,
-              calcAp ? h(CalculoOfertaOp, { ctx, o, prov: (d.bc && d.bc.provincia) || (d.ficha && d.ficha.provincia) || null, enLinea: true, ajTick, onHecho: () => { cargar(); setAjTick((x) => x + 1); },
+              calcAp ? h(CalculoOfertaOp, { ctx, o, vtTick, vtMsg, prov: (d.bc && d.bc.provincia) || (d.ficha && d.ficha.provincia) || null, enLinea: true, ajTick, onHecho: () => { cargar(); setAjTick((x) => x + 1); },
                 promosEl: alq ? null : h(AjustesVenta, { ctx, o, op, so, dis, sv, pl, enCalc: true, tipoCli: d.ficha ? d.ficha.tipo_cliente : "particular", onCambio: () => setAjTick((x) => x + 1) }),
                 comEl: h(ComisionOp, { key: "com" + ajTick, ctx, o, nv, recargar: cargar, setErr }) }) : null,
               nv && !calcAp ? h(ComisionOp, { key: "com" + ajTick, ctx, o, nv, recargar: cargar, setErr }) : null,
               calcAp ? null : h("div", { style: { fontSize: "11.5px", color: T.inkFaint, marginTop: "2px" } }, "El valor de la oportunidad usa el precio pactado si lo hay; si no, este. Si cambias el tipo de comprador, vuelve a traer el precio."));
           })())
-      : pest === "ofertas" ? panelPest(h(BloqueOfertas, { ctx, o: { ...o, _intV: d.intV, _ficha: d.ficha, _bc: d.bc }, ofs: d.ofs, onHecho: cargar, irCalculo: () => setPest("vehiculo") }))
+      : pest === "ofertas" ? panelPest(h(BloqueOfertas, { ctx, o: { ...o, _intV: d.intV, _ficha: d.ficha, _bc: d.bc }, ofs: d.ofs, onHecho: cargar, irCalculo: (msg) => { setVtMsg(msg || ""); setVtTick((x) => x + 1); setPest("vehiculo"); } }))
       : pest === "cliente" ? h(BloqueCliente, { ctx, d, fi, sf, op, so, editable, bcManda, recargar: cargar, setErr })
       : pest === "datos" ? panelPest(
           // Jose 24/12/2026: señal, factura y entrega salen de «Determinación del precio»
@@ -4516,7 +4517,7 @@
   const ccaaDe = (prov) => PROV_CCAA[norm(prov || "")] || null;
   const IEDMT_SIT = [["normal", "Normal"], ["familia_numerosa", "Familia numerosa (−50 % más en la base)"], ["exento", "Exento"]];
 
-  function ConfOferta({ ctx, o, conf, onClose, onHecho, enLinea, ajTick, promosEl, comEl, prov }) {
+  function ConfOferta({ ctx, o, conf, onClose, onHecho, enLinea, ajTick, promosEl, comEl, prov, aviso }) {
     const { T } = ctx;
     // Jose 24/12/2026: si cambia el vehículo de la oportunidad, manda el nuevo (cabecera con su precio de BC); el resto se mantiene
     const veh = o.vehiculo_bc_no || (conf && conf.vehiculo_bc_no) || o.precio_vehiculo_bc_no || null;
@@ -4531,7 +4532,7 @@
     const [err, setErr] = useState("");
     const [ocup, setOcup] = useState(false);
     const [listo, setListo] = useState(false);
-    const [okG, setOkG] = useState("");
+    const [okG, setOkG] = useState(aviso || "");
     // Descuento al cliente (Jose 24/12/2026, script 72): línea propia, en € y/o en % (el % sobre el total antes de descuentos)
     const [dtoE, setDtoE] = useState(o.dto_cliente_eur == null ? "" : String(o.dto_cliente_eur));
     const [dtoP, setDtoP] = useState(o.dto_cliente_pct == null ? "" : String(r2(Number(o.dto_cliente_pct) * 100)));
@@ -4850,7 +4851,7 @@
                     fila("− Reducción " + numES(iRedT * 100, 0) + " % (autocaravana" + (iSit === "familia_numerosa" ? " + familia numerosa" : "") + ")", eur2(r2(totSin - iBase))),
                     fila("= Base imponible", eur2(iBase)),
                     fila("× Tipo " + numES(iTipo * 100, 2) + " % (" + iCcaa + ", máximo de emisiones)", eur2(iImp))),
-                  fila("= IEDMT (sin IVA)", eurT(iImp), { b: true, linea: true }),
+                  fila("= IEDMT", eurT(iImp), { b: true, linea: true }),
                   fila("Total a pagar por el cliente (IVA incl. + IEDMT)", eurT(r2(totCon + iImp)), { b: true }),
                   h("div", { style: { fontSize: "11.5px", color: R.suave, marginTop: "2px" } }, "No entra en el margen, la comisión ni el precio de la oportunidad: lo paga el cliente y AC-LLAR lo liquida a Hacienda en su nombre. Se guarda con «Guardar el cálculo».")) : null),
 ))),
@@ -4863,7 +4864,7 @@
 
   // Cálculo vivo de la oferta en «Vehículo y precio» (flujo nuevo, parte 1; Jose 24/12/2026, script 70): un solo cálculo por
   // oportunidad (el borrador más reciente). Aquí se ve el resumen y se abre la ventana del cálculo.
-  function CalculoOfertaOp({ ctx, o, onHecho, enLinea, ajTick, promosEl, comEl, prov }) {
+  function CalculoOfertaOp({ ctx, o, onHecho, enLinea, ajTick, promosEl, comEl, prov, vtTick, vtMsg }) {
     const { T } = ctx;
     const [c, setC] = useState(undefined);       // undefined = cargando; null = sin cálculo; false = sin script 62
     const [abrir, setAbrir] = useState(false);
@@ -4871,11 +4872,11 @@
       try { const r = await q(sb().from("ventas_oferta_conf").select("*").eq("oportunidad_id", o.id).eq("estado", "borrador").order("updated_at", { ascending: false }).limit(1)); setC(r[0] || null); }
       catch (e) { setC(false); }
     }
-    useEffect(() => { cargar(); }, [o.id]);
+    useEffect(() => { if (vtTick) setC(undefined); cargar(); }, [o.id, vtTick]);
     if (c === undefined) return h("div", { style: { color: T.inkFaint, fontSize: "12.5px" } }, "Cargando el cálculo…");
     if (c === false) return h(Aviso, { T }, "Falta ejecutar el script 62 en Supabase.");
     // Jose 24/12/2026: el cálculo se compone dentro de la pestaña (la key lo rehace al guardar el primero)
-    if (enLinea) return h(ConfOferta, { key: (c ? c.id : "nuevo") + "|" + (o.vehiculo_bc_no || ""), ctx, o, conf: c, enLinea: true, ajTick, promosEl, comEl, prov, onClose: () => {}, onHecho: () => { cargar(); if (onHecho) onHecho(); } });
+    if (enLinea) return h(ConfOferta, { key: (c ? c.id : "nuevo") + "|" + (o.vehiculo_bc_no || "") + "|" + (vtTick || 0), ctx, o, conf: c, aviso: vtTick ? vtMsg : "", enLinea: true, ajTick, promosEl, comEl, prov, onClose: () => {}, onHecho: () => { cargar(); if (onHecho) onHecho(); } });
     return h("div", { "data-ventas-calculo-op": o.id, style: { border: "1px solid " + T.border, borderRadius: "10px", padding: "10px 12px", marginTop: "6px", display: "flex", gap: "12px", alignItems: "center", flexWrap: "wrap", fontSize: "13px" } },
       abrir ? h(ConfOferta, { ctx, o, conf: c, onClose: () => setAbrir(false), onHecho: () => { cargar(); if (onHecho) onHecho(); } }) : null,
       h("b", { style: { color: T.ink } }, "Cálculo de la oferta"),
@@ -4905,7 +4906,12 @@
       } else if (x.tipo === "descuento") {
         out.push({ tipo: "descuento", desc: d.promocion != null ? String(x.descripcion || "").replace(/ \(parte del cliente\)$/, "") : Number(d.pct) > 0 ? "Descuento " + numES(Number(d.pct) * 100, 2) + " %" : "Descuento", cant: null, con });
       } else if (x.tipo === "iedmt") {
-        out.push({ tipo: "iedmt", desc: "Impuesto de matriculación (IEDMT), sin IVA" + (d.situacion === "exento" ? " · exento" : d.situacion === "familia_numerosa" ? " · familia numerosa" : ""), cant: null, con, det: d });
+        // Jose 24/12/2026: en la oferta, el tipo, la reducción, el beneficio fiscal y el importe a pagar
+        const det = d.situacion === "exento" ? "Exento" : ["tipo " + numES(Number(d.tipo) * 100, 2) + " %" + (d.ccaa ? " (" + d.ccaa + ")" : ""),
+          "reducción del " + numES((Number(d.reduccion) - (d.situacion === "familia_numerosa" ? 0.5 : 0)) * 100, 0) + " % por autocaravana",
+          d.situacion === "familia_numerosa" ? "beneficio fiscal de familia numerosa: otro 50 %" : null,
+          "base imponible " + eur2(d.base_imponible)].filter(Boolean).join(" · ");
+        out.push({ tipo: "iedmt", desc: "Impuesto de matriculación (IEDMT)", detalle: det, cant: null, con, det: d });
       } else {
         const t = x.bc_no && !vistos.has(x.bc_no) ? txt(x.bc_no) : []; if (x.bc_no) vistos.add(x.bc_no);
         out.push({ tipo: x.tipo, no: x.bc_no, desc: x.descripcion || "", cant, con, regalo: !!d.regalo, textos: t });
@@ -4972,7 +4978,7 @@
       + ".emp{font-size:10.5px;color:#37424A;margin-top:6px;line-height:1.45}.emp b{font-size:11.5px;color:#1E1E1E}.et{display:block;font-size:10px;color:#5A646C;text-transform:uppercase}"
       + ".cond{margin-top:18px;font-size:11px;color:#37424A;line-height:1.5}.cond ul{margin:4px 0 0 16px;padding:0}"
       + ".veh{display:grid;grid-template-columns:repeat(3,1fr);gap:4px 16px;border:1px solid #C9CED4;border-radius:8px;padding:10px 14px;margin-bottom:16px}.veh span{color:#5A646C;font-size:10.5px;display:block;text-transform:uppercase}"
-      + ".tot{margin-left:auto;margin-top:12px;width:320px}.tot td{border:0;padding:4px 8px}.tot .g td{font-size:16px;font-weight:bold;border-top:2px solid #1E1E1E;padding-top:8px}"
+      + ".tot{margin-left:auto;margin-top:12px;width:440px}.tot td{border:0;padding:4px 8px}.tot .g td{font-size:16px;font-weight:bold;border-top:2px solid #1E1E1E;padding-top:8px}"
       + ".nota{margin-top:18px;color:#37424A;font-size:11.5px;line-height:1.5}.pie{margin-top:28px;font-size:10.5px;color:#5A646C;border-top:1px solid #C9CED4;padding-top:8px}"
       + ".acc{position:fixed;top:10px;right:10px}.acc button{background:#E98300;color:#1E1E1E;border:0;border-radius:8px;padding:8px 16px;font-weight:bold;cursor:pointer}@media print{.acc{display:none}}"
       + "</style></head><body><div class='acc'><button id='imp'>Imprimir o guardar en PDF</button></div>"
@@ -4982,7 +4988,7 @@
       + "<table><thead><tr><th>Descripción</th><th class='n'>Cant.</th><th class='n'>Importe IVA incl.</th></tr></thead><tbody>" + filas + "</tbody></table>"
       + "<table class='tot'>" + (rebu ? "" : "<tr><td>Base imponible</td><td class='n'>" + escH(eur2(sin)) + "</td></tr><tr><td>IVA</td><td class='n'>" + escH(eur2(r2(tot - sin))) + "</td></tr>")
       + "<tr class='g'><td>Total IVA incluido</td><td class='n'>" + escH(eurT(tot)) + "</td></tr>"
-      + (ied ? "<tr><td>" + escH(ied.desc) + "</td><td class='n'>" + escH(eur2(ied.con)) + "</td></tr><tr class='g'><td>Total a pagar</td><td class='n'>" + escH(eurT(r2(tot + Number(ied.con || 0)))) + "</td></tr>" : "")
+      + (ied ? "<tr><td>" + escH(ied.desc) + "<div class='tx'>" + escH(ied.detalle || "") + "</div></td><td class='n'>" + escH(eur2(ied.con)) + "</td></tr><tr class='g'><td>Total a pagar</td><td class='n'>" + escH(eurT(r2(tot + Number(ied.con || 0)))) + "</td></tr>" : "")
       + "</table>"
       + (rebu ? "<div class='nota'>Vehículo en régimen especial de bienes usados (REBU).</div>" : "")
       + (of.condiciones ? "<div class='nota'><b>Condiciones:</b> " + escH(of.condiciones).replace(/\n/g, "<br>") + "</div>" : "")
@@ -5070,7 +5076,7 @@
             rebu ? null : h("tr", { style: { borderTop: "1px solid " + R.borde } }, td("Base imponible", "left"), td(""), td(eur2(sin))),
             rebu ? null : h("tr", null, td("IVA", "left"), td(""), td(eur2(r2(tot - sin)))),
             h("tr", { style: { borderTop: "1px solid " + R.borde } }, td("Total IVA incluido", "left", true), td(""), td(eurT(tot), null, true)),
-            ied ? h("tr", null, td(ied.desc, "left"), td(""), td(eur2(ied.con))) : null,
+            ied ? h("tr", null, td(h(React.Fragment, null, ied.desc, h("div", { style: { fontSize: "12px", color: R.suave } }, ied.detalle)), "left"), td(""), td(eur2(ied.con))) : null,
             ied ? h("tr", { style: { borderTop: "1px solid " + R.borde } }, td("Total a pagar", "left", true), td(""), td(eurT(r2(tot + Number(ied.con || 0))), null, true)) : null))),
         rebu ? h("div", { style: { fontSize: "12px", color: R.suave } }, "Vehículo en régimen especial de bienes usados (REBU).") : null,
         of.condiciones ? h("div", { style: { fontSize: "12.5px" } }, h("b", null, "Condiciones: "), of.condiciones) : null,
@@ -5223,7 +5229,7 @@
     return h("div", null,
       verDoc ? h(VerDocBC, { T, ...verDoc, onClose: () => setVerDoc(null) }) : null,
       verConf ? h(ConfOferta, { ctx, o, conf: verConf.conf, onClose: () => setVerConf(null), onHecho: () => { cargarConfs(); onHecho(); } }) : null,
-      verOf ? h(VerOfertaCalculo, { ctx, o, of: verOf.of, conf: verOf.conf, num: numOf(verOf.of), onClose: () => setVerOf(null), onVuelta: () => { setVerOf(null); cargarConfs(); onHecho(); if (irCalculo) irCalculo(); } }) : null,
+      verOf ? h(VerOfertaCalculo, { ctx, o, of: verOf.of, conf: verOf.conf, num: numOf(verOf.of), onClose: () => setVerOf(null), onVuelta: async () => { setVerOf(null); cargarConfs(); try { await onHecho(); } catch (e) {} if (irCalculo) irCalculo("Cargada la oferta nº " + numOf(verOf.of) + " en el cálculo: revísalo y pulsa «Pasar a oferta» si quieres una oferta nueva."); } }) : null,
       h(Aviso, { T, tipo: "error" }, err),
       // Jose 24/12/2026: en Ofertas no se calcula nada; el cálculo está en «Determinación del precio»
       false && confs != null ? h("div", { "data-ventas-confs": "1", style: { ...caja(T), marginBottom: "12px", padding: "10px 12px" } },
