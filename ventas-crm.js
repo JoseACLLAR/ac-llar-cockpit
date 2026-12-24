@@ -4254,7 +4254,8 @@
       const mat = c ? n(c.v) : null, hs = hh ? n(hh.v) || 0 : 0, pm = m ? n(m.v) : null;
       const pct = pm == null ? null : pm > 1 ? pm / 100 : pm;
       const coste = mat == null ? null : r2((mat + hs * cHora) * cant);
-      const precio = mat == null || pct == null ? null : r2((mat * (1 + pct) + hs * tarifa) * cant);
+      // Margen SOBRE VENTA (Jose 24/12, igual que BC): material = coste ÷ (1 − %); horas a la tarifa, sin margen
+      const precio = mat == null || pct == null || pct >= 1 ? null : r2((mat / (1 - pct) + hs * tarifa) * cant);
       return { ln, cant, mat, hs, pct, coste, precio, margen: precio != null && coste != null ? r2(precio - coste) : null };
     }) : [];
     const suma = (k) => filas.reduce((t, f) => t + (f[k] || 0), 0);
@@ -4270,12 +4271,12 @@
         filas.length ? h(React.Fragment, null,
           h("div", { style: { color: R.suave, marginBottom: "4px" } }, empCorta(eSel) + " · " + filas.length + " artículos · campos encontrados: coste «" + (kC || "—") + "», horas «" + (kH || "—") + "», margen «" + (kM || "—") + "» · tarifa " + eur2(tarifa) + "/h, coste " + eur2(cHora) + "/h"),
           h("div", { style: { overflowX: "auto" } }, h("table", { style: { width: "100%", borderCollapse: "collapse" } },
-            h("thead", null, h("tr", null, th("Nº"), h("th", { style: { textAlign: "left", padding: "5px 6px", fontSize: "11.5px", color: R.suave, borderBottom: "1px solid " + R.borde } }, "Descripción"), th("Cant."), th("Precio coste oferta"), th("Horas"), th("% margen"), th("Coste"), th("Precio sin IVA"), th("Margen"))),
+            h("thead", null, h("tr", null, th("Nº"), h("th", { style: { textAlign: "left", padding: "5px 6px", fontSize: "11.5px", color: R.suave, borderBottom: "1px solid " + R.borde } }, "Descripción"), th("Cant."), th("Precio coste oferta"), th("Horas"), th("% margen s/ venta"), th("Coste"), th("Precio sin IVA"), th("Margen"), th("%"))),
             h("tbody", null, ...filas.map((f, i) => h("tr", { key: i },
               td(f.ln.No || "—", "left"), td(f.ln.Description || (prod[f.ln.No] || {}).Description || "—", "left"), td(numES(f.cant, 2)),
               td(f.mat == null ? "—" : eur2(f.mat)), td(f.hs ? numES(f.hs, 2) : "—"), td(f.pct == null ? "—" : (Math.round(f.pct * 1000) / 10).toLocaleString("es-ES") + " %"),
-              td(f.coste == null ? "—" : eur2(f.coste)), td(f.precio == null ? "—" : eur2(f.precio)), td(f.margen == null ? "—" : eur2(f.margen)))),
-              h("tr", null, td(""), td(h("b", null, "Total"), "left"), td(""), td(""), td(""), td(""), td(h("b", null, eur2(suma("coste")))), td(h("b", null, eur2(suma("precio")))), td(h("b", null, eur2(suma("margen")))))))))
+              td(f.coste == null ? "—" : eur2(f.coste)), td(f.precio == null ? "—" : eur2(f.precio)), td(f.margen == null ? "—" : eur2(f.margen)), td(f.margen == null || !f.precio ? "—" : (Math.round(f.margen / f.precio * 1000) / 10).toLocaleString("es-ES") + " %"))),
+              h("tr", null, td(""), td(h("b", null, "Total"), "left"), td(""), td(""), td(""), td(""), td(h("b", null, eur2(suma("coste")))), td(h("b", null, eur2(suma("precio")))), td(h("b", null, eur2(suma("margen")))), td(h("b", null, suma("precio") ? (Math.round(suma("margen") / suma("precio") * 1000) / 10).toLocaleString("es-ES") + " %" : "—")))))))
           : !(dat && dat.error) ? h("div", { style: { color: R.suave } }, "BC no devuelve líneas del pack de accesorios.") : null,
         h("details", { style: { marginTop: "6px" } }, h("summary", { style: { cursor: "pointer", color: R.suave } }, "Todos los campos que da BC (técnico)"),
           h("pre", { style: { fontSize: "11px", maxHeight: "260px", overflow: "auto", background: R.fondo, padding: "8px", borderRadius: "8px" } }, JSON.stringify(r, null, 1)))) : null);
