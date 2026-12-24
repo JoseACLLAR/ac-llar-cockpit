@@ -3468,7 +3468,7 @@
       if (cambia) {
         if (pideVeh && !dat.vehiculo_bc_no) return setErr("Elige el vehículo concreto.");
         if (otroVeh) return setErr("Has cambiado de vehículo: elígelo en la ficha y fija allí su precio («Usar» o «Traer precio») antes de pasar de fase.");
-        if (pideVeh && !pideFactura && precioFijado == null) return setErr("Falta el precio: fíjalo en la ficha («Precio de venta previsto», con «Usar» o «Traer precio»).");
+        if (pideVeh && !pideFactura && precioFijado == null) return setErr("Falta el precio: fíjalo en la ficha («Cálculo de la oferta» en nuevos y ocasión; «Usar» o «Traer precio» en alquiler).");
         if (pideVeh && pideFactura && dat.factura_bc_no && precioFac == null) return setErr("No encuentro el importe de la factura. Vuelve a elegirla.");
         if (pideSenal && !dat.fecha_compromiso) return setErr("Falta la fecha de la señal.");
         if (pideSenal && (dat.importe_senal === "" || dat.importe_senal == null)) return setErr("Falta el importe de la señal.");
@@ -3904,6 +3904,7 @@
             }
             const sv = enStock || (nv && datosVeh[nv]) || null;
             const alq = !!(sv && esAlquiler(sv));
+            const calcAp = !!(nv && sv && !alq && !/gesti/i.test(String(sv.tipo || "")));   // el cálculo de la oferta aplica
             if (nv && alq && cuadroOp[nv] === undefined) {
               setCuadroOp((x) => ({ ...x, [nv]: null }));
               q(sb().rpc("ventas_cuadro_alquiler", { p_no: nv })).then((r) => setCuadroOp((x) => ({ ...x, [nv]: r || false }))).catch(() => setCuadroOp((x) => ({ ...x, [nv]: false })));
@@ -3935,11 +3936,14 @@
                   ? h("button", { type: "button", "data-ventas-puente-fecha": nv, onClick: () => so("fecha_prevista_factura")(String(cu.fin_fiscal).slice(0, 10)), style: { ...btn(T), padding: "1px 8px", fontSize: "12px" } }, "Factura prevista el " + fFecha(cu.fin_fiscal) + " (2 años)") : null) : null,
               // Un solo precio (Jose 22/12/2026): ya no hay «Precio pactado» en la ficha. Desde Compromiso, este precio es el
               // pactado (importe_compromiso, que siguen usando objetivos, ponderado y comisión) y solo Dirección lo corrige.
-              (() => { const pactado = o.importe_compromiso != null; const bloq = dis || (pactado && !ctx.fijaObj);
+              // Nuevos y ocasión (Jose 24/12/2026): el precio previsto se pone SOLO en el cálculo de la oferta (descuento o
+              // «Poner el PVP»), para que nada lo machaque. Alquiler y gestión de venta siguen con «Traer precio».
+              (() => { const pactado = o.importe_compromiso != null; const bloq = dis || (pactado && !ctx.fijaObj) || (calcAp && !pactado);
                 return h(Field, { T, label: pactado ? "Precio de venta pactado, IVA incl. (€)" : "Precio de venta previsto, IVA incl. (€)" },
                   h("span", { "data-ventas-precio-ficha": "1" }, h(Txt, { T, disabled: bloq, type: "number", value: pactado ? op.importe_compromiso : op.importe_previsto,
                     onChange: (v) => { so("importe_previsto")(v); so("precio_vehiculo_bc_no")(nv || ""); if (pactado) so("importe_compromiso")(v); } }),
-                    pactado ? h("div", { style: { fontSize: "11.5px", color: T.inkFaint, marginTop: "2px" } }, "Fijado al pasar a Compromiso." + (ctx.fijaObj ? " Lo puedes corregir (Dirección)." : " Solo Dirección lo corrige.")) : null)); })(),
+                    pactado ? h("div", { style: { fontSize: "11.5px", color: T.inkFaint, marginTop: "2px" } }, "Fijado al pasar a Compromiso." + (ctx.fijaObj ? " Lo puedes corregir (Dirección)." : " Solo Dirección lo corrige."))
+                    : calcAp ? h("div", { style: { fontSize: "11.5px", color: T.inkFaint, marginTop: "2px" } }, "Sale del «Cálculo de la oferta» (más abajo): ahí se pone el descuento o el PVP.") : null)); })(),
               pq
                 // Jose 15/12/2026: el botón trae el precio y PREGUNTA antes de ponerlo, diciendo de qué mes es
                 ? h("div", { "data-ventas-precio-preg": nv, style: { ...fila, background: T.bgAlt, borderRadius: "8px", padding: "4px 8px" } },
@@ -3950,7 +3954,7 @@
                     if (pq.detalle) setPrecioDet(pq.detalle);
                     setPrecioPreg(null); }, style: { ...btn(T, "p"), padding: "1px 10px", fontSize: "12px" } }, "Sí"),
                   h("button", { type: "button", onClick: () => setPrecioPreg(null), style: { ...btn(T), padding: "1px 10px", fontSize: "12px" } }, "No"))
-                : pmR != null && !dis && (o.importe_compromiso == null || ctx.fijaObj) ? h("div", { style: fila },
+                : pmR != null && !dis && (o.importe_compromiso == null || ctx.fijaObj) && !(calcAp && o.importe_compromiso == null) ? h("div", { style: fila },
                   codVeh(sv) + " · " + pl.txt + ": ", h("b", { style: { color: T.ink } }, eurT(pmR)),
                   Number(op.importe_previsto) !== pmR ? h("button", { type: "button", "data-ventas-usar-precio": nv, onClick: () => setPrecioPreg({ nv, precio: pmR, txt: pl.txt, iedmt: pl.iedmt != null ? pl.iedmt : null, mes: pl.mes || null, detalle: pl.detalle || null }), style: { ...btn(T), padding: "1px 8px", fontSize: "12px" } }, "Traer precio") : h("span", null, "✓ es el actual"),
                   h("button", { type: "button", "data-ventas-ver-cuadro": nv, onClick: () => setVerVehPrecio(true), style: { ...btn(T), padding: "1px 8px", fontSize: "12px" } }, alq ? "Ver cuadro / otro mes" : "Ver ficha"))
