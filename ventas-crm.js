@@ -3835,7 +3835,8 @@
       : ["ganada", "perdida"].includes(fa.tipo) ? ["Cerrada", "sin próxima acción"]
       : [o.proxima_accion_nota || (o.fecha_proxima_accion ? "Sin nota" : "Sin próxima acción"), [o.fecha_proxima_accion ? fFechaHora(o.fecha_proxima_accion) : null, (cat.accion[o.accion_siguiente_id] || {}).nombre, atrasada ? "atrasada" : null].filter(Boolean).join(" · ") || "se fija registrando una actividad"];
     const ordenFase = fa.orden || 0;
-    const PEST = [["actividad", "Actividad (" + d.acts.length + ")"], ["interes", "Interés"], ["vehiculo", "Vehículo y precio"], ["ofertas", "Ofertas (" + d.ofs.length + ")"], ["cliente", "Cliente"], ["datos", "Datos de la oportunidad"], ["historial", "Historial (" + d.hist.length + ")"]];
+    const vehElegido = o.vehiculo_bc_no || ((d.vehs || []).find((r) => r.estado === "elegido") || {}).vehiculo_bc_no || null;
+    const PEST = [["actividad", "Actividad (" + d.acts.length + ")"], ["interes", "Elección de vehículo"], ["vehiculo", "Determinación del precio"], ["ofertas", "Ofertas (" + d.ofs.length + ")"], ["cliente", "Cliente"], ["datos", "Datos de la oportunidad"], ["historial", "Historial (" + d.hist.length + ")"]];
     const panelPest = (...hijos) => h("div", { "data-ventas-pest-cont": pest, style: { ...tarjeta({ padding: "18px 24px" }), display: "flex", flexDirection: "column", gap: "12px", minWidth: 0 } }, ...hijos);
     const btnF = (prim) => ({ height: "44px", padding: prim ? "0 20px" : "0 18px", borderRadius: "10px", border: prim ? "0" : "1px solid " + R.bordeHi, background: prim ? MARCA.principal : R.card, color: prim ? MARCA.negro : R.tx, fontFamily: "inherit", fontSize: prim ? "15px" : "14px", fontWeight: prim ? 700 : 400, cursor: "pointer", whiteSpace: "nowrap" });
     const meta = ["#" + o.numero, o.centro_responsable_id ? cat.nom(o.centro_responsable_id) : null, o.canal_id && cat.nom(o.canal_id) !== "—" ? cat.nom(o.canal_id) : null, o.fecha_entrada ? "entrada " + fFecha(o.fecha_entrada) : null].filter(Boolean).join(" · ");
@@ -3881,8 +3882,10 @@
         + (ctx.fijaObj ? "Tú puedes corregirla (gerente, responsable del CRM o administrador)." : "Para corregir algo, el gerente, el responsable del CRM o un administrador."))) : null,
       // Pestañas
       h("div", { role: "tablist", style: { display: "flex", flexWrap: "wrap", gap: "4px", borderBottom: `1px solid ${R.borde}` } },
-        PEST.map(([k, l]) => h("button", { key: k, role: "tab", "aria-selected": pest === k, "data-ventas-pest": k, onClick: () => setPest(k),
-          style: { padding: "12px 18px", fontSize: "15px", fontFamily: "inherit", background: "none", border: "none", borderBottom: `3px solid ${pest === k ? MARCA.principal : "transparent"}`, marginBottom: "-1px", fontWeight: pest === k ? 700 : 400, color: pest === k ? R.tx : R.suave, cursor: "pointer" } }, l))),
+        // Jose 24/12/2026: a «Determinación del precio» solo se entra con el vehículo elegido en «Elección de vehículo»
+        PEST.map(([k, l]) => h("button", { key: k, role: "tab", "aria-selected": pest === k, "data-ventas-pest": k, disabled: k === "vehiculo" && !vehElegido,
+          title: k === "vehiculo" && !vehElegido ? "Elige antes el vehículo en «Elección de vehículo»" : undefined, onClick: () => setPest(k),
+          style: { padding: "12px 18px", fontSize: "15px", fontFamily: "inherit", background: "none", border: "none", borderBottom: `3px solid ${pest === k ? MARCA.principal : "transparent"}`, marginBottom: "-1px", fontWeight: pest === k ? 700 : 400, color: pest === k ? R.tx : R.suave, cursor: k === "vehiculo" && !vehElegido ? "not-allowed" : "pointer", opacity: k === "vehiculo" && !vehElegido ? 0.45 : 1 } }, l))),
       pest === "actividad" ? panelPest(h(BloqueActividades, { ctx, sinBoton: true, o: { ...o, _intC: d.intC, _intM: d.intM, _intV: d.intV, _ficha: d.ficha, _bc: d.bc }, acts: d.acts, nueva: nuevaAct, setNueva: (v) => (v ? pedir(() => setNuevaAct(true), "registrar la actividad") : setNuevaAct(false)), onHecho: cargar }))
       : pest === "interes" ? panelPest(
           // Jose 23/12/2026: primero «Filtro libre» (preferencias, aunque no las tengamos) y después «Filtro sobre vehículos»
@@ -3890,7 +3893,11 @@
             h(SelectorIntereses, { ctx, disabled: dis, valC: d.intC, valM: d.intM, onC: (v) => toggleInteres("ventas_oportunidad_catalogo", "catalogo_id", d.intC, v), onM: (v) => toggleInteres("ventas_oportunidad_modelo", "modelo_id", d.intM, v) })),
           h("div", { style: { marginBottom: "10px" } }, h(Lbl, { T }, "Filtro sobre vehículos (BC / HQ)"),
             cajaCambioVeh("interes"),
-            h(VehiculosInteres, { ctx, disabled: dis, items: d.vehs, opId: o.id, onAdd: vehAnadir, onEstado: vehEstado, onElegir: vehElegir, onQuitarEleccion: vehQuitarEleccion, comprometido: !!(fa.compromiso || fa.tipo === "ganada") })))
+            h(VehiculosInteres, { ctx, disabled: dis, items: d.vehs, opId: o.id, onAdd: vehAnadir, onEstado: vehEstado, onElegir: vehElegir, onQuitarEleccion: vehQuitarEleccion, comprometido: !!(fa.compromiso || fa.tipo === "ganada") }))
+          // Jose 24/12/2026: quitados el selector «Vehículo concreto» y el «Tipo» de la ficha; el vehículo se elige con los filtros de arriba
+          )
+      : pest === "vehiculo" && !vehElegido ? panelPest(h(Aviso, { T }, "Elige antes el vehículo en la pestaña «Elección de vehículo»."),
+          h("button", { type: "button", onClick: () => setPest("interes"), style: btn(T, "p") }, "Ir a Elección de vehículo"))
       : pest === "vehiculo" ? panelPest(
           (() => {
             // Precio de venta previsto junto al vehículo (Jose 15/12/2026): se PROPONE el precio del mes con un botón.
@@ -3979,11 +3986,7 @@
               h("div", { style: { fontSize: "11.5px", color: T.inkFaint, marginTop: "2px" } }, "El valor de la oportunidad usa el precio pactado si lo hay; si no, este. Si cambias el tipo de comprador, vuelve a traer el precio."));
           })(),
           hayCompromiso || fa.compromiso || fa.tipo === "ganada" ? h(React.Fragment, null,
-            h("div", null, h(Lbl, { T }, "Vehículo concreto"), h(VehiculoSelector, { ctx, disabled: dis, value: op.vehiculo_bc_no || null, opNumero: o.numero, interes: d.intV,
-              onChange: (v) => vehComprometido && v && v !== o.vehiculo_bc_no ? setCambioVeh({ no: v, motivo: "", donde: "compromiso" }) : so("vehiculo_bc_no")(v) })),
-            cajaCambioVeh("compromiso"),
             h(Grid, { min: 110 },
-              h(Field, { T, label: "Tipo (del vehículo)" }, h("div", { style: { ...inp(T), background: T.bgAlt } }, cat.nom(o.tipo_vehiculo_id))),
               // Señal (Jose 23/12/2026): no editable; solo se ve si se registró en el Compromiso
               o.importe_senal != null || (fa.compromiso && o.fecha_compromiso) ? h(Field, { T, label: "Fecha señal" }, h("div", { "data-ventas-senal-ro": "1", style: { ...inp(T), background: T.bgAlt } }, fFecha(o.fecha_compromiso))) : null,
               o.importe_senal != null ? h(Field, { T, label: "Importe señal" }, h("div", { style: { ...inp(T), background: T.bgAlt, textAlign: "right" } }, eur2(o.importe_senal))) : null))
@@ -3995,14 +3998,15 @@
             h("div", { "data-ventas-factura-ro": "1", style: { ...inp(T), background: T.bgAlt, marginTop: conFactura && (!o.factura_bc_no || ctx.rol === "admin") ? "6px" : 0 } },
               o.factura_bc_no || o.fecha_real_factura ? [o.factura_bc_no ? facNo(o.factura_bc_no) : "—", fFecha(o.fecha_real_factura), eur(o.importe_final)].join(" · ") : h("span", { style: { color: T.inkFaint } }, "Se elige al pasar a Facturada desde una actividad"))),
           fa.tipo === "ganada" ? h(Field, { T, label: "Fecha de entrega (matriculada y entregada)" }, h(Txt, { T, disabled: dis, type: "date", value: op.fecha_entrega, onChange: so("fecha_entrega") })) : null,
-          fa.tipo === "perdida" || o.motivo_perdida_id ? h(Grid, { min: 110 },
-            h(Field, { T, label: "Fecha de pérdida" }, h(Txt, { T, disabled: dis, type: "date", value: op.fecha_perdida, onChange: so("fecha_perdida") })),
-            h(Field, { T, label: "Motivo de pérdida" }, h(Sel, { T, disabled: dis, value: op.motivo_perdida_id, onChange: so("motivo_perdida_id"), options: cat.ops("motivo_perdida", op.motivo_perdida_id) }))) : null,
           (hayCompromiso || ["ganada", "perdida"].includes(fa.tipo)) && editable ? h("div", { style: { fontSize: "11.5px", color: T.inkFaint } }, "Corregir estos datos queda registrado en el historial.") : null,
           !bcManda && fa.tipo === "abierta" && fa.clave !== "facturada" ? h("div", { style: { fontSize: "12px", color: T.warn } }, "Para pasar a Facturada la ficha debe estar vinculada con BC (bloque Cliente).") : null)
       : pest === "ofertas" ? panelPest(h(BloqueOfertas, { ctx, o: { ...o, _intV: d.intV, _ficha: d.ficha }, ofs: d.ofs, onHecho: cargar }))
       : pest === "cliente" ? h(BloqueCliente, { ctx, d, fi, sf, op, so, editable, bcManda, recargar: cargar, setErr })
       : pest === "datos" ? panelPest(
+          // Pérdida (Jose 24/12/2026): aquí, porque a «Determinación del precio» no se entra sin vehículo
+          fa.tipo === "perdida" || o.motivo_perdida_id ? h(Grid, { min: 110 },
+            h(Field, { T, label: "Fecha de pérdida" }, h(Txt, { T, disabled: dis, type: "date", value: op.fecha_perdida, onChange: so("fecha_perdida") })),
+            h(Field, { T, label: "Motivo de pérdida" }, h(Sel, { T, disabled: dis, value: op.motivo_perdida_id, onChange: so("motivo_perdida_id"), options: cat.ops("motivo_perdida", op.motivo_perdida_id) }))) : null,
           // Jose 23/12/2026: el texto de la solicitud pasa de Interés a Datos de la oportunidad
           h(Field, { T, label: "Texto solicitud" }, h(Txt, { T, disabled: dis, rows: 3, value: op.autocaravana_interes_txt, onChange: so("autocaravana_interes_txt"), placeholder: "Contenido del correo, WhatsApp, o breve explicación de lo dicho por teléfono o visita" })),
           fa.tipo === "aplazada" ? h(Field, { T, label: "Fecha de reactivación", req: true }, h(Txt, { T, disabled: dis, type: "date", value: op.fecha_reactivacion, onChange: so("fecha_reactivacion") })) : null,
@@ -4493,7 +4497,7 @@
     return h(PanelLat, { T, titulo: "Cálculo de la oferta", sub: "#" + o.numero + (veh ? " · " + veh : ""), ancho: 2400, alto: "97vh", pie, onClose },
       h("div", { "data-ventas-conf-oferta": o.id, style: { display: "flex", flexDirection: "column", gap: "14px", paddingBottom: "16px", fontSize: "13px" } },
         err ? h(Aviso, { T, tipo: "error" }, err) : null,
-        !veh ? h(Aviso, { T }, "Elige antes el vehículo de la oportunidad (pestaña Interés).")
+        !veh ? h(Aviso, { T }, "Elige antes el vehículo de la oportunidad (pestaña «Elección de vehículo»).")
         : l === null ? h("div", { style: { color: R.suave } }, "Calculando…")
         : l === false ? null
         : !l.aplica ? h(Aviso, { T }, l.motivo)
@@ -4544,7 +4548,7 @@
               h("div", { style: { fontWeight: 800, color: R.tit } }, "Promociones del fabricante"),
               (l.promociones || []).length ? (l.promociones || []).map((p) => h("div", { key: p.id, style: { fontSize: "12.5px" } }, h("b", null, p.nombre), " · se reclaman " + eurT(p.fabricante) + " · al cliente " + eurT(p.cliente)))
                 : h("div", { style: { fontSize: "12.5px", color: R.suave } }, "Ninguna aplicada."),
-              h("div", { style: { fontSize: "11.5px", color: R.suave } }, "Se marcan en «Vehículo y precio › Ajustes de la venta»."),
+              h("div", { style: { fontSize: "11.5px", color: R.suave } }, "Se marcan en «Determinación del precio › Ajustes de la venta»."),
               h("div", { style: { fontWeight: 800, color: R.tit, marginTop: "6px" } }, "Notas del borrador"),
               h(Txt, { T, rows: 2, value: notas, onChange: setNotas, placeholder: "Opcional: para ti o el jefe de ventas (no va al cliente)" })),
             // La cuenta, paso a paso
@@ -4729,7 +4733,7 @@
       h(Aviso, { T, tipo: "error" }, err),
       confs != null ? h("div", { "data-ventas-confs": "1", style: { ...caja(T), marginBottom: "12px", padding: "10px 12px" } },
         h("div", { style: { display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap", marginBottom: confs.length ? "6px" : 0 } },
-          h("div", { style: { fontWeight: 800, color: T.ink, flex: 1 } }, "Cálculo de la oferta", h("span", { style: { fontWeight: 400, color: T.inkFaint, fontSize: "12px" } }, " · uno por oportunidad; también se abre desde «Vehículo y precio». Todavía no se envía a BC")),
+          h("div", { style: { fontWeight: 800, color: T.ink, flex: 1 } }, "Cálculo de la oferta", h("span", { style: { fontWeight: 400, color: T.inkFaint, fontSize: "12px" } }, " · uno por oportunidad; también se abre desde «Determinación del precio». Todavía no se envía a BC")),
           confs.some((c) => c.estado === "borrador") ? null : h("button", { type: "button", "data-ventas-conf-nueva": "1", onClick: () => setVerConf({ conf: null }), style: btn(T, "p") }, "Hacer el cálculo")),
         confs.map((c, i) => h("div", { key: c.id, style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "10px", padding: "6px 0", borderTop: `1px solid ${T.border}`, fontSize: "13px" } },
           h(Chip, { c: c.estado === "enviada" ? "verde" : "gris" }, c.estado === "enviada" ? "Enviada" : c.id === (confs.find((x) => x.estado === "borrador") || {}).id ? "Cálculo actual" : "Borrador antiguo"),
