@@ -4517,7 +4517,7 @@
   const ccaaDe = (prov) => PROV_CCAA[norm(prov || "")] || null;
   const IEDMT_SIT = [["normal", "Normal"], ["familia_numerosa", "Familia numerosa (−50 % más en la base)"], ["exento", "Exento"]];
 
-  const VENTAS_VER = "24/12 19:45";   // se sube en cada entrega para saber qué versión tiene abierta el navegador
+  const VENTAS_VER = "24/12 19:50";   // se sube en cada entrega para saber qué versión tiene abierta el navegador
   function ConfOferta({ ctx, o, conf, onClose, onHecho, enLinea, ajTick, promosEl, comEl, prov, aviso }) {
     const { T } = ctx;
     // Jose 24/12/2026: si cambia el vehículo de la oportunidad, manda el nuevo (cabecera con su precio de BC); el resto se mantiene
@@ -4619,6 +4619,28 @@
     }
     const clavePack = pack.map((a) => a.no).join("|");
     useEffect(() => { if (listo) leerTextos(false); }, [listo, l && l.vehiculo, clavePack]);
+    // Jose 24/12/2026: el vehículo de ALQUILER trae como comentario (sin importe) todo lo que se le ensambló al meterlo en
+    // alquiler: la lista de ensamblado de BC del propio vehículo (ventas-bc-sync, app de lectura). Va al cálculo y a la oferta.
+    const [ens, setEns] = useState(null); const [ensErr, setEnsErr] = useState("");
+    useEffect(() => { if (!listo || !l || !l.aplica || l.modalidad !== "alquiler" || !l.vehiculo) { setEns(null); return; }
+      let vivo = true; setEnsErr("");
+      (async () => {
+        try {
+          const r = await sb().functions.invoke("ventas-bc-sync", { body: { pack: l.vehiculo } });
+          if (r.error) throw new Error("la función ventas-bc-sync no contestó bien (" + errTxt(r.error) + ")");
+          if (!r.data || !r.data.ok) throw new Error((r.data && r.data.error) || "BC no contestó");
+          const emps = Object.entries(r.data.empresas || {});
+          const [, dat] = emps.find(([e, d]) => e === l.empresa && d.lineas && d.lineas.length) || emps.find(([, d]) => d.lineas && d.lineas.length) || [];
+          const prod = Object.fromEntries(((dat && dat.productos) || []).map((p) => [p.No, p]));
+          const ls = ((dat && dat.lineas) || []).map((ln) => { const q = Number(ln.Quantity_per); const d = ln.Description || (prod[ln.No] && prod[ln.No].Description) || ln.No || "";
+            return d ? "· " + d + (isFinite(q) && q && q !== 1 ? " (" + String(q).replace(".", ",") + " ud)" : "") : null; }).filter(Boolean);
+          if (vivo) setEns(ls.length ? ["Equipamiento del vehículo:", ...ls] : []);
+        } catch (e) { if (vivo) { setEns([]); setEnsErr("No se pudo leer de BC el equipamiento ensamblado del vehículo: " + errTxt(e)); } }
+      })();
+      return () => { vivo = false; };
+    }, [listo, l && l.vehiculo, l && l.modalidad]);
+    // Textos de BC + equipamiento ensamblado (alquiler), por nº de producto
+    const txtAll = ens && ens.length && l ? { ...textos, [l.vehiculo]: [...(textos[l.vehiculo] || []), ...ens] } : textos;
     // Lo que se guarda, en un objeto: lo usa también la comisión al momento (script 80)
     const accPayload = () => pack.map((a) => ({ bc_no: a.no, descripcion: a.desc, cantidad: a.cant || 1, coste: a.mat, horas: a.hs || 0, pct: a.pct, regalo: !!a.regalo, tarifa_hora: a.regalo ? 0 : tarAcc(a, mo.tarifa), coste_hora: mo.coste }));
     async function guardar(paraOferta) {   // paraOferta: devuelve el id del cálculo y no avisa todavía
@@ -4640,7 +4662,7 @@
           throw new Error(/ventas_oferta_borrador_accesorios|function|schema cache/i.test(errTxt(e2)) ? "El vehículo se guardó, pero el pack no: falta ejecutar el script 67 en Supabase." : "El vehículo se guardó, pero el pack no: " + errTxt(e2));
         }
         try {
-          const lt = [...new Set([l.vehiculo, ...pack.map((a) => a.no)].filter(Boolean))].flatMap((n) => (textos[n] || []).map((t) => ({ bc_no: n, texto: t })));
+          const lt = [...new Set([l.vehiculo, ...pack.map((a) => a.no)].filter(Boolean))].flatMap((n) => (txtAll[n] || []).map((t) => ({ bc_no: n, texto: t })));
           await q(sb().rpc("ventas_oferta_borrador_textos", { p_conf: idConf, p_lineas: lt }));
         } catch (e3) {
           onHecho();
@@ -4759,7 +4781,7 @@
                 td(eur2(vSop), true),
                 td(eur2(l.pvp_con_iva)), td(Number(l.descuento_con_iva) ? eur2(l.descuento_con_iva) : "—"), td(eur2(l.precio_con_iva), true), td(eur2(l.precio_sin_iva)),
                 td(h("span", { style: { color: vMar < 0 ? CH.rojo.fg : R.tit } }, eur2(vMar)), true), td(pct(vMar != null && Number(l.precio_sin_iva) > 0 ? vMar / Number(l.precio_sin_iva) : null))),
-                ...filaTextos(textos[l.vehiculo], 12, "tv"),
+                ...filaTextos(txtAll[l.vehiculo], 12, "tv"),
                 // Mano de obra taller (MOTALLER): cantidad = horas
                 moV.hs > 0 ? h("tr", { "data-ventas-conf-mo": "1" },
                   td(h("span", { style: { whiteSpace: "nowrap" } }, "MOTALLER"), false, "left"), td("Mano de obra taller · " + numES(moV.hs, 2) + " h × " + eur2(moV.ch) + " de coste" + (cobraMo ? " · " + eur2(moV.tar) + "/h al cliente" : " · incluida, no se cobra"), false, "left"),
@@ -4777,9 +4799,9 @@
                   td(h("span", { style: { color: CH.rojo.fg } }, "− " + eur2(dSin)), true), td("—")) : null))),
           h(PackBC, { ctx, empresa: l.empresa, lineas: pack, setLineas: setPack, tarifa: mo.tarifa, cHora: mo.coste, textos, onQuitarMo: () => lsSet(moQuitadoK, true) }),
           h("div", { "data-ventas-conf-textos": "1", style: { display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap", fontSize: "12px", color: R.suave, marginTop: "-6px" } },
-            h("span", null, txtOcup ? "Leyendo los textos adicionales de BC…" : "Textos adicionales de BC: " + (Object.values(textos).reduce((t, v) => t + v.length, 0) || "ninguno") + " (van como comentario debajo de su producto)."),
+            h("span", null, txtOcup ? "Leyendo los textos adicionales de BC…" : "Textos adicionales de BC: " + (Object.values(txtAll).reduce((t, v) => t + v.length, 0) || "ninguno") + (ens && ens.length ? ", con el equipamiento ensamblado del vehículo" : "") + " (van como comentario debajo de su producto)."),
             h("button", { type: "button", disabled: txtOcup, onClick: () => leerTextos(true), style: { ...btn(T), padding: "1px 8px", fontSize: "11.5px" } }, "Volver a leer los textos"),
-            txtErr ? h("span", { style: { color: CH.rojo.fg } }, txtErr) : null),
+            txtErr ? h("span", { style: { color: CH.rojo.fg } }, txtErr) : null, ensErr ? h("span", { style: { color: CH.rojo.fg } }, ensErr) : null),
           // Jose 24/12/2026: dos columnas, a la izquierda los descuentos (primero los del proveedor, después los del cliente)
           // y a la derecha la determinación del precio
           h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(380px, 1fr))", gap: "18px" } },
