@@ -9,7 +9,7 @@
 --  · La comisión de nuevos y ocasión toma el precio del vehículo de la línea del cálculo y resta del margen el descuento
 --    al cliente (sin IVA). Sigue sumando la mano de obra cobrada y el margen de los accesorios.
 --  · Accesorio «Regalo»: precio 0; su coste resta margen.
---  · Desde Compromiso (precio pactado) o con factura, el cálculo ya no se cambia.
+--  · Hasta la factura se puede volver al cálculo; en Compromiso el total recalculado es también el precio pactado.
 -- Solo toca objetos del CRM de ventas: dos columnas opcionales en su tabla de oportunidades, un tipo de línea más en su
 -- tabla de líneas y funciones propias. Nada del compañero. Se puede repetir.
 -- ======================================================================
@@ -72,7 +72,7 @@ begin
     'iva_importe', case when precio is not null and sin_iva is not null then round(precio - sin_iva, 2) end,
     'descuento_con_iva', case when pvp_iva is not null and precio is not null then round(pvp_iva - precio, 2) end,
     'margen', margen, 'margen_pct', case when margen is not null and sin_iva > 0 then round(margen / sin_iva, 4) end,
-    'precio_fijado', o.importe_final is not null or o.importe_compromiso is not null);
+    'precio_fijado', o.importe_final is not null, 'pactado', o.importe_compromiso is not null);
 end $$;
 
 -- ---------------------------------------------------------------- 3. Accesorios con «Regalo»
@@ -127,8 +127,9 @@ begin
   select * into o from public.ventas_oportunidad where id = p_op;
   if not found then raise exception 'Oportunidad no encontrada'; end if;
   if p_vehiculo is null then raise exception 'Falta el vehículo'; end if;
-  if o.importe_final is not null or o.importe_compromiso is not null then
-    raise exception 'El precio está fijado (Compromiso o factura): el cálculo ya no se cambia.'; end if;
+  -- Jose 24/12/2026: hasta la factura se puede volver al cálculo (también en Compromiso)
+  if o.importe_final is not null then
+    raise exception 'La oportunidad ya está facturada: el cálculo ya no se cambia.'; end if;
   v_cobra := coalesce(p_cobra_mo, true);
   v_tar := coalesce(p_tarifa_hora, (public.ventas_param() ->> 'mo_tarifa_hora')::numeric, 45);
   if coalesce(p_horas, 0) < 0 or coalesce(p_coste_hora, 0) < 0 or v_tar < 0 then raise exception 'Horas, coste hora o tarifa hora no válidos'; end if;
@@ -209,11 +210,13 @@ begin
     margen = (select sum(l.margen * l.cantidad) from public.ventas_oferta_conf_linea l where l.conf_id = o.id and l.tipo <> 'texto')
    where o.id = p_conf returning total_con_iva into tot;
   -- Precio de la oportunidad = total de la operación, IVA incluido (Jose 24/12/2026)
+  -- En Compromiso el total recalculado pasa también a ser el precio pactado (hasta la factura se puede volver al cálculo)
   update public.ventas_oportunidad set importe_previsto = tot, precio_vehiculo_bc_no = c.vehiculo_bc_no,
+         importe_compromiso = case when importe_compromiso is not null then tot end,
          dto_cliente_eur = nullif(p_dto_eur, 0), dto_cliente_pct = nullif(p_dto_pct, 0)
-   where id = c.oportunidad_id and importe_compromiso is null and importe_final is null;
+   where id = c.oportunidad_id and importe_final is null;
   get diagnostics n = row_count;
-  if n = 0 then raise exception 'No puedes cambiar el precio de esta oportunidad (o ya está fijado).'; end if;
+  if n = 0 then raise exception 'No puedes cambiar el precio de esta oportunidad (o ya está facturada).'; end if;
   return jsonb_build_object('id', p_conf, 'base_con_iva', base, 'descuento', dto, 'total_con_iva', tot);
 end $$;
 revoke execute on function public.ventas_precio_calculo_cerrar(uuid, numeric, numeric) from public, anon;

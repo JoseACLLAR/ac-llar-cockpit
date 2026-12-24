@@ -4644,7 +4644,9 @@
               h("div", { style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" } },
                 h(NumInp, { T, "data-ventas-conf-dto": "1", disabled: fijo, value: dtoE, onChange: setDtoE, placeholder: "0", style: inpP }), "€, IVA incl. (se resta después del %)"),
               dtoMal ? h("div", { style: { fontSize: "11.5px", color: CH.rojo.fg } }, "Descuento no válido: el % va de 0 a 100 y el total del descuento no puede pasar del total.") : null,
-              fijo ? h("div", { style: { fontSize: "11.5px", color: CH.ambar.fg } }, "Precio pactado (" + (l.precio_origen === "factura" || o.importe_final != null ? "factura" : "Compromiso") + "): el cálculo ya no se cambia.") : null,
+              // Jose 24/12/2026: hasta la factura se puede volver al cálculo; en Compromiso cambia también el precio pactado
+              fijo ? h("div", { style: { fontSize: "11.5px", color: CH.ambar.fg } }, "Facturada: el cálculo ya no se cambia.")
+                : l.pactado ? h("div", { style: { fontSize: "11.5px", color: CH.ambar.fg } }, "En Compromiso: al guardar, el total pasa a ser también el precio pactado.") : null,
               Number(l.promo_cliente) ? h("div", { style: { fontSize: "11.5px", color: R.suave } }, "De las promociones, al cliente le corresponden " + eurT(r2(Number(l.promo_cliente) * (1 + Number(l.iva)))) + " IVA incl.: inclúyelos en el descuento.") : null,
               h("div", { style: { fontWeight: 800, color: R.tit, marginTop: "6px" } }, "Mano de obra taller"),
               h("div", { style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" } },
