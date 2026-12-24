@@ -1771,7 +1771,7 @@
         horas ? h("b", { style: { color: T.ink } }, numES(horas, 2) + " h") : h("span", { style: { color: T.inkFaint } }, "sin horas"),
         horas ? h("span", null, o.mo_cobra === false ? "· no se cobra (incluida) · coste " + eurT(r2(horas * costeH))
           : "· se cobra a " + eur2(o.mo_tarifa_hora != null ? Number(o.mo_tarifa_hora) : par.mo_tarifa_hora != null ? par.mo_tarifa_hora : 45) + "/h · coste " + eurT(r2(horas * costeH))) : null,
-        h("span", { style: { color: T.inkFaint } }, "(se cambia en «Cálculo de la oferta», más abajo)")),
+        h("span", { style: { color: T.inkFaint } }, "(se cambia en el «Cálculo del precio», más abajo)")),
       nuevo ? h("div", { style: { ...fila, alignItems: "flex-start" } },
         h("span", { style: { paddingTop: "2px" } }, "Promociones del fabricante:"),
         h("div", { style: { display: "flex", flexDirection: "column", gap: "3px" } },
@@ -3927,7 +3927,7 @@
             const esGestor = ctx.rol === "admin" || ctx.gestor;
             return h("div", { "data-ventas-precio-previsto": "1" },
               verVehPrecio && sv ? h(VehiculoDetalle, { ctx, s: sv, onClose: () => setVerVehPrecio(false), tipoComprador: tipoC, onTipoComprador: dis ? null : (v) => so("tipo_comprador")(v === "exento" ? "exento" : ""),
-                onUsarPrecio: (precio, txt, ex) => setPrecioPreg({ nv, precio, txt, iedmt: ex ? ex.iedmt : null, mes: ex ? ex.mes : null, detalle: ex ? ex.detalle : null }) }) : null,
+                onUsarPrecio: calcAp ? null : (precio, txt, ex) => setPrecioPreg({ nv, precio, txt, iedmt: ex ? ex.iedmt : null, mes: ex ? ex.mes : null, detalle: ex ? ex.detalle : null }) }) : null,
               alq ? h("div", { "data-ventas-comprador-op": nv, style: { ...fila, marginTop: 0, marginBottom: "6px" } },
                 h("span", { style: { fontWeight: 700, color: T.ink } }, "Comprador:"),
                 h("select", { "data-ventas-tipo-comprador": nv, disabled: dis, value: tipoC, onChange: (e) => so("tipo_comprador")(e.target.value === "exento" ? "exento" : ""), style: { ...inp(T), width: "auto", padding: "2px 6px" } },
@@ -3945,12 +3945,20 @@
               // pactado (importe_compromiso, que siguen usando objetivos, ponderado y comisión) y solo Dirección lo corrige.
               // Nuevos y ocasión (Jose 24/12/2026): precio y descuento al cliente son UN MISMO dato aquí y en el cálculo de la
               // oferta (el cálculo abre siempre con este precio). Sin «Traer precio», que lo machacaba; alquiler y gestión, igual.
-              (() => { const pactado = o.importe_compromiso != null; const bloq = dis || (pactado && !ctx.fijaObj);
+              // Jose 24/12/2026: en nuevos y ocasión el precio se compone en el cálculo de abajo; arriba solo el vehículo
+              calcAp ? h("div", { "data-ventas-precio-cab": nv, style: { display: "flex", gap: "14px", alignItems: "baseline", flexWrap: "wrap", padding: "8px 12px", border: "1px solid " + T.border, borderRadius: "10px", background: T.bgAlt, fontSize: "13px" } },
+                h("b", { style: { color: T.ink, fontSize: "14px" } }, codVeh(sv)),
+                h("span", null, [sv.marca, sv.modelo].filter(Boolean).join(" ") || sv.descripcion || nv),
+                sv.tipo ? h(Chip, { c: "gris" }, sv.tipo) : null,
+                pmR != null ? h("span", null, "PVP de BC: ", h("b", { style: { color: T.ink } }, eurT(pmR)), " IVA incl.") : null,
+                h("button", { type: "button", "data-ventas-ver-cuadro": nv, onClick: () => setVerVehPrecio(true), style: { ...btn(T), padding: "1px 8px", fontSize: "12px", marginLeft: "auto" } }, "Ver ficha"))
+              : null,
+              calcAp && o.importe_compromiso == null ? null : (() => { const pactado = o.importe_compromiso != null; const bloq = dis || (pactado && !ctx.fijaObj);
                 return h(Field, { T, label: pactado ? "Precio de venta pactado, IVA incl. (€)" : "Precio de venta previsto, IVA incl. (€)" },
                   h("span", { "data-ventas-precio-ficha": "1" }, h(Txt, { T, disabled: bloq, type: "number", value: pactado ? op.importe_compromiso : op.importe_previsto,
                     onChange: (v) => { so("importe_previsto")(v); so("precio_vehiculo_bc_no")(nv || ""); if (pactado) so("importe_compromiso")(v); } }),
                     pactado ? h("div", { style: { fontSize: "11.5px", color: T.inkFaint, marginTop: "2px" } }, "Fijado al pasar a Compromiso." + (ctx.fijaObj ? " Lo puedes corregir (Dirección)." : " Solo Dirección lo corrige."))
-                    : calcAp && pmR != null ? h("div", { "data-ventas-dto-ficha": nv, style: { ...fila, marginTop: "4px" } },
+                    : false && calcAp && pmR != null ? h("div", { "data-ventas-dto-ficha": nv, style: { ...fila, marginTop: "4px" } },
                         "PVP " + eurT(pmR) + " · descuento al cliente, IVA incl.:",
                         h(NumInp, { T, disabled: bloq, value: op.importe_previsto === "" || op.importe_previsto == null ? "" : String(r2(pmR - Number(op.importe_previsto))),
                           onChange: (v) => { const dd = v === "" || v == null ? 0 : Number(String(v).replace(",", ".")); so("importe_previsto")(String(r2(pmR - (isFinite(dd) ? dd : 0)))); so("precio_vehiculo_bc_no")(nv || ""); },
@@ -3966,7 +3974,7 @@
                     if (pq.detalle) setPrecioDet(pq.detalle);
                     setPrecioPreg(null); }, style: { ...btn(T, "p"), padding: "1px 10px", fontSize: "12px" } }, "Sí"),
                   h("button", { type: "button", onClick: () => setPrecioPreg(null), style: { ...btn(T), padding: "1px 10px", fontSize: "12px" } }, "No"))
-                : pmR != null && !dis && (o.importe_compromiso == null || ctx.fijaObj) && !(calcAp && o.importe_compromiso == null) ? h("div", { style: fila },
+                : pmR != null && !dis && (o.importe_compromiso == null || ctx.fijaObj) && !calcAp ? h("div", { style: fila },
                   codVeh(sv) + " · " + pl.txt + ": ", h("b", { style: { color: T.ink } }, eurT(pmR)),
                   Number(op.importe_previsto) !== pmR ? h("button", { type: "button", "data-ventas-usar-precio": nv, onClick: () => setPrecioPreg({ nv, precio: pmR, txt: pl.txt, iedmt: pl.iedmt != null ? pl.iedmt : null, mes: pl.mes || null, detalle: pl.detalle || null }), style: { ...btn(T), padding: "1px 8px", fontSize: "12px" } }, "Traer precio") : h("span", null, "✓ es el actual"),
                   h("button", { type: "button", "data-ventas-ver-cuadro": nv, onClick: () => setVerVehPrecio(true), style: { ...btn(T), padding: "1px 8px", fontSize: "12px" } }, alq ? "Ver cuadro / otro mes" : "Ver ficha"))
@@ -3981,16 +3989,21 @@
                 h(Field, { T, label: "Liquidación al propietario, sin IVA (€)" }, h(Txt, { T, disabled: dis, type: "number", value: op.gestion_liquidacion, onChange: so("gestion_liquidacion") })),
                 h(Field, { T, label: "Gastos directos, sin IVA (€)" }, h(Txt, { T, disabled: dis, type: "number", value: op.gestion_gastos, onChange: so("gestion_gastos") }))) : null,
               nv && sv && !alq && !/gesti/i.test(String(sv.tipo || "")) ? h(AjustesVenta, { ctx, o, op, so, dis, sv, pl, tipoCli: d.ficha ? d.ficha.tipo_cliente : "particular", onCambio: () => setAjTick((x) => x + 1) }) : null,
-              nv && sv && !alq && !/gesti/i.test(String(sv.tipo || "")) ? h(CalculoOfertaOp, { ctx, o, onHecho: () => { cargar(); setAjTick((x) => x + 1); } }) : null,
+              nv && sv && !alq && !/gesti/i.test(String(sv.tipo || "")) ? h("div", { style: { fontWeight: 800, color: T.ink, fontSize: "14px", marginTop: "10px" } }, "Cálculo del precio") : null,
+              nv && sv && !alq && !/gesti/i.test(String(sv.tipo || "")) ? h(CalculoOfertaOp, { key: "calc" + ajTick, ctx, o, enLinea: true, onHecho: () => { cargar(); setAjTick((x) => x + 1); } }) : null,
               nv ? h(ComisionOp, { key: "com" + ajTick, ctx, o, nv, recargar: cargar, setErr }) : null,
-              h("div", { style: { fontSize: "11.5px", color: T.inkFaint, marginTop: "2px" } }, "El valor de la oportunidad usa el precio pactado si lo hay; si no, este. Si cambias el tipo de comprador, vuelve a traer el precio."));
-          })(),
+              calcAp ? null : h("div", { style: { fontSize: "11.5px", color: T.inkFaint, marginTop: "2px" } }, "El valor de la oportunidad usa el precio pactado si lo hay; si no, este. Si cambias el tipo de comprador, vuelve a traer el precio."));
+          })())
+      : pest === "ofertas" ? panelPest(h(BloqueOfertas, { ctx, o: { ...o, _intV: d.intV, _ficha: d.ficha }, ofs: d.ofs, onHecho: cargar }))
+      : pest === "cliente" ? h(BloqueCliente, { ctx, d, fi, sf, op, so, editable, bcManda, recargar: cargar, setErr })
+      : pest === "datos" ? panelPest(
+          // Jose 24/12/2026: señal, factura y entrega salen de «Determinación del precio»
           hayCompromiso || fa.compromiso || fa.tipo === "ganada" ? h(React.Fragment, null,
             h(Grid, { min: 110 },
               // Señal (Jose 23/12/2026): no editable; solo se ve si se registró en el Compromiso
               o.importe_senal != null || (fa.compromiso && o.fecha_compromiso) ? h(Field, { T, label: "Fecha señal" }, h("div", { "data-ventas-senal-ro": "1", style: { ...inp(T), background: T.bgAlt } }, fFecha(o.fecha_compromiso))) : null,
               o.importe_senal != null ? h(Field, { T, label: "Importe señal" }, h("div", { style: { ...inp(T), background: T.bgAlt, textAlign: "right" } }, eur2(o.importe_senal))) : null))
-            : h("div", { style: { fontSize: "12.5px", color: T.inkFaint } }, "Sin compromiso todavía. El vehículo y el precio se piden al pasar a Compromiso (con la señal) o a Facturada desde una actividad."),
+            : h("div", { style: { fontSize: "12.5px", color: T.inkFaint } }, "Sin compromiso todavía. La señal se registra al pasar a Compromiso desde una actividad."),
           // Jose 23/12/2026: fecha prevista editable hasta que se emita la factura; después, factura y fecha sin editar
           !o.factura_bc_no ? h(Field, { T, label: "Fecha prevista factura" }, h(Txt, { T, disabled: dis, type: "date", value: op.fecha_prevista_factura, onChange: so("fecha_prevista_factura") })) : null,
           h("div", null, h(Lbl, { T }, "Factura de venta (BC)"),
@@ -3999,10 +4012,7 @@
               o.factura_bc_no || o.fecha_real_factura ? [o.factura_bc_no ? facNo(o.factura_bc_no) : "—", fFecha(o.fecha_real_factura), eur(o.importe_final)].join(" · ") : h("span", { style: { color: T.inkFaint } }, "Se elige al pasar a Facturada desde una actividad"))),
           fa.tipo === "ganada" ? h(Field, { T, label: "Fecha de entrega (matriculada y entregada)" }, h(Txt, { T, disabled: dis, type: "date", value: op.fecha_entrega, onChange: so("fecha_entrega") })) : null,
           (hayCompromiso || ["ganada", "perdida"].includes(fa.tipo)) && editable ? h("div", { style: { fontSize: "11.5px", color: T.inkFaint } }, "Corregir estos datos queda registrado en el historial.") : null,
-          !bcManda && fa.tipo === "abierta" && fa.clave !== "facturada" ? h("div", { style: { fontSize: "12px", color: T.warn } }, "Para pasar a Facturada la ficha debe estar vinculada con BC (bloque Cliente).") : null)
-      : pest === "ofertas" ? panelPest(h(BloqueOfertas, { ctx, o: { ...o, _intV: d.intV, _ficha: d.ficha }, ofs: d.ofs, onHecho: cargar }))
-      : pest === "cliente" ? h(BloqueCliente, { ctx, d, fi, sf, op, so, editable, bcManda, recargar: cargar, setErr })
-      : pest === "datos" ? panelPest(
+          !bcManda && fa.tipo === "abierta" && fa.clave !== "facturada" ? h("div", { style: { fontSize: "12px", color: T.warn } }, "Para pasar a Facturada la ficha debe estar vinculada con BC (bloque Cliente).") : null,
           // Pérdida (Jose 24/12/2026): aquí, porque a «Determinación del precio» no se entra sin vehículo
           fa.tipo === "perdida" || o.motivo_perdida_id ? h(Grid, { min: 110 },
             h(Field, { T, label: "Fecha de pérdida" }, h(Txt, { T, disabled: dis, type: "date", value: op.fecha_perdida, onChange: so("fecha_perdida") })),
@@ -4364,7 +4374,7 @@
         : h("div", { style: { fontSize: "12.5px", color: R.suave, marginTop: "6px" } }, "No hay productos en BC con ese nº o descripción.")) : null);
   }
 
-  function ConfOferta({ ctx, o, conf, onClose, onHecho }) {
+  function ConfOferta({ ctx, o, conf, onClose, onHecho, enLinea }) {
     const { T } = ctx;
     const veh = (conf && conf.vehiculo_bc_no) || o.vehiculo_bc_no || o.precio_vehiculo_bc_no || null;
     const [precio, setPrecio] = useState("");
@@ -4375,6 +4385,7 @@
     const [err, setErr] = useState("");
     const [ocup, setOcup] = useState(false);
     const [listo, setListo] = useState(false);
+    const [okG, setOkG] = useState("");
     const [pack, setPack] = useState([]);                       // líneas del pack de accesorios (script 67)
     const [mo, setMo] = useState({ tarifa: 45, coste: 20 });    // tarifa y coste hora de Parámetros
     // Mano de obra taller del vehículo (Jose 24/12/2026, script 70): línea propia del producto BC MOTALLER, a la tarifa
@@ -4464,7 +4475,7 @@
           onHecho();
           throw new Error(/ventas_oferta_borrador_textos|function|schema cache/i.test(errTxt(e3)) ? "El vehículo y el pack se guardaron, pero los textos adicionales no: falta ejecutar el script 68 en Supabase." : "El vehículo y el pack se guardaron, pero los textos adicionales no: " + errTxt(e3));
         }
-        onHecho(); onClose();
+        onHecho(); if (!enLinea) onClose(); else setOkG("Cálculo guardado: el precio del vehículo queda grabado en la oportunidad.");
       } catch (e) { setErr(errTxt(e)); }
       setOcup(false);
     }
@@ -4490,12 +4501,12 @@
       h("span", null, t), h("span", { style: { fontVariantNumeric: "tabular-nums" } }, v));
     const inpP = { ...inp(T), width: "120px", padding: "3px 8px" };
     const pie = h("div", { style: { display: "flex", gap: "8px", justifyContent: "flex-end", alignItems: "center", flexWrap: "wrap" } },
-      h("span", { style: { fontSize: "11.5px", color: R.suave, marginRight: "auto" } }, "Es el cálculo único de la oportunidad: se guarda en el CRM y graba precio y horas en la oportunidad. Todavía no se envía a BC."),
-      h("button", { type: "button", onClick: onClose, style: btn(T) }, "Cancelar"),
+      h("span", { style: { fontSize: "11.5px", color: okG ? CH.verde.fg : R.suave, marginRight: "auto" } }, okG || "Es el cálculo único de la oportunidad: se guarda en el CRM y graba precio y horas en la oportunidad. Todavía no se envía a BC."),
+      enLinea ? null : h("button", { type: "button", onClick: onClose, style: btn(T) }, "Cancelar"),
       l && l.aplica ? h("button", { type: "button", "data-ventas-conf-guardar": "1", disabled: ocup, onClick: guardar, style: { ...btn(T, "p"), opacity: ocup ? 0.6 : 1 } }, ocup ? "Guardando…" : "Guardar el cálculo") : null);
     // Ventana casi a pantalla completa y pie fijo con «Guardar» (Jose 24/12/2026)
-    return h(PanelLat, { T, titulo: "Cálculo de la oferta", sub: "#" + o.numero + (veh ? " · " + veh : ""), ancho: 2400, alto: "97vh", pie, onClose },
-      h("div", { "data-ventas-conf-oferta": o.id, style: { display: "flex", flexDirection: "column", gap: "14px", paddingBottom: "16px", fontSize: "13px" } },
+    const cuerpo = (
+      h("div", { "data-ventas-conf-oferta": o.id, style: { display: "flex", flexDirection: "column", gap: "14px", paddingBottom: enLinea ? 0 : "16px", fontSize: "13px" } },
         err ? h(Aviso, { T, tipo: "error" }, err) : null,
         !veh ? h(Aviso, { T }, "Elige antes el vehículo de la oportunidad (pestaña «Elección de vehículo»).")
         : l === null ? h("div", { style: { color: R.suave } }, "Calculando…")
@@ -4548,7 +4559,7 @@
               h("div", { style: { fontWeight: 800, color: R.tit } }, "Promociones del fabricante"),
               (l.promociones || []).length ? (l.promociones || []).map((p) => h("div", { key: p.id, style: { fontSize: "12.5px" } }, h("b", null, p.nombre), " · se reclaman " + eurT(p.fabricante) + " · al cliente " + eurT(p.cliente)))
                 : h("div", { style: { fontSize: "12.5px", color: R.suave } }, "Ninguna aplicada."),
-              h("div", { style: { fontSize: "11.5px", color: R.suave } }, "Se marcan en «Determinación del precio › Ajustes de la venta»."),
+              h("div", { style: { fontSize: "11.5px", color: R.suave } }, enLinea ? "Se marcan más arriba, en «Ajustes de la venta»." : "Se marcan en «Determinación del precio › Ajustes de la venta»."),
               h("div", { style: { fontWeight: 800, color: R.tit, marginTop: "6px" } }, "Notas del borrador"),
               h(Txt, { T, rows: 2, value: notas, onChange: setNotas, placeholder: "Opcional: para ti o el jefe de ventas (no va al cliente)" })),
             // La cuenta, paso a paso
@@ -4591,11 +4602,15 @@
                 fila("Margen total", eurT(r2(vMar + moV.margen + acc.margen)), { b: true, linea: true }),
                 fila("% sobre el total sin IVA", pct(Number(l.precio_sin_iva) + moV.sin + acc.sin > 0 ? (vMar + moV.margen + acc.margen) / (Number(l.precio_sin_iva) + moV.sin + acc.sin) : null))) : null))),
 ));
+    // En la pestaña «Determinación del precio» (Jose 24/12/2026) el cálculo va dentro de la pestaña, sin ventana
+    if (enLinea) return h("div", { "data-ventas-conf-enlinea": "1", style: { display: "flex", flexDirection: "column", gap: "12px" } }, cuerpo,
+      l && l.aplica ? h("div", { style: { borderTop: "1px solid " + R.borde, paddingTop: "10px" } }, pie) : null);
+    return h(PanelLat, { T, titulo: "Cálculo de la oferta", sub: "#" + o.numero + (veh ? " · " + veh : ""), ancho: 2400, alto: "97vh", pie, onClose }, cuerpo);
   }
 
   // Cálculo vivo de la oferta en «Vehículo y precio» (flujo nuevo, parte 1; Jose 24/12/2026, script 70): un solo cálculo por
   // oportunidad (el borrador más reciente). Aquí se ve el resumen y se abre la ventana del cálculo.
-  function CalculoOfertaOp({ ctx, o, onHecho }) {
+  function CalculoOfertaOp({ ctx, o, onHecho, enLinea }) {
     const { T } = ctx;
     const [c, setC] = useState(undefined);       // undefined = cargando; null = sin cálculo; false = sin script 62
     const [abrir, setAbrir] = useState(false);
@@ -4604,7 +4619,10 @@
       catch (e) { setC(false); }
     }
     useEffect(() => { cargar(); }, [o.id]);
-    if (c === false || c === undefined) return null;
+    if (c === undefined) return h("div", { style: { color: T.inkFaint, fontSize: "12.5px" } }, "Cargando el cálculo…");
+    if (c === false) return h(Aviso, { T }, "Falta ejecutar el script 62 en Supabase.");
+    // Jose 24/12/2026: el cálculo se compone dentro de la pestaña (la key lo rehace al guardar el primero)
+    if (enLinea) return h(ConfOferta, { key: c ? c.id : "nuevo", ctx, o, conf: c, enLinea: true, onClose: () => {}, onHecho: () => { cargar(); if (onHecho) onHecho(); } });
     return h("div", { "data-ventas-calculo-op": o.id, style: { border: "1px solid " + T.border, borderRadius: "10px", padding: "10px 12px", marginTop: "6px", display: "flex", gap: "12px", alignItems: "center", flexWrap: "wrap", fontSize: "13px" } },
       abrir ? h(ConfOferta, { ctx, o, conf: c, onClose: () => setAbrir(false), onHecho: () => { cargar(); if (onHecho) onHecho(); } }) : null,
       h("b", { style: { color: T.ink } }, "Cálculo de la oferta"),
