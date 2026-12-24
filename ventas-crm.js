@@ -5031,7 +5031,7 @@
     // de esta oferta. La oferta no cambia.
     async function volver() {
       const vehOp = o.vehiculo_bc_no || conf.vehiculo_bc_no;
-      if (!window.confirm("¿Cargar esta oferta en «Determinación del precio»? Sustituye lo que haya ahora en el cálculo de trabajo (accesorios, mano de obra y descuentos). La oferta no cambia."
+      if (!window.confirm("¿Cargar esta oferta en «Determinación del precio»? Sustituye lo que haya ahora en el cálculo de trabajo (accesorios, mano de obra, descuentos y promociones). La oferta no cambia."
         + (vehOp !== conf.vehiculo_bc_no ? " Ojo: la oferta es del " + conf.vehiculo_bc_no + " y la oportunidad tiene ahora el " + vehOp + "; el cálculo se hará con el " + vehOp + "." : ""))) return;
       setErr(""); setOcup(true);
       try {
@@ -5046,9 +5046,25 @@
         await q(sb().rpc("ventas_oferta_borrador_accesorios", { p_conf: id, p_lineas: acc }));
         const tx = (ls || []).filter((x) => x.tipo === "texto").sort((a, b) => Number((a.detalle || {}).n || 0) - Number((b.detalle || {}).n || 0)).map((x) => ({ bc_no: x.bc_no, texto: x.descripcion || "" }));
         await q(sb().rpc("ventas_oferta_borrador_textos", { p_conf: id, p_lineas: tx }));
+        // Jose 24/12/2026: «que traiga las de la oferta». Las promociones con parte del cliente pasan a ser las de la oferta;
+        // las que solo son del fabricante (no salen en la oferta) se quedan como estén.
+        const idsOf = [...new Set((ls || []).filter((x) => x.tipo === "descuento" && (x.detalle || {}).promocion != null).map((x) => String(x.detalle.promocion)))];
+        const act = (await leerSuave(sb().from("ventas_oportunidad_promocion").select("*").eq("oportunidad_id", o.id))) || [];
+        for (const a of act) if (Number(a.importe_cliente) > 0 && !idsOf.includes(String(a.promocion_id)))
+          await q(sb().from("ventas_oportunidad_promocion").delete().eq("oportunidad_id", o.id).eq("promocion_id", a.promocion_id));
+        const faltan = idsOf.filter((id) => !act.some((a) => String(a.promocion_id) === id));
+        const noPromo = [];
+        if (faltan.length) {
+          const cat = (await leerSuave(sb().from("ventas_promocion").select("*").in("id", faltan))) || [];
+          for (const id of faltan) { const p = cat.find((x) => String(x.id) === id);
+            const ln = (ls || []).find((x) => x.tipo === "descuento" && String((x.detalle || {}).promocion) === id);
+            if (!p) { noPromo.push(ln ? ln.descripcion : id); continue; }
+            try { await q(sb().from("ventas_oportunidad_promocion").insert({ oportunidad_id: o.id, promocion_id: p.id, nombre: p.nombre, tipo: p.tipo, valor: p.valor || 0, importe_fabricante: 0, importe_cliente: 0 })); }
+            catch (e) { noPromo.push(p.nombre + " (" + errTxt(e) + ")"); } }
+        }
         const dc = (ls || []).find((x) => x.tipo === "descuento" && (x.detalle || {}).promocion == null) || {}; const dd = dc.detalle || {};
         await q(sb().rpc("ventas_precio_calculo_cerrar", { p_conf: id, p_dto_eur: Number(dd.eur) > 0 ? Number(dd.eur) : null, p_dto_pct: Number(dd.pct) > 0 ? Number(dd.pct) : null }));
-        if (onVuelta) onVuelta();
+        if (onVuelta) onVuelta(noPromo.length ? " No se ha podido recuperar: " + noPromo.join(", ") + "." : "");
       } catch (e) { setErr(errTxt(e)); }
       setOcup(false);
     }
@@ -5229,7 +5245,7 @@
     return h("div", null,
       verDoc ? h(VerDocBC, { T, ...verDoc, onClose: () => setVerDoc(null) }) : null,
       verConf ? h(ConfOferta, { ctx, o, conf: verConf.conf, onClose: () => setVerConf(null), onHecho: () => { cargarConfs(); onHecho(); } }) : null,
-      verOf ? h(VerOfertaCalculo, { ctx, o, of: verOf.of, conf: verOf.conf, num: numOf(verOf.of), onClose: () => setVerOf(null), onVuelta: async () => { setVerOf(null); cargarConfs(); try { await onHecho(); } catch (e) {} if (irCalculo) irCalculo("Cargada la oferta nº " + numOf(verOf.of) + " en el cálculo: revísalo y pulsa «Pasar a oferta» si quieres una oferta nueva."); } }) : null,
+      verOf ? h(VerOfertaCalculo, { ctx, o, of: verOf.of, conf: verOf.conf, num: numOf(verOf.of), onClose: () => setVerOf(null), onVuelta: async (extraMsg) => { setVerOf(null); cargarConfs(); try { await onHecho(); } catch (e) {} if (irCalculo) irCalculo("Cargada la oferta nº " + numOf(verOf.of) + " en el cálculo: revísalo y pulsa «Pasar a oferta» si quieres una oferta nueva." + (extraMsg || "")); } }) : null,
       h(Aviso, { T, tipo: "error" }, err),
       // Jose 24/12/2026: en Ofertas no se calcula nada; el cálculo está en «Determinación del precio»
       false && confs != null ? h("div", { "data-ventas-confs": "1", style: { ...caja(T), marginBottom: "12px", padding: "10px 12px" } },
