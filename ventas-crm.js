@@ -4517,7 +4517,7 @@
   const ccaaDe = (prov) => PROV_CCAA[norm(prov || "")] || null;
   const IEDMT_SIT = [["normal", "Normal"], ["familia_numerosa", "Familia numerosa (−50 % más en la base)"], ["exento", "Exento"]];
 
-  const VENTAS_VER = "24/12 18:55";   // se sube en cada entrega para saber qué versión tiene abierta el navegador
+  const VENTAS_VER = "24/12 19:20";   // se sube en cada entrega para saber qué versión tiene abierta el navegador
   function ConfOferta({ ctx, o, conf, onClose, onHecho, enLinea, ajTick, promosEl, comEl, prov, aviso }) {
     const { T } = ctx;
     // Jose 24/12/2026: si cambia el vehículo de la oportunidad, manda el nuevo (cabecera con su precio de BC); el resto se mantiene
@@ -5033,11 +5033,19 @@
     // Vuelve a cargar en el cálculo de trabajo el vehículo, los accesorios, los textos, la mano de obra y los descuentos
     // de esta oferta. La oferta no cambia.
     async function volver() {
-      const vehOp = o.vehiculo_bc_no || conf.vehiculo_bc_no;
-      if (!window.confirm("¿Cargar esta oferta en «Determinación del precio»? Sustituye lo que haya ahora en el cálculo de trabajo (accesorios, mano de obra, descuentos y promociones). La oferta no cambia."
-        + (vehOp !== conf.vehiculo_bc_no ? " Ojo: la oferta es del " + conf.vehiculo_bc_no + " y la oportunidad tiene ahora el " + vehOp + "; el cálculo se hará con el " + vehOp + "." : ""))) return;
+      // Jose 24/12/2026: la vuelta trae también el VEHÍCULO de la oferta (p. ej. volver a una de ocasión desde una nueva)
+      const vehAnt = o.vehiculo_bc_no || null, vehOp = conf.vehiculo_bc_no || vehAnt, cambiaVeh = !!(vehOp && vehAnt && vehOp !== vehAnt);
+      if (!window.confirm("¿Cargar esta oferta en «Determinación del precio»? Sustituye lo que haya ahora en el cálculo de trabajo (vehículo, accesorios, mano de obra, descuentos y promociones). La oferta no cambia."
+        + (cambiaVeh ? " Ojo: la oferta es del " + vehOp + " y la oportunidad tiene ahora elegido el " + vehAnt + ": el vehículo elegido pasa a ser el " + vehOp + " (el " + vehAnt + " queda descartado y vuelve a Stock)." : ""))) return;
       setErr(""); setOcup(true);
+      async function ponVeh(no) {   // elige el vehículo en la oportunidad; si está comprometido, con motivo en el historial
+        try { await q(sb().from("ventas_oportunidad").update({ vehiculo_bc_no: no }).eq("id", o.id)); }
+        catch (e) { if (!/motivo/i.test(errTxt(e))) throw e;
+          await q(sb().rpc("ventas_cambiar_vehiculo", { p_oportunidad: o.id, p_vehiculo: no, p_motivo: "Vuelta a la oferta nº " + (num || "") + " desde el CRM" })); }
+      }
+      let vehCambiado = false;
       try {
+        if (cambiaVeh) { await ponVeh(vehOp); vehCambiado = true; }
         const bor = await q(sb().from("ventas_oferta_conf").select("id").eq("oportunidad_id", o.id).eq("estado", "borrador").order("updated_at", { ascending: false }).limit(1));
         const par = await leerSuave(sb().from("ventas_parametro").select("clave,valor").in("clave", ["mo_tarifa_hora", "mo_coste_hora"]));
         const pm = Object.fromEntries((par || []).map((x) => [x.clave, Number(x.valor)]));
@@ -5067,11 +5075,17 @@
         }
         const dc = (ls || []).find((x) => x.tipo === "descuento" && (x.detalle || {}).promocion == null) || {}; const dd = dc.detalle || {};
         await q(sb().rpc("ventas_precio_calculo_cerrar", { p_conf: id, p_dto_eur: Number(dd.eur) > 0 ? Number(dd.eur) : null, p_dto_pct: Number(dd.pct) > 0 ? Number(dd.pct) : null }));
-        if (onVuelta) onVuelta(noPromo.length ? " No se ha podido recuperar: " + noPromo.join(", ") + "." : "");
-      } catch (e) { setErr(errTxt(e)); }
+        if (ctx.recargarStock && cambiaVeh) ctx.recargarStock().catch(() => {});
+        if (onVuelta) onVuelta((cambiaVeh ? " Vehículo elegido: " + vehOp + "." : "") + (noPromo.length ? " No se ha podido recuperar: " + noPromo.join(", ") + "." : ""));
+      } catch (e) {
+        let t = errTxt(e);
+        if (vehCambiado) { try { await ponVeh(vehAnt); t += " Se ha dejado el vehículo que había (" + vehAnt + ")."; } catch (e2) { t += " Ojo: el vehículo elegido ha quedado en " + vehOp + "."; } }
+        setErr("No se ha podido volver a esta oferta: " + t);
+      }
       setOcup(false);
     }
-    const pie = h("div", { style: { display: "flex", gap: "8px", justifyContent: "flex-end", flexWrap: "wrap" } },
+    const pie = h("div", { style: { display: "flex", gap: "8px", justifyContent: "flex-end", flexWrap: "wrap", alignItems: "center" } },
+      err ? h("div", { style: { flex: "1 1 100%" } }, h(Aviso, { T, tipo: "error" }, err)) : null,
       h("button", { type: "button", "data-ventas-oferta-volver": of.id, disabled: ocup || !ls, onClick: volver, style: { ...btn(T), opacity: ocup || !ls ? 0.6 : 1 } }, ocup ? "Cargando…" : "Volver a la determinación del precio"),
       h("button", { type: "button", "data-ventas-oferta-imprimir": of.id, disabled: !ls, onClick: () => imprimirOferta({ ctx, o, of, conf, ls, num, veh: vd, separado, emp: extra.emp, conds }), style: btn(T, "p") }, "Imprimir o guardar en PDF"));
     const lc = ls ? lineasCliente(ls) : [], prods = lc.filter((x) => x.tipo !== "descuento" && x.tipo !== "iedmt"), dtos = lc.filter((x) => x.tipo === "descuento"), ied = lc.find((x) => x.tipo === "iedmt");
