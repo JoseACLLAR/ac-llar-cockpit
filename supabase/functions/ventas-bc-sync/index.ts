@@ -387,6 +387,15 @@ async function peticionUsuario(req: Request): Promise<Response> {
     try { return resp({ ok: true, empresa: e, productos: await buscarProductos(await token(), e, txt) }); }
     catch (err) { return resp({ ok: false, error: err instanceof Error ? err.message : String(err) }, 500); }
   }
+  // Textos adicionales de BC (Jose 24/12/2026): van como comentario debajo de cada producto de la oferta que los tenga.
+  // Solo GET a CRM_TEXTOS (página 387 «Líneas texto adicional», publicada por Jose en Production). No guarda nada.
+  if (Array.isArray(cuerpo?.textos)) {
+    const nos = [...new Set(cuerpo.textos.filter((x: unknown) => typeof x === "string" && /^[A-Za-z0-9._\-\/]{1,30}$/.test(x as string)))].slice(0, 60) as string[];
+    const emps = empresasConf();
+    const e = typeof cuerpo?.empresa === "string" && emps.includes(cuerpo.empresa) ? cuerpo.empresa : emps[0];
+    try { return resp({ ok: true, empresa: e, ...(await leerTextos(await token(), e, nos)) }); }
+    catch (err) { return resp({ ok: false, error: err instanceof Error ? err.message : String(err) }, 500); }
+  }
   let filtro: string;
   if (typeof cuerpo?.cliente === "string" && /^[A-Za-z0-9._\-\/]{1,30}$/.test(cuerpo.cliente)) filtro = `No eq ${lit(cuerpo.cliente)}`;
   else if (cuerpo?.recientes === true) filtro = `Last_Date_Modified ge ${new Date(Date.now() - 864e5).toISOString().slice(0, 10)}`;
@@ -433,6 +442,29 @@ async function buscarProductos(tk: string, e: string, txt: string) {
     sal.push({ No: p.No, Description: p.Description ?? "", Precio_oferta: p.Precio_oferta ?? null, Horas_M_O: p.Horas_M_O ?? null, Profit_Percent: p.Profit_Percent ?? null, Unit_Price: p.Unit_Price ?? null });
   }
   return sal.slice(0, 40);
+}
+
+// Líneas de texto adicional de esos productos. Solo las de producto (Table_Name Item) y sin idioma (o, si un producto
+// no tiene ninguna sin idioma, todas las suyas), en el orden de BC (nº de texto y nº de línea).
+async function leerTextos(tk: string, e: string, nos: string[]) {
+  const textos: Record<string, string[]> = {};
+  if (!nos.length) return { textos };
+  const filas: any[] = [];
+  for (let i = 0; i < nos.length; i += 15) {
+    const f = nos.slice(i, i + 15).map((n) => `No eq ${lit(n)}`).join(" or ");
+    filas.push(...(await leerTodo(`${odataDe(e)}/CRM_TEXTOS?$filter=${encodeURIComponent(f)}`, tk)));
+  }
+  const de = (x: any, re: RegExp) => { const k = Object.keys(x).find((k) => re.test(k)); return k ? x[k] : undefined; };
+  const prod = filas.filter((x) => { const t = de(x, /^Table_Name$/i); return t == null || /item|producto|art/i.test(String(t)); });
+  for (const n of nos) {
+    const suyas = prod.filter((x) => x.No === n);
+    const sinIdioma = suyas.filter((x) => !String(de(x, /^Language_Code$/i) ?? "").trim());
+    const usar = (sinIdioma.length ? sinIdioma : suyas)
+      .sort((a, b) => (Number(de(a, /^Text_No$/i)) || 0) - (Number(de(b, /^Text_No$/i)) || 0) || (Number(de(a, /^Line_No$/i)) || 0) - (Number(de(b, /^Line_No$/i)) || 0));
+    const ls = usar.map((x) => String(de(x, /^Text$/i) ?? "").trim()).filter(Boolean);
+    if (ls.length) textos[n] = ls;
+  }
+  return { textos, campos: filas[0] ? Object.keys(filas[0]).filter((k) => !k.startsWith("@")) : [] };
 }
 
 async function leerPack(tk: string, padre: string) {

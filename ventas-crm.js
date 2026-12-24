@@ -4242,7 +4242,14 @@
   };
   // Pack de accesorios: lee de BC la lista de ensamblado del producto ficticio del pack (ventas-bc-sync, app de lectura)
   // y deja las líneas editables (coste, horas, % margen) para el borrador. Controlado por ConfOferta.
-  function PackBC({ ctx, empresa, lineas, setLineas, tarifa, cHora }) {
+  // Filas de comentario (textos adicionales de BC) debajo de un producto en las tablas de la oferta
+  function filaTextos(ls, cols, k) {
+    return (ls || []).map((t, j) => h("tr", { key: k + "-" + j, "data-ventas-texto": "1" },
+      h("td", { style: { padding: "0 6px" } }, ""),
+      h("td", { colSpan: cols - 1, style: { padding: "1px 6px 2px", fontSize: "12px", fontStyle: "italic", color: R.suave } }, t)));
+  }
+
+  function PackBC({ ctx, empresa, lineas, setLineas, tarifa, cHora, textos }) {
     const { T } = ctx;
     const [err, setErr] = useState(""); const [ocup, setOcup] = useState(false); const [info, setInfo] = useState(null);
     const [busca, setBusca] = useState(""); const [res, setRes] = useState(null); const [buscando, setBuscando] = useState(false);
@@ -4303,7 +4310,7 @@
       !lineas || !lineas.length ? h("div", { style: { color: R.suave, marginTop: "6px", fontSize: "12.5px" } }, "Esta oferta no lleva pack de accesorios.")
       : h("div", { style: { overflowX: "auto", marginTop: "6px" } }, h("table", { "data-ventas-pack-lineas": "1", style: { width: "100%", borderCollapse: "collapse", fontSize: "12.5px" } },
           h("thead", null, h("tr", null, th("Nº", "left"), th("Descripción", "left"), th("Cant."), th("Precio coste oferta"), th("% margen s/ venta"), th("Horas"), th("Se cobra"), th("€/h cliente"), th("Coste"), th("Precio sin IVA"), th("Margen"), th("%"), th(""))),
-          h("tbody", null, ...filas.map(({ a, c }, i) => h("tr", { key: i, style: { background: c.ok ? "transparent" : CH.rojo.bg } },
+          h("tbody", null, ...filas.flatMap(({ a, c }, i) => [h("tr", { key: i, style: { background: c.ok ? "transparent" : CH.rojo.bg } },
             td(a.no || "—", "left"), td(a.desc || "—", "left"), td(numES(a.cant, 2)),
             td(h(NumInp, { T, value: a.mat == null ? "" : a.mat, onChange: cambia(i, "mat"), style: ni })),
             td(h(NumInp, { T, value: a.pct == null ? "" : r2(a.pct * 100), onChange: cambia(i, "pct"), style: { ...ni, width: "60px" } })),
@@ -4311,7 +4318,8 @@
             td(a.hs ? h("input", { type: "checkbox", checked: a.rep !== false, title: "¿Se cobra la mano de obra al cliente?", onChange: (e) => cambia(i, "rep")(e.target.checked) }) : "—", "center"),
             td(a.hs && a.rep !== false ? h(NumInp, { T, value: a.tar != null ? a.tar : tarifa, onChange: cambia(i, "tar"), style: { ...ni, width: "64px" } }) : "—"),
             td(c.coste == null ? "—" : eur2(c.coste)), td(c.precio == null ? "—" : eur2(c.precio)), td(c.margen == null ? "—" : eur2(c.margen)), td(pctTxt(c.margen, c.precio)),
-            td(h("button", { type: "button", title: "Quitar esta línea", onClick: () => setLineas(lineas.filter((_, j) => j !== i)), style: { ...btn(T), padding: "0 7px", fontSize: "12px" } }, "✕")))),
+            td(h("button", { type: "button", title: "Quitar esta línea", onClick: () => setLineas(lineas.filter((_, j) => j !== i)), style: { ...btn(T), padding: "0 7px", fontSize: "12px" } }, "✕"))),
+            ...filaTextos(textos && textos[a.no], 13, "t" + i)]),
             h("tr", null, td(""), td(h("b", null, "Total del pack"), "left"), td(""), td(""), td(""), td(""), td(""), td(""), td(h("b", null, eur2(suma("coste")))), td(h("b", null, eur2(suma("precio")))), td(h("b", null, eur2(suma("margen")))), td(h("b", null, pctTxt(suma("margen"), suma("precio")))), td(""))))),
       malas ? h("div", { style: { color: CH.rojo.fg, marginTop: "6px", fontSize: "12px" } }, malas + " línea(s) sin coste o con % de margen no válido: complétalas o quítalas (no se pueden guardar así).") : null,
       // Añadir accesorios de BC (por nº o descripción), en la empresa del vehículo
@@ -4341,6 +4349,9 @@
     const [listo, setListo] = useState(false);
     const [pack, setPack] = useState([]);                       // líneas del pack de accesorios (script 67)
     const [mo, setMo] = useState({ tarifa: 45, coste: 20 });    // tarifa y coste hora de Parámetros
+    const [textos, setTextos] = useState({});                   // textos adicionales de BC por nº de producto (script 68)
+    const [txtErr, setTxtErr] = useState(""); const [txtOcup, setTxtOcup] = useState(false);
+    const txtVistos = useRef(new Set());                        // nº ya leídos (con o sin textos)
     const num = (v) => (v === "" || v == null ? null : Number(String(v).replace(",", ".")));
     async function calcular(pr, hs, c) {
       try {
@@ -4359,6 +4370,12 @@
       if (conf) {
         try {
           const acc = await q(sb().from("ventas_oferta_conf_linea").select("bc_no,descripcion,cantidad,coste,horas,detalle,orden").eq("conf_id", conf.id).eq("tipo", "accesorio").order("orden"));
+          const tx = await leerSuave(sb().from("ventas_oferta_conf_linea").select("bc_no,descripcion,detalle").eq("conf_id", conf.id).eq("tipo", "texto"));
+          if (tx && tx.length) {
+            const m = {};
+            [...tx].sort((a, b) => Number((a.detalle || {}).n || 0) - Number((b.detalle || {}).n || 0)).forEach((x) => { (m[x.bc_no] = m[x.bc_no] || []).push(x.descripcion || ""); });
+            Object.keys(m).forEach((k) => txtVistos.current.add(k)); setTextos(m);
+          }
           setPack((acc || []).map((x) => ({ no: x.bc_no || "", desc: x.descripcion || "", cant: Number(x.cantidad) || 1, mat: x.coste == null ? null : Number(x.coste),
             hs: Number(x.horas) || 0, pct: x.detalle && x.detalle.pct != null ? Number(x.detalle.pct) : null,
             rep: !(Number(x.horas) > 0 && x.detalle && Number(x.detalle.tarifa_hora) === 0), tar: x.detalle && Number(x.detalle.tarifa_hora) > 0 ? Number(x.detalle.tarifa_hora) : null })));
@@ -4370,6 +4387,25 @@
       setListo(true);
     })(); }, []);
     useEffect(() => { if (!listo) return; const t = setTimeout(() => calcular(precio, horas, ch), 350); return () => clearTimeout(t); }, [precio, horas, ch]);
+    // Textos adicionales de BC del vehículo y de cada accesorio (Jose 24/12/2026): se leen solos al aparecer un producto nuevo
+    async function leerTextos(todos) {
+      if (!l || !l.aplica) return;
+      if (todos) txtVistos.current = new Set();
+      const nos = [...new Set([l.vehiculo, ...pack.map((a) => a.no)].filter(Boolean))].filter((n) => !txtVistos.current.has(n));
+      if (!nos.length) return;
+      nos.forEach((n) => txtVistos.current.add(n));
+      setTxtErr(""); setTxtOcup(true);
+      try {
+        const r = await sb().functions.invoke("ventas-bc-sync", { body: { textos: nos, empresa: l.empresa } });
+        if (r.error) throw new Error("la función ventas-bc-sync no contestó bien: hay que desplegar la versión nueva (" + errTxt(r.error) + ")");
+        if (!r.data || !r.data.ok) throw new Error((r.data && r.data.error) || "BC no contestó");
+        const nuevos = r.data.textos || {};
+        setTextos((t) => { const m = todos ? {} : { ...t }; nos.forEach((n) => { if (nuevos[n] && nuevos[n].length) m[n] = nuevos[n]; else delete m[n]; }); return m; });
+      } catch (e) { nos.forEach((n) => txtVistos.current.delete(n)); setTxtErr("No se pudieron leer los textos adicionales de BC: " + errTxt(e)); }
+      setTxtOcup(false);
+    }
+    const clavePack = pack.map((a) => a.no).join("|");
+    useEffect(() => { if (listo) leerTextos(false); }, [listo, l && l.vehiculo, clavePack]);
     async function guardar() {
       setErr(""); setOcup(true);
       try {
@@ -4381,6 +4417,13 @@
         } catch (e2) {
           onHecho();
           throw new Error(/ventas_oferta_borrador_accesorios|function|schema cache/i.test(errTxt(e2)) ? "El vehículo se guardó, pero el pack no: falta ejecutar el script 67 en Supabase." : "El vehículo se guardó, pero el pack no: " + errTxt(e2));
+        }
+        try {
+          const lt = [...new Set([l.vehiculo, ...pack.map((a) => a.no)].filter(Boolean))].flatMap((n) => (textos[n] || []).map((t) => ({ bc_no: n, texto: t })));
+          await q(sb().rpc("ventas_oferta_borrador_textos", { p_conf: idConf, p_lineas: lt }));
+        } catch (e3) {
+          onHecho();
+          throw new Error(/ventas_oferta_borrador_textos|function|schema cache/i.test(errTxt(e3)) ? "El vehículo y el pack se guardaron, pero los textos adicionales no: falta ejecutar el script 68 en Supabase." : "El vehículo y el pack se guardaron, pero los textos adicionales no: " + errTxt(e3));
         }
         onHecho(); onClose();
       } catch (e) { setErr(errTxt(e)); }
@@ -4420,8 +4463,13 @@
                 td(eur2(l.coste_unitario)), td(Number(l.promo_fabricante) ? "− " + eur2(l.promo_fabricante) : "—"), td(Number(l.intereses) ? eur2(l.intereses) : "—"),
                 td(Number(l.horas) ? numES(l.horas, 2) + " h · " + eur2(l.mo_coste) : "—"), td(eur2(l.coste_soportado), true),
                 td(eur2(l.pvp_con_iva)), td(Number(l.descuento_con_iva) ? eur2(l.descuento_con_iva) : "—"), td(eur2(l.precio_con_iva), true), td(eur2(l.precio_sin_iva)),
-                td(h("span", { style: { color: Number(l.margen) < 0 ? CH.rojo.fg : R.tit } }, eur2(l.margen)), true), td(pct(l.margen_pct)))))),
-          h(PackBC, { ctx, empresa: l.empresa, lineas: pack, setLineas: setPack, tarifa: mo.tarifa, cHora: mo.coste }),
+                td(h("span", { style: { color: Number(l.margen) < 0 ? CH.rojo.fg : R.tit } }, eur2(l.margen)), true), td(pct(l.margen_pct))),
+                ...filaTextos(textos[l.vehiculo], 13, "tv")))),
+          h(PackBC, { ctx, empresa: l.empresa, lineas: pack, setLineas: setPack, tarifa: mo.tarifa, cHora: mo.coste, textos }),
+          h("div", { "data-ventas-conf-textos": "1", style: { display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap", fontSize: "12px", color: R.suave, marginTop: "-6px" } },
+            h("span", null, txtOcup ? "Leyendo los textos adicionales de BC…" : "Textos adicionales de BC: " + (Object.values(textos).reduce((t, v) => t + v.length, 0) || "ninguno") + " (van como comentario debajo de su producto)."),
+            h("button", { type: "button", disabled: txtOcup, onClick: () => leerTextos(true), style: { ...btn(T), padding: "1px 8px", fontSize: "11.5px" } }, "Volver a leer los textos"),
+            txtErr ? h("span", { style: { color: CH.rojo.fg } }, txtErr) : null),
           h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: "16px" } },
             // Lo que se puede cambiar
             h("div", { style: { display: "flex", flexDirection: "column", gap: "8px" } },
