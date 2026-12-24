@@ -377,6 +377,16 @@ async function peticionUsuario(req: Request): Promise<Response> {
     try { return resp({ ok: true, ...(await leerPack(await token(), cuerpo.pack)) }); }
     catch (e) { return resp({ ok: false, error: e instanceof Error ? e.message : String(e) }, 500); }
   }
+  // Buscar accesorios en BC para añadirlos a la oferta (Jose 24/12/2026): por nº (empieza por) o por descripción
+  // (contiene), en la empresa del vehículo. Solo GET a CRM_PRODUCTO; no guarda nada. Máximo 25 de cada búsqueda.
+  if (typeof cuerpo?.buscar_producto === "string") {
+    const txt = cuerpo.buscar_producto.trim();
+    if (!/^[\p{L}\p{N} ._\-\/+]{2,40}$/u.test(txt)) return resp({ ok: false, error: "Escribe entre 2 y 40 letras o números" }, 400);
+    const emps = empresasConf();
+    const e = typeof cuerpo?.empresa === "string" && emps.includes(cuerpo.empresa) ? cuerpo.empresa : emps[0];
+    try { return resp({ ok: true, empresa: e, productos: await buscarProductos(await token(), e, txt) }); }
+    catch (err) { return resp({ ok: false, error: err instanceof Error ? err.message : String(err) }, 500); }
+  }
   let filtro: string;
   if (typeof cuerpo?.cliente === "string" && /^[A-Za-z0-9._\-\/]{1,30}$/.test(cuerpo.cliente)) filtro = `No eq ${lit(cuerpo.cliente)}`;
   else if (cuerpo?.recientes === true) filtro = `Last_Date_Modified ge ${new Date(Date.now() - 864e5).toISOString().slice(0, 10)}`;
@@ -398,6 +408,31 @@ async function peticionUsuario(req: Request): Promise<Response> {
   } catch (e) {
     return resp({ ok: false, error: e instanceof Error ? e.message : String(e) }, 500);
   }
+}
+
+async function buscarProductos(tk: string, e: string, txt: string) {
+  const campos = ["No", "Description", "Precio_oferta", "Horas_M_O", "Profit_Percent", "Unit_Price", "Blocked"];
+  const get = async (f: string, sel: boolean) => {
+    const r = await fetch(`${odataDe(e)}/CRM_PRODUCTO?$filter=${encodeURIComponent(f)}&$top=25${sel ? "&$select=" + campos.join(",") : ""}`,
+      { headers: { Authorization: `Bearer ${tk}`, Accept: "application/json" } });
+    const t = await r.text();
+    if (!r.ok) throw new Error(`BC ${r.status}: ${t.slice(0, 300)}`);
+    return (JSON.parse(t).value ?? []) as any[];
+  };
+  // BC no admite OR entre campos distintos (error 501): dos consultas y se juntan. La descripción de búsqueda va en mayúsculas.
+  const q = async (f: string) => { try { return await get(f, true); } catch { return await get(f, false); } };
+  const up = txt.toUpperCase();
+  const [porNo, porDesc] = await Promise.all([
+    q(`startswith(No,${lit(up)})`),
+    q(`contains(Search_Description,${lit(up)})`).catch(() => q(`contains(Description,${lit(txt)})`)),
+  ]);
+  const vistos = new Set<string>(); const sal: any[] = [];
+  for (const p of [...porNo, ...porDesc]) {
+    if (!p?.No || vistos.has(p.No) || p.Blocked === true) continue;
+    vistos.add(p.No);
+    sal.push({ No: p.No, Description: p.Description ?? "", Precio_oferta: p.Precio_oferta ?? null, Horas_M_O: p.Horas_M_O ?? null, Profit_Percent: p.Profit_Percent ?? null, Unit_Price: p.Unit_Price ?? null });
+  }
+  return sal.slice(0, 40);
 }
 
 async function leerPack(tk: string, padre: string) {
