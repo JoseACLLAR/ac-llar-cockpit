@@ -404,7 +404,7 @@ async function peticionUsuario(req: Request): Promise<Response> {
   // (AC-000, autocaravana ficticia) y la ficha de cada artículo, en las dos empresas. Solo GET; no guarda nada.
   // Páginas publicadas por Jose: CRM_ENSAMBLADO (página 36) y CRM_PRODUCTO (página 30).
   if (typeof cuerpo?.pack === "string") {
-    if (!/^[A-Za-z0-9._\-\/]{1,30}$/.test(cuerpo.pack)) return resp({ ok: false, error: "Nº de producto no válido" }, 400);
+    if (!/^[A-Za-z0-9._\-\/+]{1,30}$/.test(cuerpo.pack)) return resp({ ok: false, error: "Nº de producto no válido" }, 400);
     try { return resp({ ok: true, ...(await leerPack(await token(), cuerpo.pack)) }); }
     catch (e) { return resp({ ok: false, error: e instanceof Error ? e.message : String(e) }, 500); }
   }
@@ -421,7 +421,8 @@ async function peticionUsuario(req: Request): Promise<Response> {
   // Textos adicionales de BC (Jose 24/12/2026): van como comentario debajo de cada producto de la oferta que los tenga.
   // Solo GET a CRM_TEXTOS (página 387 «Líneas texto adicional», publicada por Jose en Production). No guarda nada.
   if (Array.isArray(cuerpo?.textos)) {
-    const nos = [...new Set(cuerpo.textos.filter((x: unknown) => typeof x === "string" && /^[A-Za-z0-9._\-\/]{1,30}$/.test(x as string)))].slice(0, 60) as string[];
+    // Los nº de las nuevas llevan «+» (p. ej. ACT27PP10H+01, Jose 24/12/2026)
+    const nos = [...new Set(cuerpo.textos.filter((x: unknown) => typeof x === "string" && /^[A-Za-z0-9._\-\/+]{1,30}$/.test(x as string)))].slice(0, 60) as string[];
     const emps = empresasConf();
     const e = typeof cuerpo?.empresa === "string" && emps.includes(cuerpo.empresa) ? cuerpo.empresa : emps[0];
     try { return resp({ ok: true, empresa: e, ...(await leerTextos(await token(), e, nos)) }); }
