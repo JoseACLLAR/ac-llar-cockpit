@@ -4215,7 +4215,14 @@
   // («Precio coste Oferta», «Horas M.O.», «% margen»). Precio = material × (1 + % margen) + horas × tarifa;
   // coste = material + horas × coste hora (parámetros de mano de obra).
   const PACK_BC = "AC-000";
-  const campoBC = (o, re) => { if (!o) return null; const k = Object.keys(o).find((x) => re.test(x)); return k ? { k, v: o[k] } : null; };
+  // Campo de la ficha de producto de BC: primero el nombre exacto conocido (Jose 24/12: Precio_oferta = precio coste oferta,
+  // Horas_M_O, Profit_Percent = % margen); si no está, el primer campo NUMÉRICO cuyo nombre encaje.
+  const campoBC = (o, exacto, re) => {
+    if (!o) return null;
+    if (exacto in o) return { k: exacto, v: o[exacto] };
+    const k = Object.keys(o).find((x) => re.test(x) && o[x] !== null && o[x] !== "" && isFinite(Number(o[x])));
+    return k ? { k, v: o[k] } : null;
+  };
   function PackBC({ ctx, empresa }) {
     const { T } = ctx;
     const [r, setR] = useState(null); const [err, setErr] = useState(""); const [ocup, setOcup] = useState(false); const [par, setPar] = useState({});
@@ -4241,7 +4248,7 @@
     let kC = null, kH = null, kM = null;
     const filas = dat && dat.lineas ? dat.lineas.map((ln) => {
       const p = prod[ln.No];
-      const c = campoBC(p, /coste.*oferta|cost.*offer/i), hh = campoBC(p, /horas|hours/i), m = campoBC(p, /margen|margin|profit/i);
+      const c = campoBC(p, "Precio_oferta", /coste.*oferta|cost.*offer/i), hh = campoBC(p, "Horas_M_O", /horas|hours/i), m = campoBC(p, "Profit_Percent", /margen|margin|profit_percent/i);
       if (c) kC = c.k; if (hh) kH = hh.k; if (m) kM = m.k;
       const cant = n(ln.Quantity_per) != null ? n(ln.Quantity_per) : n(ln.Quantity) != null ? n(ln.Quantity) : 1;
       const mat = c ? n(c.v) : null, hs = hh ? n(hh.v) || 0 : 0, pm = m ? n(m.v) : null;
@@ -4253,7 +4260,7 @@
     const suma = (k) => filas.reduce((t, f) => t + (f[k] || 0), 0);
     return h("div", { "data-ventas-pack-bc": "1", style: { border: "1px dashed " + R.borde, borderRadius: "10px", padding: "10px 12px" } },
       h("div", { style: { display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" } },
-        h("b", { style: { color: R.tit } }, "Pack de accesorios " + PACK_BC + " (lectura de prueba)"),
+        h("b", { style: { color: R.tit } }, "Pack de accesorios (lectura de prueba)"),
         h("button", { type: "button", "data-ventas-pack-traer": "1", disabled: ocup, onClick: traer, style: { ...btn(T), padding: "2px 10px", fontSize: "12px" } }, ocup ? "Leyendo BC…" : r ? "Volver a leer" : "Traer de BC"),
         h("span", { style: { fontSize: "11.5px", color: R.suave } }, "Todavía no se añade al borrador: es para comprobar que los datos de BC llegan bien.")),
       err ? h("div", { style: { color: CH.rojo.fg, marginTop: "6px", fontSize: "12.5px" } }, err) : null,
@@ -4269,7 +4276,7 @@
               td(f.mat == null ? "—" : eur2(f.mat)), td(f.hs ? numES(f.hs, 2) : "—"), td(f.pct == null ? "—" : (Math.round(f.pct * 1000) / 10).toLocaleString("es-ES") + " %"),
               td(f.coste == null ? "—" : eur2(f.coste)), td(f.precio == null ? "—" : eur2(f.precio)), td(f.margen == null ? "—" : eur2(f.margen)))),
               h("tr", null, td(""), td(h("b", null, "Total"), "left"), td(""), td(""), td(""), td(""), td(h("b", null, eur2(suma("coste")))), td(h("b", null, eur2(suma("precio")))), td(h("b", null, eur2(suma("margen")))))))))
-          : !(dat && dat.error) ? h("div", { style: { color: R.suave } }, "BC no devuelve líneas de ensamblado para " + PACK_BC + ".") : null,
+          : !(dat && dat.error) ? h("div", { style: { color: R.suave } }, "BC no devuelve líneas del pack de accesorios.") : null,
         h("details", { style: { marginTop: "6px" } }, h("summary", { style: { cursor: "pointer", color: R.suave } }, "Todos los campos que da BC (técnico)"),
           h("pre", { style: { fontSize: "11px", maxHeight: "260px", overflow: "auto", background: R.fondo, padding: "8px", borderRadius: "8px" } }, JSON.stringify(r, null, 1)))) : null);
   }
