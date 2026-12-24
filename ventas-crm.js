@@ -1618,7 +1618,7 @@
         fila(P("Total, IVA incl."), (m) => h("b", null, eurT(m[t].total))),
         fila(P("Neto Liberty"), (m) => eur(m[t].neto), { estilo: () => ({ color: T.inkSoft }) }),
         // Comisión estimada del comercial si vende ese mes al precio del cuadro (A + B, sin mejora ni extra; script 43)
-        ...(ctx.verCom && meses.length && meses[0][t].comision !== undefined ? [fila(P(d.comision_ficha ? "Comisión (como la ficha, si se factura ese mes; sin accesorios ni descuentos)" : "Comisión comercial estimada"), (m) => m[t].comision == null ? "—" : h("span", { style: { color: MARCA.principal, fontWeight: 700 } }, eur(m[t].comision)))] : []),
+        ...(ctx.verCom && meses.length && meses[0][t].comision !== undefined ? [fila(P(d.comision_ficha ? "Comisión" : "Comisión comercial estimada"), (m) => m[t].comision == null ? "—" : h("span", { style: { color: MARCA.principal, fontWeight: 700 } }, eur(m[t].comision)))] : []),
       ];
       if (detalle) res.push(fila(P("Neto − compra original"), (m) => m[t].dif_compra == null ? "—" : eur(m[t].dif_compra), { sub: true, estilo: () => ({ color: T.inkFaint }) }));
       if (onUsarPrecio) res.push(fila(pref ? "Usar " + pref.toLowerCase() : "", (m) => usar(m, t)));
@@ -4517,7 +4517,7 @@
   const ccaaDe = (prov) => PROV_CCAA[norm(prov || "")] || null;
   const IEDMT_SIT = [["normal", "Normal"], ["familia_numerosa", "Familia numerosa (−50 % más en la base)"], ["exento", "Exento"]];
 
-  const VENTAS_VER = "24/12 20:00";   // se sube en cada entrega para saber qué versión tiene abierta el navegador
+  const VENTAS_VER = "24/12 20:10";   // se sube en cada entrega para saber qué versión tiene abierta el navegador
   function ConfOferta({ ctx, o, conf, onClose, onHecho, enLinea, ajTick, promosEl, comEl, prov, aviso }) {
     const { T } = ctx;
     // Jose 24/12/2026: si cambia el vehículo de la oportunidad, manda el nuevo (cabecera con su precio de BC); el resto se mantiene
