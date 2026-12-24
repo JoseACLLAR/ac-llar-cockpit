@@ -4517,6 +4517,7 @@
   const ccaaDe = (prov) => PROV_CCAA[norm(prov || "")] || null;
   const IEDMT_SIT = [["normal", "Normal"], ["familia_numerosa", "Familia numerosa (−50 % más en la base)"], ["exento", "Exento"]];
 
+  const VENTAS_VER = "24/12 18:55";   // se sube en cada entrega para saber qué versión tiene abierta el navegador
   function ConfOferta({ ctx, o, conf, onClose, onHecho, enLinea, ajTick, promosEl, comEl, prov, aviso }) {
     const { T } = ctx;
     // Jose 24/12/2026: si cambia el vehículo de la oportunidad, manda el nuevo (cabecera con su precio de BC); el resto se mantiene
@@ -4719,6 +4720,7 @@
     const cuerpo = (
       h("div", { "data-ventas-conf-oferta": o.id, style: { display: "flex", flexDirection: "column", gap: "14px", paddingBottom: enLinea ? 0 : "16px", fontSize: "13px" } },
         err ? h(Aviso, { T, tipo: "error" }, err) : null,
+        aviso ? h("div", { "data-ventas-conf-aviso": "1", ref: (el) => { if (el && !el._v) { el._v = 1; try { el.scrollIntoView({ block: "center" }); } catch (e) {} } } }, h(Aviso, { T, tipo: "ok" }, aviso)) : null,
         vehCambiado ? h(Aviso, { T }, "Has cambiado de vehículo: el cálculo era del " + conf.vehiculo_bc_no + " y ahora es del " + veh + ". Arriba ya sale el precio de BC del nuevo; los accesorios, la mano de obra y los descuentos se mantienen (revísalos). Pulsa «Guardar el cálculo» para quedártelo.") : null,
         !veh ? h(Aviso, { T }, "Elige antes el vehículo de la oportunidad (pestaña «Elección de vehículo»).")
         : l === null ? h("div", { style: { color: R.suave } }, "Calculando…")
@@ -4858,6 +4860,7 @@
 ));
     // En la pestaña «Determinación del precio» (Jose 24/12/2026) el cálculo va dentro de la pestaña, sin ventana
     if (enLinea) return h("div", { "data-ventas-conf-enlinea": "1", style: { display: "flex", flexDirection: "column", gap: "12px" } }, cuerpo,
+      h("div", { "data-ventas-version": VENTAS_VER, style: { fontSize: "10.5px", color: R.suave, textAlign: "right" } }, "Versión del CRM de ventas: " + VENTAS_VER),
       l && l.aplica ? h("div", { style: { borderTop: "1px solid " + R.borde, paddingTop: "10px" } }, pie) : null);
     return h(PanelLat, { T, titulo: "Cálculo de la oferta", sub: "#" + o.numero + (veh ? " · " + veh : ""), ancho: 2400, alto: "97vh", pie, onClose }, cuerpo);
   }
