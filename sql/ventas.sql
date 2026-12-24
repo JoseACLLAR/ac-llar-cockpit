@@ -7623,3 +7623,56 @@ begin
     'coeficientes', (select jsonb_agg(jsonb_build_object('desde', k.cumplimiento_desde, 'coef', k.coeficiente) order by k.cumplimiento_desde) from public.ventas_comision_coef k));
 end $$;
 revoke execute on function public.ventas_comision_alq_calc(uuid, numeric, text) from public, anon;
+
+-- ---------------------------------------------------------------- 4. Carrusel con la misma comisión que la ficha (tanda 3)
+-- Abierto desde una oportunidad, cada mes del cuadro muestra la comisión que daría la ficha si se factura ese mes al precio
+-- del cuadro: tipo de comprador y exención de la oportunidad, precio objetivo fijado (si lo hay), B × coeficiente, C,
+-- incentivo extraordinario y liquidación especial. Sin accesorios ni descuentos (esos se ven en el cálculo).
+-- Mismos permisos que la comisión de la ficha. El cuadro sin oportunidad (Stock) no cambia.
+create or replace function public.ventas_cuadro_alquiler_op(p_no text, p_op uuid)
+ returns jsonb language plpgsql stable security definer set search_path to 'public'
+as $$
+declare
+  cu jsonb := public.ventas_cuadro_alquiler(p_no); o public.ventas_oportunidad; par jsonb := public.ventas_param();
+  v jsonb; ve boolean; m jsonb; r jsonb; t text; tc text; trans date; obj numeric; real_ jsonb; objc jsonb; abc jsonb;
+  nr numeric; no_ numeric; c numeric; esp numeric; tot numeric; meses jsonb := '[]'::jsonb; mm jsonb;
+begin
+  if not coalesce((cu ->> 'ok')::boolean, false) then return cu; end if;
+  select * into o from public.ventas_oportunidad where id = p_op;
+  if not found then return cu; end if;
+  ve := auth.uid() is not null and public.ventas_comisiones_visibles()
+        and (coalesce((select public.mi_rol()) = 'admin', false) or coalesce(public.ventas_fija_objetivos(), false)
+             or ((lower(o.responsable_email) = public.ventas_email() or public.ventas_es_corresponsable(p_op)) and (select public.mi_rol()) = 'comercial'));
+  v := cu -> 'vehiculo';
+  for m in select value from jsonb_array_elements(cu -> 'meses') loop
+    mm := m;
+    foreach t in array array['particular', 'exento'] loop
+      r := m -> t;
+      if not ve or (r ->> 'precio_sin_iva') is null then
+        mm := jsonb_set(mm, array[t, 'comision'], 'null'::jsonb);
+        continue;
+      end if;
+      tc := case when t = 'particular' then 'particular' else public.ventas_op_tipo_calculo('exento', o.exencion_confirmada) end;
+      -- Fecha de la factura dentro de ese mes: la prevista si cae en él; el mes actual, hoy; si no, el último día del mes
+      trans := case when o.fecha_prevista_factura is not null and date_trunc('month', o.fecha_prevista_factura) = date_trunc('month', (r ->> 'mes')::date)
+                      then o.fecha_prevista_factura
+                    when date_trunc('month', current_date) = date_trunc('month', (r ->> 'mes')::date) then current_date
+                    else coalesce((r ->> 'transmision')::date, ((date_trunc('month', (r ->> 'mes')::date) + interval '1 month')::date - 1)) end;
+      obj := coalesce(o.precio_objetivo, (public.ventas_alq_calculo(v, par, trans, tc) ->> 'precio_sin_iva')::numeric);
+      real_ := public.ventas_alq_calculo(v, par, trans, tc, (r ->> 'precio_sin_iva')::numeric, trans);
+      objc := public.ventas_alq_calculo(v, par, trans, tc, obj, trans);
+      nr := (real_ ->> 'neto')::numeric; no_ := (objc ->> 'neto')::numeric;
+      abc := public.ventas_comision_alq_abc(par, case when tc = 'particular' then 'particular' else 'exento' end, (real_ ->> 'n')::int, nr, no_);
+      c := case when no_ > 0 then (nr - no_) * (par ->> 'comision_mejora')::numeric else 0 end;
+      select e.importe into esp from public.ventas_comision_especial e
+       where e.vehiculo_bc_no = p_no and e.importe is not null and e.desde <= trans and (e.hasta is null or e.hasta >= trans)
+       order by e.desde desc, e.id desc limit 1;
+      tot := round(greatest(0, (abc ->> 'a')::numeric + (abc ->> 'b')::numeric + c) + coalesce(o.incentivo_extra, 0) + coalesce(esp, 0), 2);
+      mm := jsonb_set(mm, array[t, 'comision'], to_jsonb(tot));
+    end loop;
+    meses := meses || jsonb_build_array(mm);
+  end loop;
+  return cu || jsonb_build_object('meses', meses, 'comision_ficha', true, 'tipo_op', public.ventas_op_tipo_calculo(o.tipo_comprador, o.exencion_confirmada));
+end $$;
+revoke execute on function public.ventas_cuadro_alquiler_op(text, uuid) from public, anon;
+grant execute on function public.ventas_cuadro_alquiler_op(text, uuid) to authenticated;

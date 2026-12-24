@@ -1561,14 +1561,18 @@
   // mes actual. Vista Particular / Comprador exento / Comparativa; resumida por defecto y «Ver detalle fiscal».
   // Resaltados: cumplimiento fiscal, mes 24 (objetivo), 25-27, 28-29 (salida prioritaria), 30 (límite) y mes actual.
   // Con onUsarPrecio (abierto desde una oportunidad), cada columna tiene «Usar».
-  function CuadroAlquiler({ ctx, no, tipo, onTipo, onUsarPrecio }) {
+  function CuadroAlquiler({ ctx, no, tipo, onTipo, onUsarPrecio, opId }) {
     const { T } = ctx;
     const [d, setD] = useState(null);
     const [err, setErr] = useState("");
     const [vistaLocal, setVistaLocal] = useState(tipo === "exento" ? "exento" : "particular");
     const [detalle, setDetalle] = useState(() => lsGet("cuadro_detalle", false));
     useEffect(() => lsSet("cuadro_detalle", detalle), [detalle]);
-    useEffect(() => { setD(null); q(sb().rpc("ventas_cuadro_alquiler", { p_no: no })).then(setD).catch((e) => setErr(errTxt(e))); }, [no]);
+    // Script 73 (tanda 3): desde una oportunidad, la comisión de cada mes es la de la ficha (si se factura ese mes)
+    useEffect(() => { setD(null);
+      const sinOp = () => q(sb().rpc("ventas_cuadro_alquiler", { p_no: no }));
+      (opId ? q(sb().rpc("ventas_cuadro_alquiler_op", { p_no: no, p_op: opId })).catch((e) => (/ventas_cuadro_alquiler_op|function|schema cache/i.test(errTxt(e)) ? sinOp() : Promise.reject(e))) : sinOp())
+        .then(setD).catch((e) => setErr(errTxt(e))); }, [no, opId]);
     // El scroll se coloca en el mes actual al abrir y al cambiar de vista
     const scRef = React.useRef(null);
     useEffect(() => { const el = scRef.current; if (!el) return; const sp = el.querySelector("[data-ventas-mes-actual]"), td = sp && sp.closest("td"); if (td) el.scrollLeft = Math.max(0, td.offsetLeft - el.clientWidth / 2); }, [d, vistaLocal, detalle]);
@@ -1614,7 +1618,7 @@
         fila(P("Total, IVA incl."), (m) => h("b", null, eurT(m[t].total))),
         fila(P("Neto Liberty"), (m) => eur(m[t].neto), { estilo: () => ({ color: T.inkSoft }) }),
         // Comisión estimada del comercial si vende ese mes al precio del cuadro (A + B, sin mejora ni extra; script 43)
-        ...(ctx.verCom && meses.length && meses[0][t].comision !== undefined ? [fila(P("Comisión comercial estimada"), (m) => m[t].comision == null ? "—" : h("span", { style: { color: MARCA.principal, fontWeight: 700 } }, eur(m[t].comision)))] : []),
+        ...(ctx.verCom && meses.length && meses[0][t].comision !== undefined ? [fila(P(d.comision_ficha ? "Comisión (como la ficha, si se factura ese mes; sin accesorios ni descuentos)" : "Comisión comercial estimada"), (m) => m[t].comision == null ? "—" : h("span", { style: { color: MARCA.principal, fontWeight: 700 } }, eur(m[t].comision)))] : []),
       ];
       if (detalle) res.push(fila(P("Neto − compra original"), (m) => m[t].dif_compra == null ? "—" : eur(m[t].dif_compra), { sub: true, estilo: () => ({ color: T.inkFaint }) }));
       if (onUsarPrecio) res.push(fila(pref ? "Usar " + pref.toLowerCase() : "", (m) => usar(m, t)));
@@ -2055,7 +2059,7 @@
         fila("Total factura", eurT(fc.importe_con_iva)))));
   }
 
-  function VehiculoDetalle({ ctx, s, onClose, onNueva, onUsarPrecio, tipoComprador, onTipoComprador }) {
+  function VehiculoDetalle({ ctx, s, onClose, onNueva, onUsarPrecio, tipoComprador, onTipoComprador, opId }) {
     const { T, F } = ctx;
     const puede = ctx.rol === "admin" || ctx.gestor;
     const [p, setP] = useState(null);
@@ -2156,7 +2160,7 @@
           h("div", { style: { flex: "1 1 260px" } }, h(Field, { T, label: "Motivo de la baja (no se borra; sale del stock)" }, h(Txt, { T, value: baja, onChange: setBaja, placeholder: "El propietario lo retira, error de alta…" }))),
           h("button", { type: "button", "data-ventas-vm-baja-ok": "1", onClick: darBaja, style: btn(T, "p") }, "Dar de baja"), h("button", { type: "button", onClick: () => setBaja(null), style: btn(T) }, "Cancelar")) : null,
         esAlquiler(x)
-          ? h(CuadroAlquiler, { ctx, no: s.no, tipo: tipoComprador, onTipo: onTipoComprador,
+          ? h(CuadroAlquiler, { ctx, no: s.no, tipo: tipoComprador, onTipo: onTipoComprador, opId,
               onUsarPrecio: onUsarPrecio ? (precio, txt, ex) => { onUsarPrecio(precio, txt, ex); onClose(); } : null })
           : (() => {
             const pl = precioLista({ ...x, rebu: rb });
@@ -4012,7 +4016,7 @@
               } catch (e) { setErr(/ventas_precio_alquiler_usar|function|schema cache/i.test(errTxt(e)) ? "Falta ejecutar el script 73 en Supabase." : errTxt(e)); }
             };
             return h("div", { "data-ventas-precio-previsto": "1" },
-              verVehPrecio && sv ? h(VehiculoDetalle, { ctx, s: sv, onClose: () => setVerVehPrecio(false), tipoComprador: tipoC, onTipoComprador: dis ? null : (v) => so("tipo_comprador")(v === "exento" ? "exento" : ""),
+              verVehPrecio && sv ? h(VehiculoDetalle, { ctx, s: sv, opId: o.id, onClose: () => setVerVehPrecio(false), tipoComprador: tipoC, onTipoComprador: dis ? null : (v) => so("tipo_comprador")(v === "exento" ? "exento" : ""),
                 onUsarPrecio: calcAp && !alq ? null : (precio, txt, ex) => setPrecioPreg({ nv, precio, txt, iedmt: ex ? ex.iedmt : null, mes: ex ? ex.mes : null, detalle: ex ? ex.detalle : null }) }) : null,
               alq ? h("div", { "data-ventas-comprador-op": nv, style: { ...fila, marginTop: 0, marginBottom: "6px" } },
                 h("span", { style: { fontWeight: 700, color: T.ink } }, "Comprador:"),
