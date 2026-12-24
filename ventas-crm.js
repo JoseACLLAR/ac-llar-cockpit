@@ -179,17 +179,19 @@
   }
   // Ventana de alta rápida y actividades (rediseño parte 3, Jose 21/12/2026).
   // No se cierra con un clic fuera (se perdería lo escrito); sí con ✕, Cancelar o Esc.
-  function PanelLat({ T, titulo, sub, onClose, children, ancho }) {
+  function PanelLat({ T, titulo, sub, onClose, children, ancho, alto, pie }) {
     useEffect(() => { const f = (e) => { if (e.key === "Escape") onClose(); }; window.addEventListener("keydown", f); return () => window.removeEventListener("keydown", f); }, []);
     // Jose 21/12/2026: centrado, con la página de detrás desenfocada bajo un velo gris corporativo (ni negro ni blanco)
-    return h("div", { style: { position: "fixed", inset: 0, background: "rgba(55,66,74,.38)", backdropFilter: "blur(7px) saturate(.8)", WebkitBackdropFilter: "blur(7px) saturate(.8)", zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center", padding: "3vh 16px" } },
-      h("div", { role: "dialog", "aria-modal": "true", "aria-label": titulo, "data-ventas-panel-lat": "1", style: { width: "min(" + (ancho || 680) + "px, 100%)", maxHeight: "94vh", background: R.card, borderRadius: "18px", overflow: "hidden", display: "flex", flexDirection: "column", boxShadow: "0 24px 70px rgba(30,30,30,.28)", fontFamily: FMARCA.body, color: R.tx } },
+    return h("div", { style: { position: "fixed", inset: 0, background: "rgba(55,66,74,.38)", backdropFilter: "blur(7px) saturate(.8)", WebkitBackdropFilter: "blur(7px) saturate(.8)", zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center", padding: alto ? "1.5vh 1vw" : "3vh 16px" } },
+      h("div", { role: "dialog", "aria-modal": "true", "aria-label": titulo, "data-ventas-panel-lat": "1", style: { width: "min(" + (ancho || 680) + "px, 100%)", maxHeight: alto || "94vh", background: R.card, borderRadius: "18px", overflow: "hidden", display: "flex", flexDirection: "column", boxShadow: "0 24px 70px rgba(30,30,30,.28)", fontFamily: FMARCA.body, color: R.tx } },
         h("div", { style: { display: "flex", alignItems: "flex-start", gap: "12px", padding: "16px 20px 12px", borderBottom: "1px solid " + R.borde } },
           h("div", { style: { flex: 1, minWidth: 0 } },
             sub ? h("div", { style: { fontSize: "12.5px", color: R.suave, marginBottom: "2px" } }, sub) : null,
             h("div", { style: { fontSize: "19px", fontWeight: 800, color: R.tit } }, titulo)),
           h("button", { type: "button", onClick: onClose, "aria-label": "Cerrar", style: { border: "1px solid " + R.borde, background: R.card, borderRadius: "8px", padding: "4px 10px", cursor: "pointer", fontSize: "14px", color: R.tit } }, "✕")),
-        h("div", { style: { flex: "1 1 auto", minHeight: 0, overflowY: "auto", padding: "16px 20px 0", display: "flex", flexDirection: "column" } }, children)));
+        h("div", { style: { flex: "1 1 auto", minHeight: 0, overflowY: "auto", padding: "16px 20px 0", display: "flex", flexDirection: "column" } }, children),
+        // Pie fijo (botones siempre visibles aunque el contenido tenga scroll; Jose 24/12/2026)
+        pie ? h("div", { style: { flex: "0 0 auto", padding: "10px 20px 12px", borderTop: "1px solid " + R.borde, background: R.card } }, pie) : null));
   }
   // Subtítulo del panel: «#128 · Nombre · Negociación 50 %»
   const subOp = (cat, o, nombre) => { const fa = cat.fase[o.fase_id] || {}; return ["#" + o.numero, nombre && nombre !== "—" ? nombre : null, (fa.nombre || "") + (fa.probabilidad != null && fa.tipo === "abierta" ? " " + Number(fa.probabilidad) + " %" : "")].filter(Boolean).join(" · "); };
@@ -4108,8 +4110,8 @@
         ver("cp") ? h(Field, { T, label: "CP" }, h(Txt, { T, disabled: disF, value: fi.cp, onChange: sf("cp") })) : null,
         h(Field, { T, label: "Cliente anterior" }, h(Sel, { T, vacioTxt: false, value: fi.cliente_anterior, onChange: sf("cliente_anterior"), options: ANTERIOR })),
         h(Field, { T, label: "Prefiere contacto por" }, h(Sel, { T, vacioTxt: false, value: fi.preferencia_contacto, onChange: sf("preferencia_contacto"), options: PREFERENCIA })),
-        // Presupuesto, financiación y entrega de usado: de Datos de la oportunidad a Cliente (Jose 23/12/2026)
-        h(Field, { T, label: "Presupuesto (€)" }, h(Txt, { T, disabled: !editable, type: "number", value: op.presupuesto_cliente, onChange: so("presupuesto_cliente") })),
+        // Financiación y entrega de usado: de Datos de la oportunidad a Cliente (Jose 23/12/2026). El campo «Presupuesto»
+        // se quita (Jose 24/12/2026: ya lo cubre el filtro de presupuesto de Interés); la columna sigue en la tabla.
         h(Field, { T, label: "Financiación" }, h(Sel, { T, disabled: !editable, vacioTxt: false, value: op.financiacion, onChange: so("financiacion"), options: SINO })),
         h(Field, { T, label: "Entrega usado" }, h(Sel, { T, disabled: !editable, vacioTxt: false, value: op.entrega_usado, onChange: so("entrega_usado"), options: SINO })),
         h(Field, { T, label: "Peticiones especiales (lo que pide el cliente)", span: 2 }, h(Txt, { T, disabled: !editable, rows: 3, value: op.peticiones_especiales, onChange: so("peticiones_especiales") }))),
@@ -4223,63 +4225,74 @@
     const k = Object.keys(o).find((x) => re.test(x) && o[x] !== null && o[x] !== "" && isFinite(Number(o[x])));
     return k ? { k, v: o[k] } : null;
   };
-  function PackBC({ ctx, empresa }) {
+  // Línea de accesorio (Jose 24/12/2026): margen SOBRE VENTA. Precio sin IVA = coste ÷ (1 − %) + horas × tarifa (sin margen);
+  // coste = coste + horas × coste hora. Por unidad; se multiplica por la cantidad. El script 67 lo recalcula igual al guardar.
+  const calcAcc = (a, tarifa, cHora) => {
+    const ok = a.mat != null && a.pct != null && a.pct >= 0 && a.pct < 1;
+    const hs = a.hs || 0, cant = a.cant || 1;
+    const coste = a.mat == null ? null : r2((a.mat + hs * cHora) * cant);
+    const precio = ok ? r2((r2(a.mat / (1 - a.pct) + hs * tarifa)) * cant) : null;
+    return { ok, coste, precio, margen: ok ? r2(precio - coste) : null };
+  };
+  // Pack de accesorios: lee de BC la lista de ensamblado del producto ficticio del pack (ventas-bc-sync, app de lectura)
+  // y deja las líneas editables (coste, horas, % margen) para el borrador. Controlado por ConfOferta.
+  function PackBC({ ctx, empresa, lineas, setLineas, tarifa, cHora }) {
     const { T } = ctx;
-    const [r, setR] = useState(null); const [err, setErr] = useState(""); const [ocup, setOcup] = useState(false); const [par, setPar] = useState({});
+    const [err, setErr] = useState(""); const [ocup, setOcup] = useState(false); const [info, setInfo] = useState(null);
+    const n = (x) => (x == null || x === "" || !isFinite(Number(x)) ? null : Number(x));
     async function traer() {
       setErr(""); setOcup(true);
       try {
-        const [res, pr] = await Promise.all([sb().functions.invoke("ventas-bc-sync", { body: { pack: PACK_BC } }),
-          leerSuave(sb().from("ventas_parametro").select("clave,valor").in("clave", ["mo_tarifa_hora", "mo_coste_hora"]))]);
-        setPar(Object.fromEntries((pr || []).map((x) => [x.clave, Number(x.valor)])));
-        if (res.error) throw new Error("La función ventas-bc-sync no contestó bien: hay que desplegar la versión nueva (" + errTxt(res.error) + ").");
+        const res = await sb().functions.invoke("ventas-bc-sync", { body: { pack: PACK_BC } });
+        if (res.error) throw new Error("La función ventas-bc-sync no contestó bien (" + errTxt(res.error) + ").");
         if (!res.data || !res.data.ok) throw new Error((res.data && res.data.error) || "BC no contestó");
-        setR(res.data);
+        const emps = Object.entries(res.data.empresas || {});
+        const [eSel, dat] = emps.find(([e, d]) => e === empresa && d.lineas && d.lineas.length) || emps.find(([, d]) => d.lineas && d.lineas.length) || emps[0] || [];
+        if (!dat) throw new Error("BC no devuelve empresas.");
+        if (dat.error) throw new Error(empCorta(eSel) + ": " + dat.error);
+        if (dat.error_productos) throw new Error("Fichas de producto: " + dat.error_productos);
+        const prod = Object.fromEntries((dat.productos || []).map((p) => [p.No, p]));
+        let kC = null, kH = null, kM = null;
+        const ls = (dat.lineas || []).map((ln) => {
+          const p = prod[ln.No];
+          const c = campoBC(p, "Precio_oferta", /coste.*oferta|cost.*offer/i), hh = campoBC(p, "Horas_M_O", /horas|hours/i), m = campoBC(p, "Profit_Percent", /margen|margin|profit_percent/i);
+          if (c) kC = c.k; if (hh) kH = hh.k; if (m) kM = m.k;
+          const pm = m ? n(m.v) : null;
+          return { no: ln.No || "", desc: ln.Description || (p && p.Description) || "", cant: n(ln.Quantity_per) != null ? n(ln.Quantity_per) : 1,
+            mat: c ? n(c.v) : null, hs: hh ? n(hh.v) || 0 : 0, pct: pm == null ? null : pm > 1 ? pm / 100 : pm };
+        });
+        if (!ls.length) throw new Error("BC no devuelve líneas del pack de accesorios.");
+        setLineas(ls); setInfo({ empresa: eSel, kC, kH, kM });
       } catch (e) { setErr(errTxt(e)); }
       setOcup(false);
     }
-    const emps = r ? Object.entries(r.empresas || {}) : [];
-    const [eSel, dat] = emps.find(([e, d]) => e === empresa && d.lineas && d.lineas.length) || emps.find(([, d]) => d.lineas && d.lineas.length) || emps[0] || [];
-    const prod = dat && dat.productos ? Object.fromEntries(dat.productos.map((p) => [p.No, p])) : {};
-    const tarifa = par.mo_tarifa_hora != null ? par.mo_tarifa_hora : 45, cHora = par.mo_coste_hora != null ? par.mo_coste_hora : 20;
-    const th = (t) => h("th", { style: { textAlign: "right", padding: "5px 6px", fontSize: "11.5px", color: R.suave, borderBottom: "1px solid " + R.borde, whiteSpace: "nowrap" } }, t);
-    const td = (v, al) => h("td", { style: { textAlign: al || "right", padding: "5px 6px", fontVariantNumeric: "tabular-nums" } }, v);
-    const n = (x) => (x == null || x === "" || !isFinite(Number(x)) ? null : Number(x));
-    let kC = null, kH = null, kM = null;
-    const filas = dat && dat.lineas ? dat.lineas.map((ln) => {
-      const p = prod[ln.No];
-      const c = campoBC(p, "Precio_oferta", /coste.*oferta|cost.*offer/i), hh = campoBC(p, "Horas_M_O", /horas|hours/i), m = campoBC(p, "Profit_Percent", /margen|margin|profit_percent/i);
-      if (c) kC = c.k; if (hh) kH = hh.k; if (m) kM = m.k;
-      const cant = n(ln.Quantity_per) != null ? n(ln.Quantity_per) : n(ln.Quantity) != null ? n(ln.Quantity) : 1;
-      const mat = c ? n(c.v) : null, hs = hh ? n(hh.v) || 0 : 0, pm = m ? n(m.v) : null;
-      const pct = pm == null ? null : pm > 1 ? pm / 100 : pm;
-      const coste = mat == null ? null : r2((mat + hs * cHora) * cant);
-      // Margen SOBRE VENTA (Jose 24/12, igual que BC): material = coste ÷ (1 − %); horas a la tarifa, sin margen
-      const precio = mat == null || pct == null || pct >= 1 ? null : r2((mat / (1 - pct) + hs * tarifa) * cant);
-      return { ln, cant, mat, hs, pct, coste, precio, margen: precio != null && coste != null ? r2(precio - coste) : null };
-    }) : [];
-    const suma = (k) => filas.reduce((t, f) => t + (f[k] || 0), 0);
-    return h("div", { "data-ventas-pack-bc": "1", style: { border: "1px dashed " + R.borde, borderRadius: "10px", padding: "10px 12px" } },
+    const cambia = (i, k) => (v) => setLineas(lineas.map((x, j) => (j === i ? { ...x, [k]: v == null || v === "" ? null : k === "pct" ? Number(v) / 100 : Number(v) } : x)));
+    const th = (t, al) => h("th", { style: { textAlign: al || "right", padding: "5px 6px", fontSize: "11.5px", color: R.suave, borderBottom: "1px solid " + R.borde, whiteSpace: "nowrap" } }, t);
+    const td = (v, al) => h("td", { style: { textAlign: al || "right", padding: "3px 6px", fontVariantNumeric: "tabular-nums" } }, v);
+    const ni = { ...inp(T), width: "84px", padding: "2px 6px", fontSize: "12.5px" };
+    const filas = (lineas || []).map((a) => ({ a, c: calcAcc(a, tarifa, cHora) }));
+    const suma = (k) => r2(filas.reduce((t, f) => t + (f.c.ok ? f.c[k] || 0 : 0), 0));
+    const malas = filas.filter((f) => !f.c.ok).length;
+    const pctTxt = (m, pr) => (m == null || !pr ? "—" : (Math.round(m / pr * 1000) / 10).toLocaleString("es-ES") + " %");
+    return h("div", { "data-ventas-pack-bc": "1", style: { border: "1px solid " + R.borde, borderRadius: "10px", padding: "10px 12px" } },
       h("div", { style: { display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" } },
-        h("b", { style: { color: R.tit } }, "Pack de accesorios (lectura de prueba)"),
-        h("button", { type: "button", "data-ventas-pack-traer": "1", disabled: ocup, onClick: traer, style: { ...btn(T), padding: "2px 10px", fontSize: "12px" } }, ocup ? "Leyendo BC…" : r ? "Volver a leer" : "Traer de BC"),
-        h("span", { style: { fontSize: "11.5px", color: R.suave } }, "Todavía no se añade al borrador: es para comprobar que los datos de BC llegan bien.")),
+        h("b", { style: { color: R.tit } }, "Pack de accesorios"),
+        h("button", { type: "button", "data-ventas-pack-traer": "1", disabled: ocup, onClick: traer, style: { ...btn(T), padding: "2px 10px", fontSize: "12px" } }, ocup ? "Leyendo BC…" : lineas && lineas.length ? "Volver a leer de BC" : "Añadir el pack (leer de BC)"),
+        lineas && lineas.length ? h("button", { type: "button", "data-ventas-pack-quitar": "1", onClick: () => setLineas([]), style: { ...btn(T), padding: "2px 10px", fontSize: "12px" } }, "Quitar el pack") : null,
+        h("span", { style: { fontSize: "11.5px", color: R.suave } }, "% margen sobre venta. Horas a " + eur2(tarifa) + "/h al cliente y " + eur2(cHora) + "/h de coste." + (info ? " Leído de " + empCorta(info.empresa) + "." : ""))),
       err ? h("div", { style: { color: CH.rojo.fg, marginTop: "6px", fontSize: "12.5px" } }, err) : null,
-      r ? h("div", { style: { marginTop: "8px", fontSize: "12.5px" } },
-        dat && dat.error ? h("div", { style: { color: CH.rojo.fg } }, empCorta(eSel) + ": " + dat.error) : null,
-        dat && dat.error_productos ? h("div", { style: { color: CH.rojo.fg } }, "Fichas de producto: " + dat.error_productos) : null,
-        filas.length ? h(React.Fragment, null,
-          h("div", { style: { color: R.suave, marginBottom: "4px" } }, empCorta(eSel) + " · " + filas.length + " artículos · campos encontrados: coste «" + (kC || "—") + "», horas «" + (kH || "—") + "», margen «" + (kM || "—") + "» · tarifa " + eur2(tarifa) + "/h, coste " + eur2(cHora) + "/h"),
-          h("div", { style: { overflowX: "auto" } }, h("table", { style: { width: "100%", borderCollapse: "collapse" } },
-            h("thead", null, h("tr", null, th("Nº"), h("th", { style: { textAlign: "left", padding: "5px 6px", fontSize: "11.5px", color: R.suave, borderBottom: "1px solid " + R.borde } }, "Descripción"), th("Cant."), th("Precio coste oferta"), th("Horas"), th("% margen s/ venta"), th("Coste"), th("Precio sin IVA"), th("Margen"), th("%"))),
-            h("tbody", null, ...filas.map((f, i) => h("tr", { key: i },
-              td(f.ln.No || "—", "left"), td(f.ln.Description || (prod[f.ln.No] || {}).Description || "—", "left"), td(numES(f.cant, 2)),
-              td(f.mat == null ? "—" : eur2(f.mat)), td(f.hs ? numES(f.hs, 2) : "—"), td(f.pct == null ? "—" : (Math.round(f.pct * 1000) / 10).toLocaleString("es-ES") + " %"),
-              td(f.coste == null ? "—" : eur2(f.coste)), td(f.precio == null ? "—" : eur2(f.precio)), td(f.margen == null ? "—" : eur2(f.margen)), td(f.margen == null || !f.precio ? "—" : (Math.round(f.margen / f.precio * 1000) / 10).toLocaleString("es-ES") + " %"))),
-              h("tr", null, td(""), td(h("b", null, "Total"), "left"), td(""), td(""), td(""), td(""), td(h("b", null, eur2(suma("coste")))), td(h("b", null, eur2(suma("precio")))), td(h("b", null, eur2(suma("margen")))), td(h("b", null, suma("precio") ? (Math.round(suma("margen") / suma("precio") * 1000) / 10).toLocaleString("es-ES") + " %" : "—")))))))
-          : !(dat && dat.error) ? h("div", { style: { color: R.suave } }, "BC no devuelve líneas del pack de accesorios.") : null,
-        h("details", { style: { marginTop: "6px" } }, h("summary", { style: { cursor: "pointer", color: R.suave } }, "Todos los campos que da BC (técnico)"),
-          h("pre", { style: { fontSize: "11px", maxHeight: "260px", overflow: "auto", background: R.fondo, padding: "8px", borderRadius: "8px" } }, JSON.stringify(r, null, 1)))) : null);
+      !lineas || !lineas.length ? h("div", { style: { color: R.suave, marginTop: "6px", fontSize: "12.5px" } }, "Esta oferta no lleva pack de accesorios.")
+      : h("div", { style: { overflowX: "auto", marginTop: "6px" } }, h("table", { "data-ventas-pack-lineas": "1", style: { width: "100%", borderCollapse: "collapse", fontSize: "12.5px" } },
+          h("thead", null, h("tr", null, th("Nº", "left"), th("Descripción", "left"), th("Cant."), th("Precio coste oferta"), th("Horas"), th("% margen s/ venta"), th("Coste"), th("Precio sin IVA"), th("Margen"), th("%"), th(""))),
+          h("tbody", null, ...filas.map(({ a, c }, i) => h("tr", { key: i, style: { background: c.ok ? "transparent" : CH.rojo.bg } },
+            td(a.no || "—", "left"), td(a.desc || "—", "left"), td(numES(a.cant, 2)),
+            td(h(NumInp, { T, value: a.mat == null ? "" : a.mat, onChange: cambia(i, "mat"), style: ni })),
+            td(h(NumInp, { T, value: a.hs == null ? "" : a.hs, onChange: cambia(i, "hs"), style: { ...ni, width: "60px" } })),
+            td(h(NumInp, { T, value: a.pct == null ? "" : r2(a.pct * 100), onChange: cambia(i, "pct"), style: { ...ni, width: "60px" } })),
+            td(c.coste == null ? "—" : eur2(c.coste)), td(c.precio == null ? "—" : eur2(c.precio)), td(c.margen == null ? "—" : eur2(c.margen)), td(pctTxt(c.margen, c.precio)),
+            td(h("button", { type: "button", title: "Quitar esta línea", onClick: () => setLineas(lineas.filter((_, j) => j !== i)), style: { ...btn(T), padding: "0 7px", fontSize: "12px" } }, "✕")))),
+            h("tr", null, td(""), td(h("b", null, "Total del pack"), "left"), td(""), td(""), td(""), td(""), td(h("b", null, eur2(suma("coste")))), td(h("b", null, eur2(suma("precio")))), td(h("b", null, eur2(suma("margen")))), td(h("b", null, pctTxt(suma("margen"), suma("precio")))), td(""))))),
+      malas ? h("div", { style: { color: CH.rojo.fg, marginTop: "6px", fontSize: "12px" } }, malas + " línea(s) sin coste o con % de margen no válido: complétalas o quítalas (no se pueden guardar así).") : null);
   }
 
   function ConfOferta({ ctx, o, conf, onClose, onHecho }) {
@@ -4293,6 +4306,8 @@
     const [err, setErr] = useState("");
     const [ocup, setOcup] = useState(false);
     const [listo, setListo] = useState(false);
+    const [pack, setPack] = useState([]);                       // líneas del pack de accesorios (script 67)
+    const [mo, setMo] = useState({ tarifa: 45, coste: 20 });    // tarifa y coste hora de Parámetros
     const num = (v) => (v === "" || v == null ? null : Number(String(v).replace(",", ".")));
     async function calcular(pr, hs, c) {
       try {
@@ -4303,6 +4318,18 @@
     // Al abrir: el precio de la oportunidad (o el PVP si no tiene), o el del borrador guardado
     useEffect(() => { (async () => {
       let pr0 = "";
+      try {
+        const pr = await leerSuave(sb().from("ventas_parametro").select("clave,valor").in("clave", ["mo_tarifa_hora", "mo_coste_hora"]));
+        const m = Object.fromEntries((pr || []).map((x) => [x.clave, Number(x.valor)]));
+        setMo({ tarifa: isFinite(m.mo_tarifa_hora) ? m.mo_tarifa_hora : 45, coste: isFinite(m.mo_coste_hora) ? m.mo_coste_hora : 20 });
+      } catch (e) {}
+      if (conf) {
+        try {
+          const acc = await q(sb().from("ventas_oferta_conf_linea").select("bc_no,descripcion,cantidad,coste,horas,detalle,orden").eq("conf_id", conf.id).eq("tipo", "accesorio").order("orden"));
+          setPack((acc || []).map((x) => ({ no: x.bc_no || "", desc: x.descripcion || "", cant: Number(x.cantidad) || 1, mat: x.coste == null ? null : Number(x.coste),
+            hs: Number(x.horas) || 0, pct: x.detalle && x.detalle.pct != null ? Number(x.detalle.pct) : null })));
+        } catch (e) {}
+      }
       if (conf) { try { const ln = await q(sb().from("ventas_oferta_conf_linea").select("precio_con_iva").eq("conf_id", conf.id).eq("tipo", "vehiculo").maybeSingle()); if (ln && ln.precio_con_iva != null) pr0 = String(ln.precio_con_iva); } catch (e) {} }
       const r = await calcular(pr0, horas, ch);
       if (r && r.aplica && r.precio_con_iva != null) setPrecio(String(r.precio_con_iva));
@@ -4312,12 +4339,23 @@
     async function guardar() {
       setErr(""); setOcup(true);
       try {
-        await q(sb().rpc("ventas_oferta_borrador_guardar", { p_op: o.id, p_conf: conf ? conf.id : null, p_vehiculo: l.vehiculo, p_precio_con_iva: num(precio), p_horas: num(horas), p_coste_hora: num(ch), p_notas: notas }));
+        if (packMal) throw new Error("Hay líneas del pack sin coste o con % de margen no válido: complétalas o quítalas.");
+        const g = await q(sb().rpc("ventas_oferta_borrador_guardar", { p_op: o.id, p_conf: conf ? conf.id : null, p_vehiculo: l.vehiculo, p_precio_con_iva: num(precio), p_horas: num(horas), p_coste_hora: num(ch), p_notas: notas }));
+        const idConf = (g && g.id) || (conf && conf.id);
+        try {
+          await q(sb().rpc("ventas_oferta_borrador_accesorios", { p_conf: idConf, p_lineas: pack.map((a) => ({ bc_no: a.no, descripcion: a.desc, cantidad: a.cant || 1, coste: a.mat, horas: a.hs || 0, pct: a.pct, tarifa_hora: mo.tarifa, coste_hora: mo.coste })) }));
+        } catch (e2) {
+          onHecho();
+          throw new Error(/ventas_oferta_borrador_accesorios|function|schema cache/i.test(errTxt(e2)) ? "El vehículo se guardó, pero el pack no: falta ejecutar el script 67 en Supabase." : "El vehículo se guardó, pero el pack no: " + errTxt(e2));
+        }
         onHecho(); onClose();
       } catch (e) { setErr(errTxt(e)); }
       setOcup(false);
     }
     const pct = (v) => (v == null ? "—" : (Math.round(Number(v) * 1000) / 10).toLocaleString("es-ES") + " %");
+    const accC = pack.map((a) => calcAcc(a, mo.tarifa, mo.coste));
+    const packMal = accC.some((c) => !c.ok);
+    const acc = { coste: r2(accC.reduce((t, c) => t + (c.ok ? c.coste : 0), 0)), sin: r2(accC.reduce((t, c) => t + (c.ok ? c.precio : 0), 0)), margen: r2(accC.reduce((t, c) => t + (c.ok ? c.margen : 0), 0)) };
     const fijo = !!(l && l.precio_fijado);
     const dto = l && l.pvp_con_iva != null && num(precio) != null ? r2(Number(l.pvp_con_iva) - num(precio)) : null;
     const th = (t, al) => h("th", { style: { textAlign: al || "right", padding: "6px 6px", fontSize: "11.5px", fontWeight: 700, color: R.suave, borderBottom: "1px solid " + R.borde, whiteSpace: "nowrap" } }, t);
@@ -4325,7 +4363,12 @@
     const fila = (t, v, o2) => h("div", { style: { display: "flex", justifyContent: "space-between", gap: "12px", padding: "2px 0", fontWeight: o2 && o2.b ? 800 : 400, color: o2 && o2.b ? R.tit : R.tx, borderTop: o2 && o2.linea ? "1px solid " + R.borde : "none", marginTop: o2 && o2.linea ? "3px" : 0, paddingTop: o2 && o2.linea ? "5px" : "2px" } },
       h("span", null, t), h("span", { style: { fontVariantNumeric: "tabular-nums" } }, v));
     const inpP = { ...inp(T), width: "120px", padding: "3px 8px" };
-    return h(PanelLat, { T, titulo: conf ? "Borrador de oferta" : "Confeccionar oferta", sub: "#" + o.numero + (veh ? " · " + veh : ""), ancho: 1560, onClose },
+    const pie = h("div", { style: { display: "flex", gap: "8px", justifyContent: "flex-end", alignItems: "center", flexWrap: "wrap" } },
+      h("span", { style: { fontSize: "11.5px", color: R.suave, marginRight: "auto" } }, "Se guarda en el CRM como borrador (vehículo y pack) y graba precio y horas en la oportunidad. Todavía no se envía a BC."),
+      h("button", { type: "button", onClick: onClose, style: btn(T) }, "Cancelar"),
+      l && l.aplica ? h("button", { type: "button", "data-ventas-conf-guardar": "1", disabled: ocup, onClick: guardar, style: { ...btn(T, "p"), opacity: ocup ? 0.6 : 1 } }, ocup ? "Guardando…" : "Guardar borrador") : null);
+    // Ventana casi a pantalla completa y pie fijo con «Guardar» (Jose 24/12/2026)
+    return h(PanelLat, { T, titulo: conf ? "Borrador de oferta" : "Confeccionar oferta", sub: "#" + o.numero + (veh ? " · " + veh : ""), ancho: 2400, alto: "97vh", pie, onClose },
       h("div", { "data-ventas-conf-oferta": o.id, style: { display: "flex", flexDirection: "column", gap: "14px", paddingBottom: "16px", fontSize: "13px" } },
         err ? h(Aviso, { T, tipo: "error" }, err) : null,
         !veh ? h(Aviso, { T }, "Elige antes el vehículo de la oportunidad (pestaña Interés).")
@@ -4343,8 +4386,7 @@
                 td(Number(l.horas) ? numES(l.horas, 2) + " h · " + eur2(l.mo_coste) : "—"), td(eur2(l.coste_soportado), true),
                 td(eur2(l.pvp_con_iva)), td(Number(l.descuento_con_iva) ? eur2(l.descuento_con_iva) : "—"), td(eur2(l.precio_con_iva), true), td(eur2(l.precio_sin_iva)),
                 td(h("span", { style: { color: Number(l.margen) < 0 ? CH.rojo.fg : R.tit } }, eur2(l.margen)), true), td(pct(l.margen_pct)))))),
-          h(PackBC, { ctx, empresa: l.empresa }),
-          h("div", { style: { fontSize: "11.5px", color: R.suave } }, "Los accesorios y los textos adicionales en el borrador llegan en la parte 2; el IEDMT, en la parte 3."),
+          h(PackBC, { ctx, empresa: l.empresa, lineas: pack, setLineas: setPack, tarifa: mo.tarifa, cHora: mo.coste }),
           h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: "16px" } },
             // Lo que se puede cambiar
             h("div", { style: { display: "flex", flexDirection: "column", gap: "8px" } },
@@ -4383,12 +4425,20 @@
               fila(l.rebu ? "IVA del margen (REBU)" : "IVA", eur2(l.iva_importe)),
               fila("Precio sin IVA", eur2(l.precio_sin_iva)),
               h("div", { style: { height: "8px" } }),
-              fila("Margen (calculado)", eurT(l.margen), { b: true, linea: true }),
-              fila("% sobre el precio sin IVA", pct(l.margen_pct))))),
-        h("div", { style: { display: "flex", gap: "8px", justifyContent: "flex-end", alignItems: "center", flexWrap: "wrap", borderTop: "1px solid " + R.borde, paddingTop: "12px" } },
-          h("span", { style: { fontSize: "11.5px", color: R.suave, marginRight: "auto" } }, "Se guarda en el CRM como borrador y graba precio y horas en la oportunidad. Todavía no se envía a BC."),
-          h("button", { type: "button", onClick: onClose, style: btn(T) }, "Cancelar"),
-          l && l.aplica ? h("button", { type: "button", "data-ventas-conf-guardar": "1", disabled: ocup, onClick: guardar, style: { ...btn(T, "p"), opacity: ocup ? 0.6 : 1 } }, ocup ? "Guardando…" : "Guardar borrador") : null)));
+              fila(pack.length ? "Margen del vehículo" : "Margen (calculado)", eurT(l.margen), { b: true, linea: true }),
+              fila("% sobre el precio sin IVA", pct(l.margen_pct)),
+              pack.length ? h(React.Fragment, null,
+                h("div", { style: { height: "8px" } }),
+                fila("Pack de accesorios, sin IVA", eur2(acc.sin)),
+                fila("Coste del pack (material + horas)", eur2(acc.coste)),
+                fila("Margen del pack", eur2(acc.margen)),
+                h("div", { style: { height: "8px" } }),
+                fila("Total oferta sin IVA", eur2(r2(Number(l.precio_sin_iva) + acc.sin)), { b: true, linea: true }),
+                fila("IVA (" + (l.rebu ? "REBU del vehículo + 21 % del pack" : "21 %") + ")", eur2(r2(Number(l.iva_importe) + acc.sin * 0.21))),
+                fila("= Total oferta IVA incl.", eurT(r2(Number(l.precio_con_iva) + r2(acc.sin * 1.21))), { b: true }),
+                fila("Margen total", eurT(r2(Number(l.margen) + acc.margen)), { b: true, linea: true }),
+                fila("% sobre el total sin IVA", pct(Number(l.precio_sin_iva) + acc.sin > 0 ? (Number(l.margen) + acc.margen) / (Number(l.precio_sin_iva) + acc.sin) : null))) : null))),
+));
   }
 
   function BloqueOfertas({ ctx, o, ofs, onHecho }) {
