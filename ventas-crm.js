@@ -4486,7 +4486,9 @@
 
   function ConfOferta({ ctx, o, conf, onClose, onHecho, enLinea, ajTick, promosEl, comEl }) {
     const { T } = ctx;
-    const veh = (conf && conf.vehiculo_bc_no) || o.vehiculo_bc_no || o.precio_vehiculo_bc_no || null;
+    // Jose 24/12/2026: si cambia el vehículo de la oportunidad, manda el nuevo (cabecera con su precio de BC); el resto se mantiene
+    const veh = o.vehiculo_bc_no || (conf && conf.vehiculo_bc_no) || o.precio_vehiculo_bc_no || null;
+    const vehCambiado = !!(conf && conf.vehiculo_bc_no && veh && conf.vehiculo_bc_no !== veh);
     const [precio, setPrecio] = useState("");
     // Jose 24/12/2026: la mano de obra del vehículo va como línea MOTALLER en accesorios; el vehículo ya no lleva horas
     const [horas, setHoras] = useState("0");
@@ -4638,10 +4640,11 @@
     const accCon = r2(accC.reduce((t, c) => t + (c.ok ? c.con || 0 : 0), 0));
     const baseCon = l && l.aplica ? r2(Number(l.precio_con_iva) + moV.con + accCon) : 0;
     // Script 74 (Jose 24/12/2026): primero los descuentos del proveedor (parte del cliente de cada promoción del fabricante),
-    // después los del cliente (% sobre el total antes de descuentos y luego €)
+    // después los del cliente (% sobre el total ya restada la promoción y luego €)
     const promCli = (l && l.aplica ? l.promociones || [] : []).filter((p) => Number(p.cliente) > 0).map((p) => ({ ...p, con: r2(Number(p.cliente) * 1.21), sin: r2(Number(p.cliente)) }));
     const pCon = r2(promCli.reduce((t, p) => t + p.con, 0)), pSin = r2(promCli.reduce((t, p) => t + p.sin, 0));
-    const dPct = num(dtoP) != null ? r2(baseCon * num(dtoP) / 100) : 0, dEur = num(dtoE) || 0;
+    // Jose 24/12/2026: el % se aplica después de restar la promoción
+    const dPct = num(dtoP) != null ? r2((baseCon - pCon) * num(dtoP) / 100) : 0, dEur = num(dtoE) || 0;
     const dCon = r2(dPct + dEur), dSin = r2(dCon / 1.21);
     const dtoMal = num(dtoP) != null && (num(dtoP) < 0 || num(dtoP) >= 100) || dEur < 0 || dCon + pCon > baseCon;
     const totCon = r2(baseCon - pCon - dCon);
@@ -4656,7 +4659,7 @@
       h("span", null, t), h("span", { style: { fontVariantNumeric: "tabular-nums" } }, v));
     const inpP = { ...inp(T), width: "120px", padding: "3px 8px" };
     const pie = h("div", { style: { display: "flex", gap: "8px", justifyContent: "flex-end", alignItems: "center", flexWrap: "wrap" } },
-      h("span", { style: { fontSize: "11.5px", color: okG ? CH.verde.fg : R.suave, marginRight: "auto" } }, okG || "Es el cálculo único de la oportunidad: se guarda en el CRM y graba precio y horas en la oportunidad. Todavía no se envía a BC."),
+      h("span", { style: { fontSize: "11.5px", color: okG ? CH.verde.fg : R.suave, marginRight: "auto" } }, okG || "«Guardar el cálculo» guarda este cálculo de trabajo (uno por oportunidad) y pone su total como precio de la oportunidad. «Pasar a oferta» hace una copia fija en la pestaña Ofertas, donde se van acumulando hasta que se acepta una. Nada se envía a BC."),
       enLinea ? null : h("button", { type: "button", onClick: onClose, style: btn(T) }, "Cancelar"),
       l && l.aplica && !fijo ? h("button", { type: "button", "data-ventas-conf-guardar": "1", disabled: ocup || dtoMal, onClick: guardar, style: { ...btn(T, "p"), opacity: ocup || dtoMal ? 0.6 : 1 } }, ocup ? "Guardando…" : "Guardar el cálculo") : null,
       // Jose 24/12/2026: aquí se hace la foto fija que pasa a Ofertas (se guarda antes el cálculo)
@@ -4665,6 +4668,7 @@
     const cuerpo = (
       h("div", { "data-ventas-conf-oferta": o.id, style: { display: "flex", flexDirection: "column", gap: "14px", paddingBottom: enLinea ? 0 : "16px", fontSize: "13px" } },
         err ? h(Aviso, { T, tipo: "error" }, err) : null,
+        vehCambiado ? h(Aviso, { T }, "Has cambiado de vehículo: el cálculo era del " + conf.vehiculo_bc_no + " y ahora es del " + veh + ". Arriba ya sale el precio de BC del nuevo; los accesorios, la mano de obra y los descuentos se mantienen (revísalos). Pulsa «Guardar el cálculo» para quedártelo.") : null,
         !veh ? h(Aviso, { T }, "Elige antes el vehículo de la oportunidad (pestaña «Elección de vehículo»).")
         : l === null ? h("div", { style: { color: R.suave } }, "Calculando…")
         : l === false ? null
@@ -4714,7 +4718,7 @@
                 "Parte para el cliente, que se aplica sola en el precio: " + promCli.map((p) => p.nombre + " " + eurT(p.sin) + " + IVA = " + eurT(p.con)).join(" · ") + ".") : null,
               h("div", { style: { fontWeight: 700, color: R.tit, marginTop: "6px" } }, "2. Al cliente, sobre el precio de venta"),
               h("div", { style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" } },
-                h(NumInp, { T, "data-ventas-conf-dto-pct": "1", disabled: fijo, value: dtoP, onChange: setDtoP, placeholder: "0", style: { ...inpP, width: "70px" } }), "% sobre el total antes de descuentos",
+                h(NumInp, { T, "data-ventas-conf-dto-pct": "1", disabled: fijo, value: dtoP, onChange: setDtoP, placeholder: "0", style: { ...inpP, width: "70px" } }), (pCon ? "% sobre el total ya restada la promoción" : "% sobre el total antes de descuentos"),
                 dPct ? h("span", { style: { color: R.suave } }, "(" + eur2(dPct) + ")") : null),
               h("div", { style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" } },
                 h(NumInp, { T, "data-ventas-conf-dto": "1", disabled: fijo, value: dtoE, onChange: setDtoE, placeholder: "0", style: inpP }), "€, IVA incl. (se resta después del %)"),
@@ -4799,7 +4803,7 @@
     if (c === undefined) return h("div", { style: { color: T.inkFaint, fontSize: "12.5px" } }, "Cargando el cálculo…");
     if (c === false) return h(Aviso, { T }, "Falta ejecutar el script 62 en Supabase.");
     // Jose 24/12/2026: el cálculo se compone dentro de la pestaña (la key lo rehace al guardar el primero)
-    if (enLinea) return h(ConfOferta, { key: c ? c.id : "nuevo", ctx, o, conf: c, enLinea: true, ajTick, promosEl, comEl, onClose: () => {}, onHecho: () => { cargar(); if (onHecho) onHecho(); } });
+    if (enLinea) return h(ConfOferta, { key: (c ? c.id : "nuevo") + "|" + (o.vehiculo_bc_no || ""), ctx, o, conf: c, enLinea: true, ajTick, promosEl, comEl, onClose: () => {}, onHecho: () => { cargar(); if (onHecho) onHecho(); } });
     return h("div", { "data-ventas-calculo-op": o.id, style: { border: "1px solid " + T.border, borderRadius: "10px", padding: "10px 12px", marginTop: "6px", display: "flex", gap: "12px", alignItems: "center", flexWrap: "wrap", fontSize: "13px" } },
       abrir ? h(ConfOferta, { ctx, o, conf: c, onClose: () => setAbrir(false), onHecho: () => { cargar(); if (onHecho) onHecho(); } }) : null,
       h("b", { style: { color: T.ink } }, "Cálculo de la oferta"),

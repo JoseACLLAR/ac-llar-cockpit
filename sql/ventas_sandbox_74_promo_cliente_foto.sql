@@ -5,8 +5,10 @@
 -- DETERMINACIÓN DEL PRECIO, REVISIÓN DE JOSE (24/12/2026 16:51):
 --  · La parte de cada promoción del fabricante que se repercute al cliente (p. ej. 90 %) se aplica sola en el cálculo, como
 --    línea de descuento propia «Promoción X (parte del cliente)», y se ve cómo baja el precio final y el margen (y la comisión).
---    Orden: primero los descuentos del proveedor (promociones), después los del cliente (% sobre el total antes de
---    descuentos y luego €). Ya no hay que meter a mano la parte del cliente en el descuento.
+--    Orden: primero los descuentos del proveedor (promociones), después los del cliente (% sobre el total ya restada la
+--    promoción, y luego €). Ya no hay que meter a mano la parte del cliente en el descuento.
+--  · Al cambiar de vehículo el cálculo NO empieza de cero: al guardar cambia la línea del vehículo (precio de BC del nuevo)
+--    y se mantienen accesorios, mano de obra y descuentos (ventas_precio_calculo_guardar ya lo hace así, script 72).
 --  · «Pasar a oferta»: foto fija del cálculo guardado. Crea la oferta (pestaña Ofertas, estado «presentada») y una copia
 --    del cálculo con todas sus líneas (estado «enviada»), que ya no cambia. El cálculo sigue abierto para otra oferta.
 -- Solo funciones propias del CRM de ventas (una nueva versión y una nueva). Nada del compañero. Se puede repetir.
@@ -37,15 +39,15 @@ begin
             -round(x.importe_cliente * (1 + iva_t), 2), -round(x.importe_cliente, 2), -round(x.importe_cliente, 2),
             jsonb_build_object('promocion', x.promocion_id, 'repercusion', x.repercusion, 'iva', iva_t));
   end loop;
-  -- 2º descuentos al cliente: el % sobre el total antes de descuentos y después los €
-  d_pct := round(base * coalesce(p_dto_pct, 0), 2);
+  -- 2º descuentos al cliente (Jose 24/12/2026): el % sobre el total ya restada la promoción y después los €
+  d_pct := round((base - promo) * coalesce(p_dto_pct, 0), 2);
   dto := d_pct + coalesce(p_dto_eur, 0);
   if dto + promo > base then raise exception 'Los descuentos (%) son mayores que el total (%)', dto + promo, base; end if;
   if dto > 0 then
     insert into public.ventas_oferta_conf_linea (conf_id, orden, tipo, bc_no, descripcion, cantidad, coste, coste_soportado,
                                                  precio_con_iva, precio_sin_iva, margen, detalle)
     values (p_conf, 900, 'descuento', null, 'Descuento al cliente', 1, 0, 0, -dto, -round(dto / (1 + iva_t), 2), -round(dto / (1 + iva_t), 2),
-            jsonb_build_object('eur', p_dto_eur, 'pct', p_dto_pct, 'base_con_iva', base, 'dto_pct_eur', d_pct, 'iva', iva_t));
+            jsonb_build_object('eur', p_dto_eur, 'pct', p_dto_pct, 'base_con_iva', base, 'base_pct', base - promo, 'dto_pct_eur', d_pct, 'iva', iva_t));
   end if;
   update public.ventas_oferta_conf o set
     total_con_iva = (select sum(l.precio_con_iva * l.cantidad) from public.ventas_oferta_conf_linea l where l.conf_id = o.id and l.tipo <> 'texto'),
