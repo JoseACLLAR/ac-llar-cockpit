@@ -4867,30 +4867,42 @@
   }
 
   // Documento para el cliente (imprimir o guardar en PDF desde la ventana de impresión del navegador)
-  function imprimirOferta({ o, of, conf, ls }) {
+  // Cabecera del vehículo de la oferta (Jose 24/12/2026): los datos que tiene el CRM
+  const VEH_CAMPOS = [["marca", "Marca"], ["modelo", "Modelo"], ["carroceria", "Tipo"], ["distribucion", "Distribución"], ["chasis", "Chasis y motor"],
+    ["motor", "Motor"], ["bastidor", "Bastidor"], ["matricula", "Matrícula"], ["fecha_matriculacion", "1.ª matriculación"], ["kilometros", "Kilómetros"]];
+  const vehCampos = (v) => VEH_CAMPOS.map(([k, t]) => [t, v && v[k] != null && String(v[k]).trim() !== ""
+    ? (k === "kilometros" ? numES(v[k], 0) + " km" : k === "fecha_matriculacion" ? fFecha(v[k]) : String(v[k])) : null]).filter((x) => x[1] && !(x[0] === "Kilómetros" && x[1] === "0 km"));
+  const nomComercial = (ctx, e) => { const p = (ctx.personas || []).find((x) => x.email === e); return p && p.nombre ? p.nombre : ""; };
+
+  function imprimirOferta({ ctx, o, of, conf, ls, num, veh: vd, separado }) {
     const w = window.open("", "_blank");
     if (!w) { window.alert("El navegador ha bloqueado la ventana nueva: permite las ventanas emergentes para el cockpit y vuelve a pulsar."); return; }
     const fi = o._ficha || {}, bc = o._bc || {};
     const veh = (ls || []).find((x) => x.tipo === "vehiculo"); const rebu = !!(veh && veh.detalle && veh.detalle.rebu);
-    const filas = lineasCliente(ls).map((x) => x.tipo === "descuento"
-      ? "<tr class='dto'><td colspan='2'>" + escH(x.desc) + "</td><td class='n'>" + escH(eur2(x.con)) + "</td></tr>"
-      : "<tr><td>" + escH(x.desc) + (x.textos && x.textos.length ? "<div class='tx'>" + x.textos.map(escH).join("<br>") + "</div>" : "") + "</td><td class='n'>" + escH(numES(x.cant, Number.isInteger(x.cant) ? 0 : 2)) + "</td><td class='n'>" + escH(x.regalo ? "Regalo" : eur2(x.con)) + "</td></tr>").join("");
+    const lc = lineasCliente(ls), prods = lc.filter((x) => x.tipo !== "descuento"), dtos = lc.filter((x) => x.tipo === "descuento");
+    const totOf = r2(prods.reduce((t, x) => t + (x.regalo ? 0 : Number(x.con) || 0), 0));
+    const filas = prods.map((x) => "<tr><td>" + escH(x.desc) + (x.textos && x.textos.length ? "<div class='tx'>" + x.textos.map(escH).join("<br>") + "</div>" : "") + "</td><td class='n'>" + escH(numES(x.cant, Number.isInteger(x.cant) ? 0 : 2)) + "</td><td class='n'>" + escH(x.regalo ? "Regalo" : separado ? eur2(x.con) : "") + "</td></tr>").join("")
+      + "<tr class='to'><td colspan='2'>Total oferta</td><td class='n'>" + escH(eur2(totOf)) + "</td></tr>"
+      + dtos.map((x) => "<tr class='dto'><td colspan='2'>" + escH(x.desc) + "</td><td class='n'>" + escH(eur2(x.con)) + "</td></tr>").join("");
+    const vc = vehCampos(vd); const com = nomComercial(ctx, o.responsable_email);
     const tot = Number(conf.total_con_iva), sin = Number(conf.total_sin_iva);
     const cli = [nombreCli(fi, bc), bc.nif || fi.nif, fi.localidad, telCli(fi, bc), mailCli(fi, bc)].filter(Boolean);
-    const html = "<!DOCTYPE html><html lang='es'><head><meta charset='utf-8'><title>" + escH("Oferta " + (o.numero ? "CRM-" + o.numero : "") + " · " + (cli[0] || "")) + "</title><style>"
+    const html = "<!DOCTYPE html><html lang='es'><head><meta charset='utf-8'><title>" + escH("Oferta " + num + " · " + (cli[0] || "")) + "</title><style>"
       + "@page{size:A4;margin:16mm 14mm}body{font-family:Arial,Helvetica,sans-serif;color:#1E1E1E;font-size:12.5px;margin:0}"
       + ".bar{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:3px solid #E98300;padding-bottom:10px;margin-bottom:18px}"
       + ".bar img{height:58px}.bar .r{text-align:right;color:#37424A}.bar .r b{font-size:20px;color:#1E1E1E;display:block}"
       + ".cli{background:#F4F5F7;border-radius:8px;padding:10px 14px;margin-bottom:16px;line-height:1.5}.cli b{font-size:14px}"
       + "table{width:100%;border-collapse:collapse}th{text-align:left;font-size:11px;color:#37424A;text-transform:uppercase;border-bottom:1px solid #C9CED4;padding:6px 8px}"
       + "td{padding:7px 8px;border-bottom:1px solid #EEF0F2;vertical-align:top}.n{text-align:right;white-space:nowrap}th.n{text-align:right}"
-      + ".tx{color:#5A646C;font-size:11.5px;margin-top:3px}.dto td{color:#B25E00}"
+      + ".tx{color:#5A646C;font-size:11.5px;margin-top:3px}.dto td{color:#B25E00}.to td{font-weight:bold;border-top:1px solid #37424A}"
+      + ".veh{display:grid;grid-template-columns:repeat(3,1fr);gap:4px 16px;border:1px solid #C9CED4;border-radius:8px;padding:10px 14px;margin-bottom:16px}.veh span{color:#5A646C;font-size:10.5px;display:block;text-transform:uppercase}"
       + ".tot{margin-left:auto;margin-top:12px;width:320px}.tot td{border:0;padding:4px 8px}.tot .g td{font-size:16px;font-weight:bold;border-top:2px solid #1E1E1E;padding-top:8px}"
       + ".nota{margin-top:18px;color:#37424A;font-size:11.5px;line-height:1.5}.pie{margin-top:28px;font-size:10.5px;color:#5A646C;border-top:1px solid #C9CED4;padding-top:8px}"
       + ".acc{position:fixed;top:10px;right:10px}.acc button{background:#E98300;color:#1E1E1E;border:0;border-radius:8px;padding:8px 16px;font-weight:bold;cursor:pointer}@media print{.acc{display:none}}"
       + "</style></head><body><div class='acc'><button id='imp'>Imprimir o guardar en PDF</button></div>"
-      + "<div class='bar'><img src='" + LOGO_ACLLAR + "' alt='AC-LLAR'><div class='r'><b>Oferta</b>" + escH(fFecha(of.fecha)) + (o.numero ? " · Ref. CRM-" + escH(o.numero) : "") + "</div></div>"
+      + "<div class='bar'><img src='" + LOGO_ACLLAR + "' alt='AC-LLAR'><div class='r'><b>Oferta nº " + escH(num) + "</b>" + escH(fFecha(of.fecha)) + (o.numero ? " · Oportunidad nº " + escH(o.numero) : "") + (com ? "<br>Comercial: " + escH(com) : "") + "</div></div>"
       + "<div class='cli'><b>" + escH(cli[0] || "") + "</b><br>" + cli.slice(1).map(escH).join(" · ") + "</div>"
+      + (vc.length ? "<div class='veh'>" + vc.map(([t, v]) => "<div><span>" + escH(t) + "</span>" + escH(v) + "</div>").join("") + "</div>" : "")
       + "<table><thead><tr><th>Descripción</th><th class='n'>Cant.</th><th class='n'>Importe IVA incl.</th></tr></thead><tbody>" + filas + "</tbody></table>"
       + "<table class='tot'>" + (rebu ? "" : "<tr><td>Base imponible</td><td class='n'>" + escH(eur2(sin)) + "</td></tr><tr><td>IVA</td><td class='n'>" + escH(eur2(r2(tot - sin))) + "</td></tr>")
       + "<tr class='g'><td>Total IVA incluido</td><td class='n'>" + escH(eurT(tot)) + "</td></tr></table>"
@@ -4903,11 +4915,17 @@
 
   // Ver una oferta hecha con «Pasar a oferta» (Jose 24/12/2026): tal como la ve el cliente (sin margen, cada descuento
   // por separado), para imprimir o guardar en PDF, y «Volver a la determinación del precio» para hacer otra a partir de ella
-  function VerOfertaCalculo({ ctx, o, of, conf, onClose, onVuelta }) {
+  function VerOfertaCalculo({ ctx, o, of, conf, num, onClose, onVuelta }) {
     const { T } = ctx;
     const [ls, setLs] = useState(null); const [err, setErr] = useState(""); const [ocup, setOcup] = useState(false);
+    const [vd, setVd] = useState(null);
+    const [separado, setSeparado] = useState(() => lsGet("oferta_importes_separados", true));
+    useEffect(() => lsSet("oferta_importes_separados", separado), [separado]);
     useEffect(() => { (async () => {
       try { setLs(await q(sb().from("ventas_oferta_conf_linea").select("*").eq("conf_id", conf.id).order("orden"))); } catch (e) { setErr(errTxt(e)); }
+      const no = conf.vehiculo_bc_no; if (!no) return;
+      const [a, b] = await Promise.all([leerSuave(sb().from("ventas_vehiculo_datos").select("*").eq("no", no).maybeSingle()), leerSuave(sb().from("ventas_producto").select("*").eq("no", no).maybeSingle())]);
+      const m = { ...(b || {}) }; Object.entries(a || {}).forEach(([k, v]) => { if (v != null && String(v).trim() !== "") m[k] = v; }); setVd(m);
     })(); }, [conf.id]);
     const th = (t, al) => h("th", { style: { textAlign: al || "right", padding: "5px 8px", fontSize: "11.5px", color: R.suave, borderBottom: "1px solid " + R.borde, whiteSpace: "nowrap" } }, t);
     const td = (v, al, b, col) => h("td", { style: { textAlign: al || "right", padding: "4px 8px", fontVariantNumeric: "tabular-nums", fontWeight: b ? 800 : 400, whiteSpace: al === "left" ? "normal" : "nowrap", color: col || undefined } }, v);
@@ -4940,17 +4958,25 @@
     }
     const pie = h("div", { style: { display: "flex", gap: "8px", justifyContent: "flex-end", flexWrap: "wrap" } },
       h("button", { type: "button", "data-ventas-oferta-volver": of.id, disabled: ocup || !ls, onClick: volver, style: { ...btn(T), opacity: ocup || !ls ? 0.6 : 1 } }, ocup ? "Cargando…" : "Volver a la determinación del precio"),
-      h("button", { type: "button", "data-ventas-oferta-imprimir": of.id, disabled: !ls, onClick: () => imprimirOferta({ o, of, conf, ls }), style: btn(T, "p") }, "Imprimir o guardar en PDF"));
-    return h(PanelLat, { T, titulo: "Oferta del " + fFecha(of.fecha), sub: [of.vehiculo_bc_no, eurT(of.importe) + " IVA incl.", "estado: " + (of.estado || "—")].filter(Boolean).join(" · "), ancho: 1000, pie, onClose },
+      h("button", { type: "button", "data-ventas-oferta-imprimir": of.id, disabled: !ls, onClick: () => imprimirOferta({ ctx, o, of, conf, ls, num, veh: vd, separado }), style: btn(T, "p") }, "Imprimir o guardar en PDF"));
+    const lc = ls ? lineasCliente(ls) : [], prods = lc.filter((x) => x.tipo !== "descuento"), dtos = lc.filter((x) => x.tipo === "descuento");
+    const totOf = r2(prods.reduce((t, x) => t + (x.regalo ? 0 : Number(x.con) || 0), 0));
+    const vc = vehCampos(vd); const com = nomComercial(ctx, o.responsable_email);
+    return h(PanelLat, { T, titulo: "Oferta nº " + num + " · " + fFecha(of.fecha), sub: ["Oportunidad nº " + o.numero, com ? "comercial " + com : null, of.vehiculo_bc_no, eurT(of.importe) + " IVA incl.", "estado: " + (of.estado || "—")].filter(Boolean).join(" · "), ancho: 1000, pie, onClose },
       h("div", { "data-ventas-ver-oferta": of.id, style: { display: "flex", flexDirection: "column", gap: "10px", fontSize: "13px" } },
         err ? h(Aviso, { T, tipo: "error" }, err) : null,
         h("div", { style: { fontSize: "12px", color: R.suave } }, "Así la ve el cliente. No cambia aunque luego toques el cálculo. Para enviarla por correo, guárdala en PDF y adjúntala."),
+        vc.length ? h("div", { "data-ventas-oferta-veh": "1", style: { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))", gap: "4px 14px", border: "1px solid " + R.borde, borderRadius: "8px", padding: "8px 12px" } },
+          ...vc.map(([t, v]) => h("div", { key: t }, h("div", { style: { fontSize: "10.5px", color: R.suave, textTransform: "uppercase" } }, t), v))) : null,
+        h("label", { style: { display: "flex", gap: "6px", alignItems: "center", fontSize: "12.5px" } },
+          h("input", { type: "checkbox", "data-ventas-oferta-separado": "1", checked: !!separado, onChange: (e) => setSeparado(e.target.checked) }),
+          "Ver por separado el importe de la autocaravana y de cada accesorio (si no, solo sale el «Total oferta»; los descuentos se ven siempre)"),
         !ls ? h("div", { style: { color: R.suave } }, "Cargando…") : h("div", { style: { overflowX: "auto" } }, h("table", { style: { width: "100%", borderCollapse: "collapse" } },
           h("thead", null, h("tr", null, th("Descripción", "left"), th("Cant."), th("Importe IVA incl."))),
-          h("tbody", null, ...lineasCliente(ls).map((x, i) => x.tipo === "descuento"
-            ? h("tr", { key: i }, td(x.desc, "left", false, CH.ambar.fg), td(""), td(eur2(x.con), null, false, CH.ambar.fg))
-            : h("tr", { key: i }, td(h(React.Fragment, null, x.desc, ...(x.textos || []).map((t, k) => h("div", { key: k, style: { fontSize: "12px", color: R.suave } }, t))), "left"),
-                td(numES(x.cant, Number.isInteger(x.cant) ? 0 : 2)), td(x.regalo ? "Regalo" : eur2(x.con)))),
+          h("tbody", null, ...prods.map((x, i) => h("tr", { key: "p" + i }, td(h(React.Fragment, null, x.desc, ...(x.textos || []).map((t, k) => h("div", { key: k, style: { fontSize: "12px", color: R.suave } }, t))), "left"),
+                td(numES(x.cant, Number.isInteger(x.cant) ? 0 : 2)), td(x.regalo ? "Regalo" : separado ? eur2(x.con) : ""))),
+            h("tr", { style: { borderTop: "1px solid " + R.borde } }, td("Total oferta", "left", true), td(""), td(eur2(totOf), null, true)),
+            ...dtos.map((x, i) => h("tr", { key: "d" + i }, td(x.desc, "left", false, CH.ambar.fg), td(""), td(eur2(x.con), null, false, CH.ambar.fg))),
             rebu ? null : h("tr", { style: { borderTop: "1px solid " + R.borde } }, td("Base imponible", "left"), td(""), td(eur2(sin))),
             rebu ? null : h("tr", null, td("IVA", "left"), td(""), td(eur2(r2(tot - sin)))),
             h("tr", { style: { borderTop: "1px solid " + R.borde } }, td("Total IVA incluido", "left", true), td(""), td(eurT(tot), null, true))))),
@@ -4996,6 +5022,9 @@
     const [confs, setConfs] = useState(null);     // null = sin script 62
     const [verConf, setVerConf] = useState(null); // { conf } o { conf: null } para uno nuevo
     const [verOf, setVerOf] = useState(null);     // { of, conf }: oferta hecha con «Pasar a oferta» (Jose 24/12/2026)
+    // Nº de oferta (Jose 24/12/2026): nº de oportunidad - orden de la oferta en la oportunidad (la más antigua, 1)
+    const ordOf = [...(ofs || [])].sort((a, b) => String(a.created_at || a.fecha || "").localeCompare(String(b.created_at || b.fecha || "")));
+    const numOf = (of) => o.numero + "-" + (ordOf.findIndex((x) => x.id === of.id) + 1);
     async function cargarConfs() {
       try { setConfs(await q(sb().from("ventas_oferta_conf").select("*").eq("oportunidad_id", o.id).neq("estado", "anulada").order("updated_at", { ascending: false }))); }
       catch (e) { setConfs(null); }
@@ -5073,7 +5102,7 @@
     return h("div", null,
       verDoc ? h(VerDocBC, { T, ...verDoc, onClose: () => setVerDoc(null) }) : null,
       verConf ? h(ConfOferta, { ctx, o, conf: verConf.conf, onClose: () => setVerConf(null), onHecho: () => { cargarConfs(); onHecho(); } }) : null,
-      verOf ? h(VerOfertaCalculo, { ctx, o, of: verOf.of, conf: verOf.conf, onClose: () => setVerOf(null), onVuelta: () => { setVerOf(null); cargarConfs(); onHecho(); if (irCalculo) irCalculo(); } }) : null,
+      verOf ? h(VerOfertaCalculo, { ctx, o, of: verOf.of, conf: verOf.conf, num: numOf(verOf.of), onClose: () => setVerOf(null), onVuelta: () => { setVerOf(null); cargarConfs(); onHecho(); if (irCalculo) irCalculo(); } }) : null,
       h(Aviso, { T, tipo: "error" }, err),
       // Jose 24/12/2026: en Ofertas no se calcula nada; el cálculo está en «Determinación del precio»
       false && confs != null ? h("div", { "data-ventas-confs": "1", style: { ...caja(T), marginBottom: "12px", padding: "10px 12px" } },
@@ -5121,7 +5150,7 @@
               : h("button", { type: "button", onClick: () => desdeBC(dc), style: { ...btn(T), padding: "1px 8px", fontSize: "12px" } }, "Registrar como oferta")) : null))
           : h("div", { style: { fontSize: "12.5px", color: T.inkFaint } }, "Ninguna oferta ni pedido abierto de este cliente ni de sus autocaravanas.")) : null,
       ofs.length ? ofs.map((of) => h("div", { key: of.id, style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "10px", padding: "9px 0", borderTop: `1px solid ${T.border}`, fontSize: "13px" } },
-        h("div", { style: { width: "90px", color: T.inkSoft } }, fFecha(of.fecha)),
+        h("div", { style: { width: "90px", color: T.inkSoft } }, h("b", { style: { color: T.ink } }, "Nº " + numOf(of)), h("br"), fFecha(of.fecha)),
         h("div", { style: { flex: 1, minWidth: "180px" } }, h("b", null, of.marca + " " + of.modelo), of.vehiculo_bc_no ? " · " + of.vehiculo_bc_no : "", of.estado_vehiculo_id ? " · " + cat.nom(of.estado_vehiculo_id) : "", of.presupuesto_bc ? " · Presup. " + of.presupuesto_bc : "",
           of.condiciones ? h("div", { style: { color: T.inkSoft, fontSize: "12px" } }, of.condiciones) : null),
         h("div", { style: { fontWeight: 700 } }, eurT(of.importe)),
