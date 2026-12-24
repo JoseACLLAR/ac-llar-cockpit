@@ -1685,7 +1685,8 @@
         "Motivo", h("input", { "data-ventas-objetivo-motivo": "1", value: ed.motivo, onChange: (e) => setEd({ ...ed, motivo: e.target.value }), style: { ...inpS, width: "220px" }, placeholder: "Descuento autorizado por…" }),
         h("button", { type: "button", "data-ventas-objetivo-ok": "1", onClick: () => { const n = Number(String(ed.valor).replace(",", ".")); if (!n || !ed.motivo.trim()) return setErr("Indica el objetivo y el motivo."); guardar({ precio_objetivo: Math.round(n / (1 + ivaT) * 100) / 100, precio_objetivo_motivo: ed.motivo.trim() }, setEd); }, style: { ...btn(T, "p"), padding: "1px 10px", fontSize: "12px" } }, "Guardar"),
         h("button", { type: "button", onClick: () => setEd(null), style: { ...btn(T), padding: "1px 10px", fontSize: "12px" } }, "Cancelar")) : null,
-      o.incentivo_extra != null || ctx.fijaObj ? h("div", { style: fila },
+      // Jose 24/12/2026: el incentivo extraordinario sale de la ficha; solo estará en Dirección
+      false ? h("div", { style: fila },
         h("span", { style: { fontWeight: 700, color: T.ink } }, "Incentivo extraordinario:"),
         o.incentivo_extra != null ? h("span", null, eur(o.incentivo_extra) + (o.incentivo_extra_motivo ? " · " + o.incentivo_extra_motivo : "")) : h("span", null, "ninguno"),
         ctx.fijaObj && !ex ? h("button", { type: "button", "data-ventas-extra-cambiar": "1", onClick: () => setEx({ valor: o.incentivo_extra != null ? String(o.incentivo_extra) : "", motivo: o.incentivo_extra_motivo || "" }), style: { ...btn(T), padding: "1px 8px", fontSize: "12px" } }, o.incentivo_extra != null ? "Cambiar" : "Poner") : null) : null,
@@ -1891,7 +1892,8 @@
             linea("A · Comisión base", eur2(x.comision_base)),
             linea("B · Incentivo del mes " + eur2(x.incentivo_temporal) + " × " + pct(x.coeficiente), eur2(x.incentivo_temporal_efectivo)),
             linea("C · Mejora sobre el objetivo", eur2(x.comision_mejora)),
-            Number(x.incentivo_extra) ? linea("Incentivo extraordinario", eur2(x.incentivo_extra)) : null,
+            // Jose 24/12/2026: el incentivo extraordinario no se ve en la ficha (solo Dirección)
+            null,
             Number(x.especial_importe) ? linea("Liquidación especial del vehículo" + (x.especial && x.especial.motivo ? " · " + x.especial.motivo : ""), eur2(x.especial_importe)) : null,
             linea("Comisión total estimada", eurT(x.comision_total), true),
             linea("Neto Liberty después de comisiones", eur2(x.neto_despues_comision)),
