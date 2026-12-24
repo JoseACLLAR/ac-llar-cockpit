@@ -3936,14 +3936,19 @@
                   ? h("button", { type: "button", "data-ventas-puente-fecha": nv, onClick: () => so("fecha_prevista_factura")(String(cu.fin_fiscal).slice(0, 10)), style: { ...btn(T), padding: "1px 8px", fontSize: "12px" } }, "Factura prevista el " + fFecha(cu.fin_fiscal) + " (2 años)") : null) : null,
               // Un solo precio (Jose 22/12/2026): ya no hay «Precio pactado» en la ficha. Desde Compromiso, este precio es el
               // pactado (importe_compromiso, que siguen usando objetivos, ponderado y comisión) y solo Dirección lo corrige.
-              // Nuevos y ocasión (Jose 24/12/2026): el precio previsto se pone SOLO en el cálculo de la oferta (descuento o
-              // «Poner el PVP»), para que nada lo machaque. Alquiler y gestión de venta siguen con «Traer precio».
-              (() => { const pactado = o.importe_compromiso != null; const bloq = dis || (pactado && !ctx.fijaObj) || (calcAp && !pactado);
+              // Nuevos y ocasión (Jose 24/12/2026): precio y descuento al cliente son UN MISMO dato aquí y en el cálculo de la
+              // oferta (el cálculo abre siempre con este precio). Sin «Traer precio», que lo machacaba; alquiler y gestión, igual.
+              (() => { const pactado = o.importe_compromiso != null; const bloq = dis || (pactado && !ctx.fijaObj);
                 return h(Field, { T, label: pactado ? "Precio de venta pactado, IVA incl. (€)" : "Precio de venta previsto, IVA incl. (€)" },
                   h("span", { "data-ventas-precio-ficha": "1" }, h(Txt, { T, disabled: bloq, type: "number", value: pactado ? op.importe_compromiso : op.importe_previsto,
                     onChange: (v) => { so("importe_previsto")(v); so("precio_vehiculo_bc_no")(nv || ""); if (pactado) so("importe_compromiso")(v); } }),
                     pactado ? h("div", { style: { fontSize: "11.5px", color: T.inkFaint, marginTop: "2px" } }, "Fijado al pasar a Compromiso." + (ctx.fijaObj ? " Lo puedes corregir (Dirección)." : " Solo Dirección lo corrige."))
-                    : calcAp ? h("div", { style: { fontSize: "11.5px", color: T.inkFaint, marginTop: "2px" } }, "Sale del «Cálculo de la oferta» (más abajo): ahí se pone el descuento o el PVP.") : null)); })(),
+                    : calcAp && pmR != null ? h("div", { "data-ventas-dto-ficha": nv, style: { ...fila, marginTop: "4px" } },
+                        "PVP " + eurT(pmR) + " · descuento al cliente, IVA incl.:",
+                        h(NumInp, { T, disabled: bloq, value: op.importe_previsto === "" || op.importe_previsto == null ? "" : String(r2(pmR - Number(op.importe_previsto))),
+                          onChange: (v) => { const dd = v === "" || v == null ? 0 : Number(String(v).replace(",", ".")); so("importe_previsto")(String(r2(pmR - (isFinite(dd) ? dd : 0)))); so("precio_vehiculo_bc_no")(nv || ""); },
+                          style: { ...inp(T), width: "110px", padding: "2px 6px" } }),
+                        h("span", { style: { color: T.inkFaint } }, "(es el mismo dato que en el «Cálculo de la oferta»)")) : null)); })(),
               pq
                 // Jose 15/12/2026: el botón trae el precio y PREGUNTA antes de ponerlo, diciendo de qué mes es
                 ? h("div", { "data-ventas-precio-preg": nv, style: { ...fila, background: T.bgAlt, borderRadius: "8px", padding: "4px 8px" } },
@@ -4404,7 +4409,7 @@
             rep: !(Number(x.horas) > 0 && x.detalle && Number(x.detalle.tarifa_hora) === 0), tar: x.detalle && Number(x.detalle.tarifa_hora) > 0 ? Number(x.detalle.tarifa_hora) : null })));
         } catch (e) {}
       }
-      if (conf) { try { const ln = await q(sb().from("ventas_oferta_conf_linea").select("precio_con_iva").eq("conf_id", conf.id).eq("tipo", "vehiculo").maybeSingle()); if (ln && ln.precio_con_iva != null) pr0 = String(ln.precio_con_iva); } catch (e) {} }
+      // El precio es el de la oportunidad («Vehículo y precio»): mismo dato en los dos sitios (Jose 24/12/2026)
       if (conf) { try { const lm = await leerSuave(sb().from("ventas_oferta_conf_linea").select("detalle").eq("conf_id", conf.id).eq("tipo", "mano_obra"));
         const dm = lm && lm[0] && lm[0].detalle; if (dm) { setCobraMo(dm.se_cobra !== false); if (dm.tarifa_hora != null) setTarMo(String(dm.tarifa_hora)); } } catch (e) {} }
       const r = await calcular(pr0, horas, ch);
