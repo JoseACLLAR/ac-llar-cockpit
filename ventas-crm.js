@@ -4136,6 +4136,8 @@
               o.importe_senal != null || (fa.compromiso && o.fecha_compromiso) ? h(Field, { T, label: "Fecha señal" }, h("div", { "data-ventas-senal-ro": "1", style: { ...inp(T), background: T.bgAlt } }, fFecha(o.fecha_compromiso))) : null,
               o.importe_senal != null ? h(Field, { T, label: "Importe señal" }, h("div", { style: { ...inp(T), background: T.bgAlt, textAlign: "right" } }, eur2(o.importe_senal))) : null))
             : h("div", { style: { fontSize: "12.5px", color: T.inkFaint } }, "Sin compromiso todavía. La señal se registra al pasar a Compromiso desde una actividad."),
+          // Script 82: recibos de la señal y de las entregas a cuenta
+          hayCompromiso || fa.compromiso || fa.tipo === "ganada" ? h(RecibosOp, { ctx, o, ofs: d.ofs, fi: d.ficha, bc: d.bc, puede: !dis, enCompromiso: fa.clave === "compromiso" }) : null,
           // Jose 23/12/2026: fecha prevista editable hasta que se emita la factura; después, factura y fecha sin editar
           !o.factura_bc_no ? h(Field, { T, label: "Fecha prevista factura" }, h(Txt, { T, disabled: dis, type: "date", value: op.fecha_prevista_factura, onChange: so("fecha_prevista_factura") })) : null,
           h("div", null, h(Lbl, { T }, "Factura de venta (BC)"),
@@ -4528,7 +4530,7 @@
   const ccaaDe = (prov) => PROV_CCAA[norm(prov || "")] || null;
   const IEDMT_SIT = [["normal", "Normal"], ["familia_numerosa", "Familia numerosa (−50 % más en la base)"], ["exento", "Exento"]];
 
-  const VENTAS_VER = "25/12 02:00";   // se sube en cada entrega para saber qué versión tiene abierta el navegador
+  const VENTAS_VER = "25/12 03:00";   // se sube en cada entrega para saber qué versión tiene abierta el navegador
   function ConfOferta({ ctx, o, conf, onClose, onHecho, enLinea, ajTick, promosEl, comEl, prov, aviso }) {
     const { T } = ctx;
     // Jose 24/12/2026: si cambia el vehículo de la oportunidad, manda el nuevo (cabecera con su precio de BC); el resto se mantiene
@@ -5084,6 +5086,167 @@
       + "<div class='pie'>" + escH([e.razon_social || "AC-LLAR · vacaciones en autocaravana", e.registro].filter(Boolean).join(" · ")) + "</div></body></html>";
     w.document.open(); w.document.write(html); w.document.close();
     const b = w.document.getElementById("imp"); if (b) b.addEventListener("click", () => w.print());
+  }
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Recibos de la señal y de las entregas a cuenta (Jose 24/12/2026; script 82): uno por cobro, en Compromiso y con la
+  // oferta aceptada; nº propio; se anulan sin borrar. Pendiente de decisión: formato del nº y texto legal.
+  // ---------------------------------------------------------------------------------------------------------------
+  function eurLetras(v) {
+    const U = ["cero", "uno", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve", "diez", "once", "doce", "trece", "catorce", "quince",
+      "dieciséis", "diecisiete", "dieciocho", "diecinueve", "veinte", "veintiuno", "veintidós", "veintitrés", "veinticuatro", "veinticinco", "veintiséis",
+      "veintisiete", "veintiocho", "veintinueve"];
+    const D = ["", "", "", "treinta", "cuarenta", "cincuenta", "sesenta", "setenta", "ochenta", "noventa"];
+    const C = ["", "ciento", "doscientos", "trescientos", "cuatrocientos", "quinientos", "seiscientos", "setecientos", "ochocientos", "novecientos"];
+    const menos100 = (n) => n < 30 ? U[n] : D[Math.floor(n / 10)] + (n % 10 ? " y " + U[n % 10] : "");
+    const menos1000 = (n) => n === 100 ? "cien" : n < 100 ? menos100(n) : C[Math.floor(n / 100)] + (n % 100 ? " " + menos100(n % 100) : "");
+    const apoc = (t) => t.replace(/veintiuno$/, "veintiún").replace(/uno$/, "un");
+    const ent = (n) => {
+      if (n === 0) return "cero";
+      const mill = Math.floor(n / 1e6), mil = Math.floor((n % 1e6) / 1000), r = n % 1000; const p = [];
+      if (mill) p.push(mill === 1 ? "un millón" : apoc(ent(mill)) + " millones");
+      if (mil) p.push(mil === 1 ? "mil" : apoc(menos1000(mil)) + " mil");
+      if (r) p.push(menos1000(r));
+      return p.join(" ");
+    };
+    const c = Math.round(Math.abs(Number(v) || 0) * 100), e = Math.floor(c / 100), ct = c % 100;
+    const fe = apoc(ent(e));
+    return fe + (e === 1 ? " euro" : e && e % 1e6 === 0 ? " de euros" : " euros") + (ct ? " con " + apoc(ent(ct)) + (ct === 1 ? " céntimo" : " céntimos") : "");
+  }
+
+  function imprimirRecibo({ r, o }) {
+    const w = window.open("", "_blank");
+    if (!w) { window.alert("El navegador ha bloqueado la ventana nueva: permite las ventanas emergentes para el cockpit y vuelve a pulsar."); return; }
+    const d = r.datos || {}, dc = d.cliente || {}, e = d.empresa_doc || {}, vc = d.vehiculo || [];
+    const lc = lineasCliente(d.lineas || []), prods = lc.filter((x) => x.tipo !== "descuento" && x.tipo !== "iedmt"), dtos = lc.filter((x) => x.tipo === "descuento"), ied = lc.find((x) => x.tipo === "iedmt");
+    const totOf = r2(prods.reduce((t, x) => t + (x.regalo ? 0 : Number(x.con) || 0), 0));
+    const veh = (d.lineas || []).find((x) => x.tipo === "vehiculo"); const rebu = !!(veh && veh.detalle && veh.detalle.rebu);
+    const anul = r.estado === "anulado";
+    const cliL = [dc.nif ? "NIF " + dc.nif : null, dc.contacto ? "Contacto: " + dc.contacto : null, dc.direccion, dc.localidad, dc.telefono ? "Tel. " + dc.telefono : null, dc.email].filter(Boolean);
+    const empL = [e.cif ? "CIF " + e.cif : null, e.domicilio, [e.cp, e.localidad].filter(Boolean).join(" ") + (e.provincia ? " (" + e.provincia + ")" : ""), e.telefono ? "Tel. " + e.telefono : null, e.email, e.web].filter((x) => x && String(x).trim());
+    const filas = prods.map((x) => "<tr><td>" + escH(x.desc) + (x.textos && x.textos.length ? "<div class='tx'>" + x.textos.map(escH).join("<br>") + "</div>" : "") + "</td><td class='n'>" + escH(numES(x.cant, Number.isInteger(x.cant) ? 0 : 2)) + "</td><td class='n'>" + (x.regalo ? "Regalo" : escH(eur2(x.con))) + "</td></tr>").join("")
+      + "<tr class='to'><td colspan='2'>Total oferta</td><td class='n'>" + escH(eur2(totOf)) + "</td></tr>"
+      + dtos.map((x) => "<tr class='dto'><td colspan='2'>" + escH(x.desc) + "</td><td class='n'>" + escH(eur2(x.con)) + "</td></tr>").join("")
+      + "<tr class='to'><td colspan='2'>Total IVA incluido</td><td class='n'>" + escH(eur2(d.total_con_iva)) + "</td></tr>"
+      + (ied ? "<tr><td colspan='2'>" + escH(ied.desc) + "<div class='tx'>" + escH(ied.detalle || "") + "</div></td><td class='n'>" + escH(eur2(ied.con)) + "</td></tr><tr class='to'><td colspan='2'>Total a pagar</td><td class='n'>" + escH(eur2(d.total_a_pagar)) + "</td></tr>" : "");
+    const nomCli = dc.nombre || "el cliente";
+    const html = "<!DOCTYPE html><html lang='es'><head><meta charset='utf-8'><title>" + escH("Recibo " + r.numero + " · " + nomCli) + "</title><style>"
+      + "@page{size:A4;margin:16mm 14mm}body{font-family:Arial,Helvetica,sans-serif;color:#1E1E1E;font-size:12.5px;margin:0;position:relative}"
+      + ".bar{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:3px solid #E98300;padding-bottom:10px;margin-bottom:18px}"
+      + ".bar img{height:58px}.bar .r{text-align:right;color:#37424A}.bar .r b{font-size:20px;color:#1E1E1E;display:block}"
+      + ".cli{background:#F4F5F7;border-radius:8px;padding:10px 14px;margin-bottom:16px;line-height:1.5}.cli b{font-size:14px}"
+      + ".rec{border:2px solid #1E1E1E;border-radius:8px;padding:12px 16px;margin-bottom:16px;line-height:1.6;font-size:13.5px}.rec .imp{font-size:22px;font-weight:bold}"
+      + "table{width:100%;border-collapse:collapse}th{text-align:left;font-size:11px;color:#37424A;text-transform:uppercase;border-bottom:1px solid #C9CED4;padding:6px 8px}"
+      + "td{padding:6px 8px;border-bottom:1px solid #EEF0F2;vertical-align:top}.n{text-align:right;white-space:nowrap}th.n{text-align:right}"
+      + ".tx{color:#5A646C;font-size:11.5px;margin-top:3px}.dto td{color:#B25E00}.to td{font-weight:bold;border-top:1px solid #37424A}"
+      + ".emp{font-size:10.5px;color:#37424A;margin-top:6px;line-height:1.45}.emp b{font-size:11.5px;color:#1E1E1E}.et{display:block;font-size:10px;color:#5A646C;text-transform:uppercase}"
+      + ".veh{display:grid;grid-template-columns:repeat(3,1fr);gap:4px 16px;border:1px solid #C9CED4;border-radius:8px;padding:10px 14px;margin-bottom:16px}.veh span{color:#5A646C;font-size:10.5px;display:block;text-transform:uppercase}"
+      + ".cob{margin-left:auto;margin-top:12px;width:440px}.cob td{border:0;padding:4px 8px}.cob .g td{font-size:15px;font-weight:bold;border-top:2px solid #1E1E1E}"
+      + ".firma{display:flex;justify-content:space-between;margin-top:40px;font-size:11.5px;color:#37424A}.firma div{width:45%;border-top:1px solid #37424A;padding-top:6px}"
+      + ".nota{margin-top:14px;color:#37424A;font-size:11.5px;line-height:1.5}.pie{margin-top:28px;font-size:10.5px;color:#5A646C;border-top:1px solid #C9CED4;padding-top:8px}"
+      + ".anul{position:fixed;top:40%;left:0;right:0;text-align:center;font-size:90px;color:rgba(200,0,0,.18);transform:rotate(-20deg);font-weight:bold}"
+      + ".acc{position:fixed;top:10px;right:10px}.acc button{background:#E98300;color:#1E1E1E;border:0;border-radius:8px;padding:8px 16px;font-weight:bold;cursor:pointer}@media print{.acc{display:none}}"
+      + "</style></head><body><div class='acc'><button id='imp'>Imprimir o guardar en PDF</button></div>" + (anul ? "<div class='anul'>ANULADO</div>" : "")
+      + "<div class='bar'><div><img src='" + LOGO_ACLLAR + "' alt='AC-LLAR'>" + (e.razon_social ? "<div class='emp'><b>" + escH(e.razon_social) + "</b><br>" + empL.map(escH).join(" · ") + "</div>" : "") + "</div>"
+      + "<div class='r'><b>Recibo nº " + escH(r.numero) + "</b>" + escH(fFecha(r.fecha)) + "<br>Oportunidad nº " + escH(d.oportunidad || o.numero) + (d.oferta_num ? " · oferta nº " + escH(d.oferta_num) : "") + (d.comercial ? "<br>Comercial: " + escH(d.comercial) : "") + "</div></div>"
+      + "<div class='cli'><span class='et'>Cliente</span><b>" + escH(dc.nombre || "") + "</b><br>" + cliL.map(escH).join(" · ") + "</div>"
+      + "<div class='rec'>" + escH((e.razon_social || "AC-LLAR") + " ha recibido de " + nomCli + " la cantidad de ") + "<span class='imp'>" + escH(eur2(r.importe)) + " €</span><br>"
+      + "(" + escH(eurLetras(r.importe)) + "), en concepto de <b>" + escH(String(r.concepto || "").toLowerCase()) + "</b> para la compra del vehículo y los productos de la oferta nº " + escH(d.oferta_num || "") + " que se detallan abajo"
+      + (r.forma_pago ? ", mediante " + escH(r.forma_pago) : "") + ".</div>"
+      + (vc.length ? "<div class='veh'>" + vc.map(([t, v]) => "<div><span>" + escH(t) + "</span>" + escH(v) + "</div>").join("") + "</div>" : "")
+      + "<table><thead><tr><th>Descripción</th><th class='n'>Cant.</th><th class='n'>Importe IVA incl.</th></tr></thead><tbody>" + filas + "</tbody></table>"
+      + "<table class='cob'><tr><td>Entregado antes de este recibo</td><td class='n'>" + escH(eur2(d.entregado_antes)) + "</td></tr>"
+      + "<tr><td>Este recibo</td><td class='n'>" + escH(eur2(r.importe)) + "</td></tr>"
+      + "<tr class='g'><td>Total entregado</td><td class='n'>" + escH(eur2(d.entregado_total)) + "</td></tr>"
+      + "<tr><td>Pendiente de pago</td><td class='n'>" + escH(eur2(d.pendiente)) + "</td></tr></table>"
+      + (rebu ? "<div class='nota'>Vehículo en régimen especial de bienes usados (REBU).</div>" : "")
+      + (r.notas ? "<div class='nota'><b>Observaciones:</b> " + escH(r.notas).replace(/\n/g, "<br>") + "</div>" : "")
+      + "<div class='nota'>Este recibo justifica la entrega a cuenta indicada y no es una factura. La cantidad entregada se descontará del precio en la factura de venta.</div>"
+      + (anul ? "<div class='nota' style='color:#B00000'><b>Recibo anulado</b> el " + escH(fFechaHora(r.anulado_at)) + ": " + escH(r.anulado_motivo || "") + "</div>" : "")
+      + "<div class='firma'><div>Recibí: " + escH(e.razon_social || "AC-LLAR") + "</div><div>El cliente: " + escH(nomCli) + "</div></div>"
+      + "<div class='pie'>" + escH([e.razon_social || "AC-LLAR · vacaciones en autocaravana", e.registro].filter(Boolean).join(" · ")) + "</div></body></html>";
+    w.document.open(); w.document.write(html); w.document.close();
+    const b = w.document.getElementById("imp"); if (b) b.addEventListener("click", () => w.print());
+  }
+
+  function RecibosOp({ ctx, o, ofs, fi, bc, puede, enCompromiso }) {
+    const { T } = ctx;
+    const [ls, setLs] = useState(undefined); const [err, setErr] = useState(""); const [ok, setOk] = useState("");
+    const acept = (ofs || []).filter((x) => x.estado === "aceptada");
+    const ordOf = [...(ofs || [])].sort((a, b) => String(a.created_at || a.fecha || "").localeCompare(String(b.created_at || b.fecha || "")));
+    const numOf = (of) => o.numero + "-" + (ordOf.findIndex((x) => x.id === of.id) + 1);
+    const [f, setF] = useState({ oferta: "", fecha: hoyISO(), importe: "", forma: "", notas: "" });
+    const [anu, setAnu] = useState(null); const [ocup, setOcup] = useState(false);
+    const num = (v) => (v === "" || v == null ? null : Number(String(v).replace(",", ".")));
+    const set = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
+    async function cargar() {
+      try { setLs(await q(sb().from("ventas_recibo").select("*").eq("oportunidad_id", o.id).order("anio").order("n"))); }
+      catch (e) { setLs(/ventas_recibo|does not exist|schema cache/i.test(errTxt(e)) ? false : []); if (!/ventas_recibo|does not exist|schema cache/i.test(errTxt(e))) setErr(errTxt(e)); }
+    }
+    useEffect(() => { cargar(); }, [o.id]);
+    const ofSel = acept.length === 1 ? acept[0] : acept.find((x) => x.id === f.oferta) || null;
+    const cobrado = r2((ls || []).filter((x) => x.estado === "emitido").reduce((t, x) => t + Number(x.importe || 0), 0));
+    async function emitir() {
+      setErr(""); setOk("");
+      const imp = num(f.importe);
+      if (!ofSel) return setErr(acept.length ? "Elige la oferta aceptada." : "Primero marca como aceptada la oferta en la pestaña Ofertas.");
+      if (!(imp > 0)) return setErr("Pon el importe cobrado.");
+      setOcup(true);
+      try {
+        const conf = await q(sb().from("ventas_oferta_conf").select("vehiculo_bc_no").eq("oferta_id", ofSel.id).eq("estado", "enviada").limit(1));
+        const no = (conf[0] && conf[0].vehiculo_bc_no) || ofSel.vehiculo_bc_no || o.vehiculo_bc_no;
+        let vd = null;
+        if (no) { const [a, b] = await Promise.all([leerSuave(sb().from("ventas_vehiculo_datos").select("*").eq("no", no).maybeSingle()), leerSuave(sb().from("ventas_producto").select("*").eq("no", no).maybeSingle())]);
+          vd = { ...(b || {}) }; Object.entries(a || {}).forEach(([k, v]) => { if (v != null && String(v).trim() !== "") vd[k] = v; }); }
+        const r = await q(sb().rpc("ventas_recibo_emitir", { p_op: o.id, p_oferta: ofSel.id, p_importe: imp, p_fecha: f.fecha || null, p_forma_pago: f.forma || null, p_notas: f.notas || null,
+          p_datos: { cliente: datosCliente(fi, bc), vehiculo: vehCampos(vd), oferta_num: numOf(ofSel), comercial: nomComercial(ctx, o.responsable_email) || null } }));
+        setF((x) => ({ ...x, importe: "", forma: "", notas: "" })); setOk("Emitido el recibo nº " + (r && r.numero) + ". Púlsalo en «Imprimir» para darlo al cliente.");
+        await cargar();
+      } catch (e) { setErr(errTxt(e)); }
+      setOcup(false);
+    }
+    async function anular() {
+      setErr(""); setOk(""); setOcup(true);
+      try { await q(sb().rpc("ventas_recibo_anular", { p_recibo: anu.id, p_motivo: anu.motivo || "" })); setAnu(null); await cargar(); } catch (e) { setErr(errTxt(e)); }
+      setOcup(false);
+    }
+    if (ls === false) return h(Aviso, { T }, "Recibos de la señal: falta ejecutar el script 82 en Supabase.");
+    const inpP = { ...inp(T), padding: "4px 8px" };
+    return h("div", { "data-ventas-recibos": o.id, style: { border: "1px solid " + T.border, borderRadius: "10px", padding: "10px 12px", marginTop: "10px", display: "flex", flexDirection: "column", gap: "8px", fontSize: "13px" } },
+      h("div", { style: { display: "flex", gap: "10px", alignItems: "baseline", flexWrap: "wrap" } },
+        h("b", { style: { color: T.ink, fontSize: "14px" } }, "Recibos de la señal y entregas a cuenta"),
+        ls && ls.length ? h("span", { style: { color: T.inkSoft } }, "cobrado " + eur2(cobrado)) : null),
+      err ? h(Aviso, { T, tipo: "error" }, err) : null, ok ? h(Aviso, { T, tipo: "ok" }, ok) : null,
+      ls === undefined ? h("div", { style: { color: T.inkFaint } }, "Cargando…")
+        : !ls.length ? h("div", { style: { color: T.inkFaint, fontSize: "12.5px" } }, "Ningún recibo todavía.")
+        : h("table", { style: { width: "100%", borderCollapse: "collapse" } },
+            h("thead", null, h("tr", null, ...["Nº", "Fecha", "Concepto", "Importe", "Estado", ""].map((t, i) => h("th", { key: i, style: { textAlign: i === 3 ? "right" : "left", fontSize: "11.5px", color: T.inkSoft, padding: "4px 6px", borderBottom: "1px solid " + T.border } }, t)))),
+            h("tbody", null, ...ls.map((r) => h("tr", { key: r.id, "data-ventas-recibo": r.numero, style: { color: r.estado === "anulado" ? T.inkFaint : undefined } },
+              h("td", { style: { padding: "4px 6px", fontWeight: 700 } }, r.numero),
+              h("td", { style: { padding: "4px 6px" } }, fFecha(r.fecha)),
+              h("td", { style: { padding: "4px 6px" } }, r.concepto + (r.forma_pago ? " · " + r.forma_pago : "")),
+              h("td", { style: { padding: "4px 6px", textAlign: "right", textDecoration: r.estado === "anulado" ? "line-through" : "none" } }, eur2(r.importe)),
+              h("td", { style: { padding: "4px 6px" } }, r.estado === "anulado" ? h("span", { title: (r.anulado_motivo || "") + " · " + corto(r.anulado_por || "") }, "Anulado " + fFecha(String(r.anulado_at || "").slice(0, 10))) : "Emitido"),
+              h("td", { style: { padding: "4px 6px", textAlign: "right", whiteSpace: "nowrap" } },
+                h("button", { type: "button", "data-ventas-recibo-imprimir": r.numero, onClick: () => imprimirRecibo({ r, o }), style: btn(T) }, "Imprimir"),
+                puede && r.estado === "emitido" ? h("button", { type: "button", "data-ventas-recibo-anular": r.numero, onClick: () => setAnu({ id: r.id, numero: r.numero, motivo: "" }), style: { ...btn(T), marginLeft: "6px" } }, "Anular") : null))))),
+      anu ? h("div", { "data-ventas-recibo-anulando": anu.numero, style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" } },
+        "Anular el recibo nº " + anu.numero + " (no se borra). Motivo:",
+        h("input", { "data-ventas-recibo-motivo": "1", value: anu.motivo, onChange: (e) => setAnu({ ...anu, motivo: e.target.value }), style: { ...inpP, flex: "1 1 220px" } }),
+        h("button", { type: "button", "data-ventas-recibo-anular-ok": "1", disabled: ocup, onClick: anular, style: btn(T, "p") }, "Anular"),
+        h("button", { type: "button", onClick: () => setAnu(null), style: btn(T) }, "Cancelar")) : null,
+      !enCompromiso ? h("div", { style: { fontSize: "12px", color: T.inkFaint } }, "Los recibos se emiten en Compromiso.")
+        : !puede ? null
+        : !acept.length ? h("div", { style: { fontSize: "12.5px", color: CH.ambar.fg } }, "Para emitir un recibo, marca antes como «Aceptada» la oferta en la pestaña Ofertas.")
+        : h("div", { "data-ventas-recibo-nuevo": "1", style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap", borderTop: "1px dashed " + T.border, paddingTop: "8px" } },
+            h("b", null, (ls || []).some((x) => x.estado === "emitido") ? "Nueva entrega a cuenta" : "Recibo de la señal"),
+            acept.length > 1 ? h("select", { "data-ventas-recibo-oferta": "1", value: f.oferta, onChange: (e) => set("oferta")(e.target.value), style: inpP },
+              h("option", { value: "" }, "Oferta aceptada…"), ...acept.map((x) => h("option", { key: x.id, value: x.id }, "Oferta nº " + numOf(x) + " · " + eurT(x.importe)))) : h("span", { style: { color: T.inkSoft } }, "oferta nº " + numOf(acept[0])),
+            h("input", { type: "date", "data-ventas-recibo-fecha": "1", value: f.fecha, onChange: (e) => set("fecha")(e.target.value), style: inpP }),
+            h(NumInp, { T, "data-ventas-recibo-importe": "1", value: f.importe, onChange: set("importe"), placeholder: "Importe €", style: { ...inpP, width: "110px" } }),
+            h("input", { "data-ventas-recibo-forma": "1", value: f.forma, onChange: (e) => set("forma")(e.target.value), placeholder: "Forma de pago (transferencia, tarjeta…)", style: { ...inpP, width: "230px" } }),
+            h("input", { "data-ventas-recibo-notas": "1", value: f.notas, onChange: (e) => set("notas")(e.target.value), placeholder: "Observaciones (opcional)", style: { ...inpP, flex: "1 1 200px" } }),
+            h("button", { type: "button", "data-ventas-recibo-emitir": "1", disabled: ocup, onClick: emitir, style: btn(T, "p") }, ocup ? "Emitiendo…" : "Emitir recibo")));
   }
 
   // Ver una oferta hecha con «Pasar a oferta» (Jose 24/12/2026): tal como la ve el cliente (sin margen, cada descuento
