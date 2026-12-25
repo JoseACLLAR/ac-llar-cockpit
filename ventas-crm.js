@@ -1879,7 +1879,7 @@
             // mano de obra − descuentos al cliente (la parte del cliente de las promociones incluida). El total con IVA no entra.
             ...(() => {
               const aj = x.ajustes || {}, n = (k) => Number(aj[k]) || 0;
-              const conCalc = !sim && aj.precio_vehiculo_calculo != null && x.modalidad !== "gestion";
+              const conCalc = !sim && aj.precio_vehiculo_calculo != null;
               if (!conCalc) return [
                 x.rebu && des && des.rebu && !(cong && !sim) ? linea("Precio IVA incl. · compra", eur2(des.precio_con_iva) + " · " + eur2(des.compra)) : null,
                 x.rebu && des && des.rebu && !(cong && !sim) ? linea("IVA del margen (" + eur2(des.margen_con_iva) + " ÷ 1,21)", eur2(des.iva)) : null,
@@ -1888,6 +1888,16 @@
                 x.modalidad === "gestion" ? linea("Gastos directos", eur2(x.gastos)) : Number(x.intereses) ? linea("Intereses de Cetelem acumulados", eur2(x.intereses)) : null,
                 linea(x.modalidad === "gestion" ? "Margen de intermediación" : "Margen actualizado", eur2(x.margen))];
               const pf = n("promo_fabricante"), moc = n("mo_coste"), mob = n("mo_cobrado"), accm = n("acc_margen"), dto = n("dto_sin_iva");
+              // Script 81: gestión de venta con el cálculo del precio
+              if (x.modalidad === "gestion") { const gd = Number(x.gastos_directos) || 0, mi = r2(Number(x.precio_real) - Number(x.liquidacion || 0) - gd);
+                return [
+                  linea("Precio del vehículo sin IVA" + (x.rebu ? " (REBU: sin el IVA del margen)" : ""), eur2(x.precio_real)),
+                  linea("− Liquidación al propietario", eur2(x.liquidacion)),
+                  gd ? linea("− Gastos directos", eur2(gd)) : null,
+                  linea("= Margen de intermediación sin IVA", eur2(mi), true),
+                  linea("+ Margen de accesorios y mano de obra sin IVA", eur2(r2(accm + mob - moc))),
+                  dto ? linea("− Descuentos al cliente sin IVA", eur2(dto)) : null,
+                  linea("= Margen para la comisión", eur2(x.margen), true)]; }
               const cBC = r2(Number(x.coste) + pf - moc + mob + accm - dto);      // coste de BC sin los ajustes
               const vehM = r2(Number(x.precio_real) - cBC + pf - moc - Number(x.intereses || 0));
               return [
@@ -4015,7 +4025,8 @@
             const sv = enStock || (nv && datosVeh[nv]) || null;
             const alq = !!(sv && esAlquiler(sv));
             // Script 73 (Jose 24/12/2026): el cálculo aplica también a alquiler, con el precio del mes elegido como partida
-            const calcAp = !!(nv && sv && !/gesti/i.test(String(sv.tipo || "")));   // el cálculo de la oferta aplica
+            const gest = !!(sv && /gesti/i.test(String(sv.tipo || "")));
+            const calcAp = !!(nv && sv);   // el cálculo de la oferta aplica (script 81: también gestión de venta)
             if (nv && alq && cuadroOp[nv] === undefined) {
               setCuadroOp((x) => ({ ...x, [nv]: null }));
               q(sb().rpc("ventas_cuadro_alquiler", { p_no: nv })).then((r) => setCuadroOp((x) => ({ ...x, [nv]: r || false }))).catch(() => setCuadroOp((x) => ({ ...x, [nv]: false })));
@@ -4061,7 +4072,7 @@
                 h("b", { style: { color: T.ink, fontSize: "14px" } }, codVeh(sv)),
                 h("span", null, [sv.marca, sv.modelo].filter(Boolean).join(" ") || sv.descripcion || nv),
                 sv.tipo ? h(Chip, { c: "gris" }, sv.tipo) : null,
-                !alq && pmR != null ? h("span", null, "PVP de BC: ", h("b", { style: { color: T.ink } }, eurT(pmR)), " IVA incl.") : null,
+                !alq && pmR != null ? h("span", null, gest ? "Precio de venta: " : "PVP de BC: ", h("b", { style: { color: T.ink } }, eurT(pmR)), " IVA incl.") : null,
                 alq ? h("span", { "data-ventas-precio-det": nv }, "Precio determinado: ", vehPrAct != null
                   ? h(React.Fragment, null, h("b", { style: { color: T.ink } }, eurT(vehPrAct)), " IVA incl." + (o.precio_detalle && o.precio_detalle.mes ? " · " + mesCorto(o.precio_detalle.mes) + (o.precio_detalle.n != null ? " (mes " + o.precio_detalle.n + ")" : "") : "") + (o.precio_detalle && o.precio_detalle.tipo ? " · " + (o.precio_detalle.tipo === "particular" ? "particular" : "exento") : ""))
                   : h("span", { style: { color: CH.ambar.fg } }, "sin fijar: tráelo o elige otro mes en el cuadro")) : null,
@@ -4104,13 +4115,13 @@
                 cu && cu.vehiculo && cu.vehiculo.compra == null ? h("span", { style: { color: CH.rojo.fg } }, "· sin factura de compra original en BC") : null) : null,
               alq ? h(PrecioObjetivoOp, { ctx, o, cu, tipoC, recargar: cargar, setErr }) : null,
               // Gestión de venta: datos para el margen de intermediación (script 44)
-              sv && /gesti/i.test(String(sv.tipo || "")) ? h(Grid, { min: 160 },
+              gest && !calcAp ? h(Grid, { min: 160 },
                 h(Field, { T, label: "Liquidación al propietario, sin IVA (€)" }, h(Txt, { T, disabled: dis, type: "number", value: op.gestion_liquidacion, onChange: so("gestion_liquidacion") })),
                 h(Field, { T, label: "Gastos directos, sin IVA (€)" }, h(Txt, { T, disabled: dis, type: "number", value: op.gestion_gastos, onChange: so("gestion_gastos") }))) : null,
 
               calcAp ? h("div", { style: { fontWeight: 800, color: T.ink, fontSize: "14px", marginTop: "10px" } }, "Cálculo del precio") : null,
               calcAp ? h(CalculoOfertaOp, { ctx, o, vtTick, vtMsg, prov: (d.bc && d.bc.provincia) || (d.ficha && d.ficha.provincia) || null, enLinea: true, ajTick, onHecho: () => { cargar(); setAjTick((x) => x + 1); },
-                promosEl: alq ? null : h(AjustesVenta, { ctx, o, op, so, dis, sv, pl, enCalc: true, tipoCli: d.ficha ? d.ficha.tipo_cliente : "particular", onCambio: () => setAjTick((x) => x + 1) }),
+                promosEl: alq || gest ? null : h(AjustesVenta, { ctx, o, op, so, dis, sv, pl, enCalc: true, tipoCli: d.ficha ? d.ficha.tipo_cliente : "particular", onCambio: () => setAjTick((x) => x + 1) }),
                 comEl: h(ComisionOp, { key: "com" + ajTick, ctx, o, nv, recargar: cargar, setErr }) }) : null,
               nv && !calcAp ? h(ComisionOp, { key: "com" + ajTick, ctx, o, nv, recargar: cargar, setErr }) : null,
               calcAp ? null : h("div", { style: { fontSize: "11.5px", color: T.inkFaint, marginTop: "2px" } }, "El valor de la oportunidad usa el precio pactado si lo hay; si no, este. Si cambias el tipo de comprador, vuelve a traer el precio."));
@@ -4517,7 +4528,7 @@
   const ccaaDe = (prov) => PROV_CCAA[norm(prov || "")] || null;
   const IEDMT_SIT = [["normal", "Normal"], ["familia_numerosa", "Familia numerosa (−50 % más en la base)"], ["exento", "Exento"]];
 
-  const VENTAS_VER = "24/12 20:10";   // se sube en cada entrega para saber qué versión tiene abierta el navegador
+  const VENTAS_VER = "25/12 02:00";   // se sube en cada entrega para saber qué versión tiene abierta el navegador
   function ConfOferta({ ctx, o, conf, onClose, onHecho, enLinea, ajTick, promosEl, comEl, prov, aviso }) {
     const { T } = ctx;
     // Jose 24/12/2026: si cambia el vehículo de la oportunidad, manda el nuevo (cabecera con su precio de BC); el resto se mantiene
@@ -4542,6 +4553,9 @@
     // IEDMT de los nuevos (script 78): comunidad del cliente (por su provincia si no se eligió) y situación
     const [iCcaa, setICcaa] = useState(o.iedmt_ccaa || ccaaDe(prov) || "Comunitat Valenciana");
     const [iSit, setISit] = useState(o.iedmt_situacion || "normal");
+    // Gestión de venta (script 81): liquidación al propietario y gastos directos, sin IVA; se guardan con el cálculo
+    const [gLiq, setGLiq] = useState(o.gestion_liquidacion == null ? "" : String(o.gestion_liquidacion));
+    const [gGas, setGGas] = useState(o.gestion_gastos == null ? "" : String(o.gestion_gastos));
     const [iTab, setITab] = useState(null); const [iRed, setIRed] = useState(0.30);
     useEffect(() => { (async () => {
       const [t, p] = await Promise.all([leerSuave(sb().from("ventas_iedmt_ccaa").select("ccaa,tramo4,orden").order("orden").order("ccaa")), leerSuave(sb().from("ventas_parametro").select("valor").eq("clave", "iedmt_reduccion").maybeSingle())]);
@@ -4652,6 +4666,10 @@
       setErr(""); setOcup(true);
       try {
         if (packMal) throw new Error("Hay líneas del pack sin coste o con % de margen no válido: complétalas o quítalas.");
+        if (esG && (num(gLiq) !== (o.gestion_liquidacion == null ? null : Number(o.gestion_liquidacion)) || num(gGas) !== (o.gestion_gastos == null ? null : Number(o.gestion_gastos)))) {
+          if (num(gLiq) == null) throw new Error("Pon la liquidación al propietario (sin IVA).");
+          await q(sb().from("ventas_oportunidad").update({ gestion_liquidacion: num(gLiq), gestion_gastos: num(gGas) }).eq("id", o.id));
+        }
         let g;
         try {
           // Script 72: el vehículo va al PVP; el descuento es una línea propia y el total pasa a ser el precio de la oportunidad
@@ -4703,8 +4721,11 @@
     const accC = pack.map((a) => calcAcc(a, mo.tarifa, mo.coste));
     // Vehículo sin el coste de las horas (van en la línea «Mano de obra taller»)
     const vMo = l && l.aplica ? Number(l.mo_coste) || 0 : 0;
-    const vSop = l && l.aplica && l.coste_soportado != null ? r2(Number(l.coste_soportado) - vMo) : null;
-    const vMar = l && l.aplica && l.margen != null ? r2(Number(l.margen) + vMo) : null;
+    const esG = !!(l && l.aplica && l.modalidad === "gestion");
+    const vSop = esG ? (num(gLiq) == null ? null : r2(num(gLiq) + (num(gGas) || 0)))
+      : l && l.aplica && l.coste_soportado != null ? r2(Number(l.coste_soportado) - vMo) : null;
+    const vMar = esG ? (vSop == null || l.precio_sin_iva == null ? null : r2(Number(l.precio_sin_iva) - vSop))
+      : l && l.aplica && l.margen != null ? r2(Number(l.margen) + vMo) : null;
     const moV = (() => {
       const hs = l && l.aplica ? Number(l.horas) || 0 : 0, chv = l && l.aplica ? Number(l.coste_hora) || 0 : 0;
       const tar = num(tarMo) != null ? num(tarMo) : mo.tarifa, pu = cobraMo ? tar : 0;
@@ -4715,7 +4736,8 @@
     // hay en pantalla, sin guardar (script 80: guarda dentro de un bloque que se deshace siempre y devuelve la comisión)
     const prevEstado = l && l.aplica ? { conf: conf ? conf.id : null, vehiculo: l.vehiculo, coste_hora: num(ch), tarifa_hora: moV.tar, cobra_mo: cobraMo,
       accesorios: accPayload(), dto_eur: num(dtoE), dto_pct: num(dtoP) == null ? null : num(dtoP) / 100,
-      ...(/^nuevo/.test(String(l.modalidad || "")) ? { iedmt_ccaa: iCcaa, iedmt_situacion: iSit } : {}) } : null;
+      ...(/^nuevo/.test(String(l.modalidad || "")) ? { iedmt_ccaa: iCcaa, iedmt_situacion: iSit } : {}),
+      ...(l.modalidad === "gestion" ? { gestion_liquidacion: num(gLiq), gestion_gastos: num(gGas) } : {}) } : null;
     const prevClave = prevEstado ? JSON.stringify(prevEstado) : "";
     useEffect(() => {
       if (!comEl || !listo || !prevEstado || packMal || prevFalta.current) return;
@@ -4815,9 +4837,16 @@
               h("div", { style: { fontWeight: 700, color: R.tit } }, "1. Del proveedor, sobre el precio de compra"),
               promosEl || h(React.Fragment, null,
                 (l.promociones || []).length ? (l.promociones || []).map((p) => h("div", { key: p.id, style: { fontSize: "12.5px" } }, h("b", null, p.nombre), " · se reclaman " + eurT(p.fabricante) + " · al cliente " + eurT(p.cliente)))
-                  : h("div", { style: { fontSize: "12.5px", color: R.suave } }, esA ? "En alquiler no hay." : "Ninguna aplicada.")),
+                  : h("div", { style: { fontSize: "12.5px", color: R.suave } }, esA ? "En alquiler no hay." : esG ? "En gestión de venta no hay." : "Ninguna aplicada.")),
               promCli.length ? h("div", { "data-ventas-conf-promo-cli": "1", style: { fontSize: "11.5px", color: R.suave } },
                 "Parte para el cliente, que se aplica sola en el precio: " + promCli.map((p) => p.nombre + " " + eurT(p.sin) + " + IVA = " + eurT(p.con)).join(" · ") + ".") : null,
+              esG ? h("div", { "data-ventas-conf-gestion": "1", style: { border: "1px solid " + R.borde, borderRadius: "8px", padding: "6px 8px", marginBottom: "4px" } },
+                h("div", { style: { fontWeight: 700, color: R.tit } }, "Gestión de venta (sin IVA)"),
+                h("div", { style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap", marginTop: "4px" } },
+                  "Liquidación al propietario", h(NumInp, { T, "data-ventas-conf-liq": "1", disabled: fijo, value: gLiq, onChange: setGLiq, placeholder: "—", style: { ...inpP, width: "110px" } }), "€"),
+                h("div", { style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap", marginTop: "4px" } },
+                  "Gastos directos", h(NumInp, { T, "data-ventas-conf-gas": "1", disabled: fijo, value: gGas, onChange: setGGas, placeholder: "0", style: { ...inpP, width: "110px" } }), "€"),
+                num(gLiq) == null ? h("div", { style: { fontSize: "11.5px", color: CH.ambar.fg } }, "Sin liquidación no hay margen ni comisión.") : null) : null,
               h("div", { style: { fontWeight: 700, color: R.tit, marginTop: "6px" } }, "2. Al cliente, sobre el precio de venta"),
               h("div", { style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" } },
                 h(NumInp, { T, "data-ventas-conf-dto-pct": "1", disabled: fijo, value: dtoP, onChange: setDtoP, placeholder: "0", style: { ...inpP, width: "70px" } }), (pCon ? "% sobre el total ya restada la promoción" : "% sobre el total antes de descuentos"),
@@ -4849,17 +4878,18 @@
                 fila("IVA", eur2(l.iva_importe)),
                 fila("Precio sin IVA (lleva el IEDMT" + (l.iedmt != null ? " de " + eur2(l.iedmt) : "") + ")", eur2(l.precio_sin_iva)),
                 h("div", { style: { fontSize: "11.5px", color: R.suave } }, "En alquiler no hay margen del vehículo: el coste y el precio no son del mismo momento.")) : h(React.Fragment, null,
-              fila("Coste unitario en BC", eur2(l.coste_unitario)),
+              esG ? fila("Liquidación al propietario", eur2(num(gLiq))) : fila("Coste unitario en BC", eur2(l.coste_unitario)),
+              esG ? fila("+ Gastos directos", eur2(num(gGas) || 0)) : null,
               Number(l.promo_fabricante) ? fila("− Promociones del fabricante", eur2(l.promo_fabricante)) : null,
               Number(l.intereses) ? fila("+ Intereses Cetelem acumulados", eur2(l.intereses)) : null,
               fila("= Coste soportado", eur2(vSop), { b: true, linea: true }),
               h("div", { style: { height: "8px" } }),
-              fila(l.rebu ? "PVP de BC (REBU, precio final)" : "PVP de BC + IVA", eur2(l.pvp_con_iva)),
+              fila(esG ? (l.rebu ? "Precio de venta (REBU, precio final)" : "Precio de venta + IVA") : l.rebu ? "PVP de BC (REBU, precio final)" : "PVP de BC + IVA", eur2(l.pvp_con_iva)),
               fila("= Precio del vehículo IVA incl.", eurT(l.precio_con_iva), { b: true, linea: true }),
               fila(l.rebu ? "IVA del margen (REBU)" : "IVA", eur2(l.iva_importe)),
               fila("Precio sin IVA", eur2(l.precio_sin_iva)),
               h("div", { style: { height: "8px" } }),
-              fila(pack.length || moV.hs ? "Margen del vehículo" : "Margen (calculado)", eurT(vMar), { b: true, linea: true }),
+              fila(esG ? "Margen de intermediación" : pack.length || moV.hs ? "Margen del vehículo" : "Margen (calculado)", eurT(vMar), { b: true, linea: true }),
               fila("% sobre el precio sin IVA", pct(vMar != null && Number(l.precio_sin_iva) > 0 ? vMar / Number(l.precio_sin_iva) : null))),
               moV.hs ? h(React.Fragment, null,
                 h("div", { style: { height: "8px" } }),
