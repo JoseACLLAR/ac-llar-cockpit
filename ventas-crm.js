@@ -975,28 +975,33 @@
     return { fichas: uniq(res.fichas, (x) => x.id), bc: uniq(res.bc, claveCli) };
   }
 
-  // ================= Entradas: solicitudes de la web en una bandeja común (Jose 25/12/2026, script 84) =================
+  // ================= Entradas: solicitudes de la web y del chatbot de WhatsApp en una bandeja común (Jose 25/12/2026, scripts 84 y 90) =================
   // La Edge Function ventas-entrada-correo las lee del correo. La coge el primer comercial libre y queda a su nombre.
   const MOTIVOS_ENT = [["alquiler", "Alquiler"], ["taller", "Taller"], ["publicidad", "Publicidad"], ["otro", "Otro"]];
+  const ORIGEN_ENT = { web: "Web", whatsapp: "WhatsApp" };
+  const YCLOUD = "https://www.ycloud.com/console/#/app/inbox/chat"; // bandeja de conversaciones; se busca por teléfono
   const palabras = (s) => norm(s).replace(/[^a-z0-9]+/g, " ").trim();
-  // Modelo del catálogo que aparece en la dirección de la página: marca y modelo seguidos; si hay varios, el más largo
-  function modeloDeEntrada(cat, e) {
-    const t = " " + palabras(e.vehiculo_txt) + " ";
-    let mejor = null, largo = 0;
+  // Modelos del catálogo (marca y modelo seguidos) que aparecen en la dirección de la página de la web o en el resumen del
+  // chatbot. Si uno está dentro de otro más largo, solo el largo. De la web, uno; del resumen pueden salir varios.
+  function modelosDeEntrada(cat, e) {
+    const items = e.items || [e], wa = items.filter((x) => x.origen === "whatsapp").map((x) => palabras(x.mensaje)).join(" | ");
+    const t = " " + palabras(e.vehiculo_txt) + " | " + wa + " ";
+    let hay = [];
     for (const m of cat.modelos) {
       if (!m.activo || m.fusionado_en) continue;
       const marca = palabras((cat.catal[m.marca_id] || {}).nombre), mod = palabras(m.nombre);
       if (!marca || !mod) continue;
-      const k = mod.startsWith(marca + " ") ? mod : marca + " " + mod;
-      if (k.length > largo && t.includes(" " + k + " ")) { mejor = m.id; largo = k.length; }
+      const k = " " + (mod.startsWith(marca + " ") ? mod : marca + " " + mod) + " ";
+      if (t.includes(k)) hay.push({ id: m.id, k });
     }
-    return mejor;
+    hay = hay.filter((x) => !hay.some((y) => y.k.length > x.k.length && y.k.includes(x.k)));
+    return hay.map((x) => x.id);
   }
   function altaDeEntrada(cat, e) {
     const prov = palabras(e.provincia);
     const cual = /valencia/.test(prov) && !/comunidad|comunitat/.test(prov) ? "valencia" : /castell/.test(prov) ? "castell" : /alicante|alacant/.test(prov) ? "alicante" : null;
     const centro = cual ? cat.ops("centro").find(([, n]) => norm(n).includes(cual)) : null;
-    const canal = cat.ops("canal").find(([, n]) => norm(n) === "correo web");
+    const canal = cat.ops("canal").find(([, n]) => norm(n) === (e.origen === "whatsapp" ? "whatsapp ia" : "correo web"));
     return { nombre: e.nombre || "", telefono: e.telefono || "", email: e.email || "", canal_id: canal ? canal[0] : null, centro_id: centro ? centro[0] : null,
       autoTxt: [e.vehiculo_txt, e.mensaje].filter(Boolean).join("\n") };
   }
@@ -1013,7 +1018,7 @@
       const ord = [...items].sort((a, b) => String(a.recibido_at).localeCompare(String(b.recibido_at)));
       const u = ord[ord.length - 1], de = (c) => u[c] || (ord.find((x) => x[c]) || {})[c] || null;
       const cogida = ord.find((x) => x.cogida_por && Date.now() - new Date(x.cogida_at).getTime() < 15 * 60000);
-      return { ...u, ids: ord.map((x) => x.id), items: ord, desde: ord[0].recibido_at, recibido_at: ord[0].recibido_at, cogida_por: cogida ? cogida.cogida_por : null,
+      return { ...u, ids: ord.map((x) => x.id), items: ord, origen: ord[0].origen, prioridad: Math.max(0, ...ord.map((x) => x.prioridad || 0)) || null, desde: ord[0].recibido_at, recibido_at: ord[0].recibido_at, cogida_por: cogida ? cogida.cogida_por : null,
         nombre: de("nombre"), telefono: de("telefono"), email: de("email"), provincia: de("provincia"), localidad: de("localidad"), cp: de("cp"), vehiculo_txt: de("vehiculo_txt"),
         mensaje: ord.map((x) => x.mensaje).filter(Boolean).join("\n\n") };
     }).sort((a, b) => String(a.desde).localeCompare(String(b.desde)));
@@ -1036,7 +1041,7 @@
     const chico = (k) => ({ ...btn(T, k), padding: "6px 12px" });
     if (err) return h(Aviso, { T, tipo: "error" }, "No se pudieron leer las entradas (" + err + "). ¿Está ejecutado el script 84?");
     return h("div", { "data-ventas-entradas": "1", style: { display: "flex", flexDirection: "column", gap: "12px", maxWidth: "980px" } },
-      h("div", { style: { fontSize: "13px", color: T.inkSoft } }, "Solicitudes que llegan por el formulario de la web. La que cojas queda a tu nombre."),
+      h("div", { style: { fontSize: "13px", color: T.inkSoft } }, "Solicitudes que llegan por el formulario de la web y por el chatbot de WhatsApp. La que cojas queda a tu nombre."),
       h(Aviso, { T, tipo: "error" }, msg),
       entradas && !grupos.length ? h("div", { style: { ...caja(T), color: T.inkSoft } }, "No hay solicitudes pendientes.") : null,
       grupos.map((g) => {
@@ -1044,8 +1049,10 @@
         return h("section", { key: g.id, "data-ventas-entrada": g.ids.join(","), style: { ...caja(T), display: "flex", flexDirection: "column", gap: "8px" } },
           h("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px" } },
             h("div", { style: { fontWeight: 800, fontSize: "15px" } }, g.nombre || "(sin nombre)"),
+            [...new Set(g.items.map((x) => x.origen))].map((o) => h(Chip, { key: o, c: o === "whatsapp" ? "verde" : "gris" }, ORIGEN_ENT[o] || o)),
             h(Chip, { c: w.c, title: "Recibida: " + fFechaHora(g.desde) }, "Esperando " + w.txt),
             g.de_vehiculo || g.vehiculo_txt ? h(Chip, { c: "azul" }, g.vehiculo_txt) : null,
+            g.prioridad ? h(Chip, { c: "gris", title: "La que pone el chatbot: 5 es el interés más alto" }, "Prioridad " + g.prioridad) : null,
             g.ids.length > 1 ? h(Chip, { c: "gris" }, g.ids.length + " solicitudes") : null,
             !g.leido ? h(Chip, { c: "ambar" }, "Formato no reconocido: revisa el texto") : null,
             otro ? h(Chip, { c: "ambar" }, "La está atendiendo " + corto(g.cogida_por)) : null),
@@ -1063,7 +1070,8 @@
               ? h(React.Fragment, null, h("span", { style: { fontSize: "13px", color: T.inkSoft } }, "Motivo:"),
                 MOTIVOS_ENT.map(([k, l]) => h("button", { key: k, type: "button", "data-ventas-entrada-motivo": k, disabled: ocupado || otro, onClick: () => { setSel(null); hacer(() => q(sb().rpc("ventas_entrada_descartar", { p_ids: g.ids, p_motivo: k }))); }, style: chico() }, l)),
                 h("button", { type: "button", onClick: () => setSel(null), style: { ...chico(), border: 0, background: "none" } }, "Cancelar"))
-              : h("button", { type: "button", "data-ventas-entrada-no": "1", disabled: ocupado || otro, onClick: () => setSel(g.id), style: chico() }, "No es venta")));
+              : h("button", { type: "button", "data-ventas-entrada-no": "1", disabled: ocupado || otro, onClick: () => setSel(g.id), style: chico() }, "No es venta"),
+            g.items.some((x) => x.origen === "whatsapp") ? h("a", { href: YCLOUD, target: "_blank", rel: "noopener noreferrer", title: "Se abre YCloud; busca la conversación por el teléfono", style: { fontSize: "13px", fontWeight: 700, color: MARCA.principal } }, "Ver conversación en YCloud") : null));
       }),
       desc.length ? h("div", null,
         h("button", { type: "button", "data-ventas-entradas-desc": "1", onClick: () => setVerDesc(!verDesc), style: chico() }, (verDesc ? "Ocultar" : "Ver") + " las que no eran venta (" + desc.length + ")"),
@@ -1074,7 +1082,7 @@
   }
 
   // ================= alta rápida =================
-  function AltaRapida({ ctx, onClose, onCreada, vehiculoInicial, entrada }) { // entrada: solicitud de la web (script 84)
+  function AltaRapida({ ctx, onClose, onCreada, vehiculoInicial, entrada }) { // entrada: solicitud de la bandeja «Entradas»
     const { T, cat, yo, ops } = ctx;
     const [f, setF] = useState(() => ({
       nombre: "", telefono: "", email: "",
@@ -1086,7 +1094,7 @@
     }));
     const [resp, setResp] = useState(yo); // solo admin y gestores pueden cambiarlo, y solo desde Entradas (Jose 25/12/2026)
     const [intC, setIntC] = useState([]);
-    const [intM, setIntM] = useState(() => { const m = entrada ? modeloDeEntrada(cat, entrada) : null; return m ? [m] : []; });
+    const [intM, setIntM] = useState(() => { return entrada ? modelosDeEntrada(cat, entrada) : []; });
     const [intV, setIntV] = useState(() => (vehiculoInicial ? [vehiculoInicial] : []));
     const [verInt, setVerInt] = useState(!!vehiculoInicial || intM.length > 0);
     const [coinc, setCoinc] = useState({ fichas: [], bc: [] });
@@ -1152,7 +1160,7 @@
     const lbl = (t, req) => h("div", { style: { fontSize: "12.5px", fontWeight: 700, color: R.tit, marginBottom: "4px" } }, t, req ? h("span", { style: { color: R.rojo } }, " *") : null);
     const chipsCat = (lista, k, req, vacio) => { const o = cat.ops(lista); return o.length <= 8 ? h(ChipsSel, { opts: o, value: f[k], onChange: set(k), vacio }) : h(Sel, { T, value: f[k], onChange: set(k), options: o }); };
     const nInt = intC.length + intM.length + intV.length;
-    return h(PanelLat, { T, titulo: "Nueva oportunidad", sub: (entrada ? "Solicitud de la web" : "Alta rápida") + " · queda en " + cat.faseInicial.nombre + (resp === yo ? " a tu nombre" : " a nombre de " + corto(resp)), onClose },
+    return h(PanelLat, { T, titulo: "Nueva oportunidad", sub: (entrada ? (entrada.origen === "whatsapp" ? "Solicitud de WhatsApp" : "Solicitud de la web") : "Alta rápida") + " · queda en " + cat.faseInicial.nombre + (resp === yo ? " a tu nombre" : " a nombre de " + corto(resp)), onClose },
       h(Paso, { n: 1, titulo: "Quién es" },
         elegido
           ? h("div", { style: { border: "1px solid " + R.borde, background: R.fondo, borderRadius: "12px", padding: "10px 12px", display: "flex", alignItems: "center", gap: "10px" } },
@@ -4677,7 +4685,7 @@
   const ccaaDe = (prov) => PROV_CCAA[norm(prov || "")] || null;
   const IEDMT_SIT = [["normal", "Normal"], ["familia_numerosa", "Familia numerosa (−50 % más en la base)"], ["exento", "Exento"]];
 
-  const VENTAS_VER = "25/12 23:59";   // se sube en cada entrega para saber qué versión tiene abierta el navegador
+  const VENTAS_VER = "26/12 00:15";   // se sube en cada entrega para saber qué versión tiene abierta el navegador
   function ConfOferta({ ctx, o, conf, onClose, onHecho, enLinea, ajTick, promosEl, comEl, prov, aviso }) {
     const { T } = ctx;
     // Jose 24/12/2026: si cambia el vehículo de la oportunidad, manda el nuevo (cabecera con su precio de BC); el resto se mantiene
