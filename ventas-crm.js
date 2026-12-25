@@ -1389,7 +1389,7 @@
   // Los dan de alta todos; editan quien lo dio de alta, admin y gestores. Nunca se borran: baja con motivo.
   const esManual = (no) => /^MAN-/.test(String(no || ""));
   const puedeEditarManual = (ctx, m) => !!m && (ctx.rol === "admin" || ctx.gestor || (ctx.rol === "comercial" && m.created_by === ctx.yo));
-  const CAMPOS_MANUAL = ["tipo", "marca", "modelo", "carroceria", "distribucion", "chasis", "bastidor", "matricula", "codigo_ac", "kilometros", "fecha_matriculacion", "ubicacion", "precio_venta", "temporada", "fecha_entrada", "propietario_ficha_id", "nota"];
+  const CAMPOS_MANUAL = ["tipo", "marca", "modelo", "carroceria", "distribucion", "chasis", "bastidor", "matricula", "codigo_ac", "kilometros", "fecha_matriculacion", "ubicacion", "precio_venta", "temporada", "fecha_entrada", "propietario_ficha_id", "nota", "liquidacion"];
 
   // Propietario (Gestión de venta): una ficha del CRM; si no existe (puede no haber sido nunca cliente), se crea aquí.
   function PropietarioSel({ ctx, value, onChange }) {
@@ -1450,8 +1450,8 @@
       if (!f.tipo || !f.marca.trim() || !f.modelo.trim()) return setErr("Faltan el tipo, la marca o el modelo.");
       if (!f.bastidor.trim() && !f.matricula.trim()) return setErr("Indica el bastidor o la matrícula (sirven para no duplicarlo).");
       if (esGdV && !f.propietario_ficha_id) return setErr("Gestión de venta: indica el propietario.");
-      const datos = Object.fromEntries(CAMPOS_MANUAL.map((k) => [k, f[k] === "" ? null : ["kilometros", "precio_venta"].includes(k) ? Number(String(f[k]).replace(",", ".")) : f[k]]));
-      if (!esGdV) datos.propietario_ficha_id = null;
+      const datos = Object.fromEntries(CAMPOS_MANUAL.map((k) => [k, f[k] === "" ? null : ["kilometros", "precio_venta", "liquidacion"].includes(k) ? Number(String(f[k]).replace(",", ".")) : f[k]]));
+      if (!esGdV) { datos.propietario_ficha_id = null; delete datos.liquidacion; }   // script 83: liquidación solo en gestión de venta
       setGuardando(true);
       try {
         const r = inicial
@@ -1479,7 +1479,9 @@
           h(Field, { T, label: "Kilómetros" }, h(Txt, { T, type: "number", dec: 0, value: f.kilometros, onChange: set("kilometros") })),
           h(Field, { T, label: "1.ª matriculación" }, h(Txt, { T, type: "date", value: f.fecha_matriculacion, onChange: set("fecha_matriculacion") })),
           h(Field, { T, label: "Ubicación" }, h(Txt, { T, value: f.ubicacion, onChange: set("ubicacion") })),
-          h(Field, { T, label: "Precio de venta (€)" }, h(Txt, { T, type: "number", value: f.precio_venta, onChange: set("precio_venta") })),
+          h(Field, { T, label: esGdV ? "Precio de venta (€, sin IVA: es el precio final)" : "Precio de venta (€)" }, h(Txt, { T, type: "number", value: f.precio_venta, onChange: set("precio_venta") })),
+          // Jose 25/12/2026 (script 83): en gestión de venta, lo que hay que liquidar al propietario
+          esGdV ? h(Field, { T, label: "Liquidación al propietario (€)" }, h("span", { "data-ventas-vm-liquidacion": "1" }, h(Txt, { T, type: "number", value: f.liquidacion, onChange: set("liquidacion") }))) : null,
           h(Field, { T, label: "Temporada" }, h(Txt, { T, value: f.temporada, onChange: set("temporada") })),
           h(Field, { T, label: "Entrada en stock" }, h(Txt, { T, type: "date", value: f.fecha_entrada, onChange: set("fecha_entrada") }))),
         esGdV ? h("div", null, h(Lbl, { T }, "Propietario (Gestión de venta)", h("span", { style: { color: T.danger } }, " *")), h(PropietarioSel, { ctx, value: f.propietario_ficha_id || null, onChange: set("propietario_ficha_id") })) : null,
@@ -1543,6 +1545,8 @@
   function precioLista(x) {
     if (!x || x.precio_venta == null || !Number(x.precio_venta)) return null;
     if (esAlquiler(x)) return x.alq ? { precio: Number(x.alq.total), txt: "particular, mes " + x.alq.n + " (" + mesCorto(mesISOhoy()) + ")", iedmt: Number(x.alq.iedmt_efectivo), mes: mesISOhoy(), n: x.alq.n } : null;
+    // Jose 25/12/2026: en gestión de venta el vehículo no lleva IVA (su precio es el final)
+    if (/gesti/i.test(String(x.tipo || ""))) return { precio: Number(x.precio_venta), txt: "precio de venta, sin IVA (gestión de venta)", etq: "Precio (sin IVA)", sinIva: true };
     if (esRebu(x.rebu)) return { precio: Number(x.precio_venta), txt: "PVP de BC, ya es el precio final (REBU: IVA solo del margen; " + NOTA_PVP + ")", etq: "PVP (REBU)", rebu: true };
     return { precio: Number(x.precio_venta) * (1 + IVA), txt: "PVP + IVA (" + NOTA_PVP + ")", etq: "PVP + IVA" };
   }
@@ -2188,7 +2192,8 @@
         editarMan ? h(VehiculoManualForm, { ctx, inicial: man, onClose: () => setEditarMan(false), onGuardado: () => { setEditarMan(false); cargarManual(); } }) : null,
         man ? h("div", { "data-ventas-vm-info": "1", style: { fontSize: "12.5px", color: T.inkSoft, background: T.bgAlt, borderRadius: "9px", padding: "8px 10px" } },
           h(Chip, { c: "gris" }, "Alta manual"), " por " + corto(man.created_by) + " el " + fFecha(man.created_at) + ".",
-          prop ? h("span", null, " Propietario: ", h("b", { style: { color: T.ink } }, prop.nombre || "(sin nombre)"), " " + [prop.telefono, prop.email].filter(Boolean).join(" · ")) : null) : null,
+          prop ? h("span", null, " Propietario: ", h("b", { style: { color: T.ink } }, prop.nombre || "(sin nombre)"), " " + [prop.telefono, prop.email].filter(Boolean).join(" · ")) : null,
+          man && man.liquidacion != null ? h("span", { "data-ventas-veh-liquidacion": "1" }, " Liquidación al propietario: ", h("b", { style: { color: T.ink } }, eur2(man.liquidacion))) : null) : null,
         baja != null ? h("div", { "data-ventas-vm-baja-form": "1", style: { border: `1px solid ${CH.ambar.bd}`, background: CH.ambar.bg, borderRadius: "10px", padding: "8px", display: "flex", gap: "6px", alignItems: "flex-end", flexWrap: "wrap" } },
           h("div", { style: { flex: "1 1 260px" } }, h(Field, { T, label: "Motivo de la baja (no se borra; sale del stock)" }, h(Txt, { T, value: baja, onChange: setBaja, placeholder: "El propietario lo retira, error de alta…" }))),
           h("button", { type: "button", "data-ventas-vm-baja-ok": "1", onClick: darBaja, style: btn(T, "p") }, "Dar de baja"), h("button", { type: "button", onClick: () => setBaja(null), style: btn(T) }, "Cancelar")) : null,
@@ -4072,7 +4077,7 @@
                 h("b", { style: { color: T.ink, fontSize: "14px" } }, codVeh(sv)),
                 h("span", null, [sv.marca, sv.modelo].filter(Boolean).join(" ") || sv.descripcion || nv),
                 sv.tipo ? h(Chip, { c: "gris" }, sv.tipo) : null,
-                !alq && pmR != null ? h("span", null, gest ? "Precio de venta: " : "PVP de BC: ", h("b", { style: { color: T.ink } }, eurT(pmR)), " IVA incl.") : null,
+                !alq && pmR != null ? h("span", null, gest ? "Precio de venta: " : "PVP de BC: ", h("b", { style: { color: T.ink } }, eurT(pmR)), gest ? " sin IVA (precio final)" : " IVA incl.") : null,
                 alq ? h("span", { "data-ventas-precio-det": nv }, "Precio determinado: ", vehPrAct != null
                   ? h(React.Fragment, null, h("b", { style: { color: T.ink } }, eurT(vehPrAct)), " IVA incl." + (o.precio_detalle && o.precio_detalle.mes ? " · " + mesCorto(o.precio_detalle.mes) + (o.precio_detalle.n != null ? " (mes " + o.precio_detalle.n + ")" : "") : "") + (o.precio_detalle && o.precio_detalle.tipo ? " · " + (o.precio_detalle.tipo === "particular" ? "particular" : "exento") : ""))
                   : h("span", { style: { color: CH.ambar.fg } }, "sin fijar: tráelo o elige otro mes en el cuadro")) : null,
@@ -4445,8 +4450,10 @@
       } catch (e) { setErr(errTxt(e)); }
       setBuscando(false);
     }
+    const [elige, setElige] = useState(null);   // líneas del pack AC-000 para elegir una a una
     const anadir = (p) => setLineas(antesMo(lineas, [{ no: p.No, desc: p.Description || "", cant: 1, mat: n(p.Precio_oferta), hs: n(p.Horas_M_O) || 0, pct: pctDe(p.Profit_Percent), rep: true, tar: null }]));
-    async function traer() {
+    // Jose 25/12/2026: «debería dejar introducir accesorio de la AC-000»: elegir del pack uno a uno (elegir = true)
+    async function traer(elegir) {
       setErr(""); setOcup(true);
       try {
         const res = await sb().functions.invoke("ventas-bc-sync", { body: { pack: PACK_BC } });
@@ -4468,7 +4475,8 @@
             mat: c ? n(c.v) : null, hs: hh ? n(hh.v) || 0 : 0, pct: pm == null ? null : pm > 1 ? pm / 100 : pm, rep: true, tar: null };
         });
         if (!ls.length) throw new Error("BC no devuelve líneas del pack de accesorios.");
-        setLineas([...ls, ...(lineas || []).filter(esMo)]); setInfo({ empresa: eSel, kC, kH, kM });
+        if (elegir === true) setElige(ls);
+        else { setLineas([...ls, ...(lineas || []).filter(esMo)]); setInfo({ empresa: eSel, kC, kH, kM }); }
       } catch (e) { setErr(errTxt(e)); }
       setOcup(false);
     }
@@ -4483,10 +4491,18 @@
     return h("div", { "data-ventas-pack-bc": "1", style: { border: "1px solid " + R.borde, borderRadius: "10px", padding: "10px 12px" } },
       h("div", { style: { display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" } },
         h("b", { style: { color: R.tit } }, "Accesorios y mano de obra"),
-        h("button", { type: "button", "data-ventas-pack-traer": "1", disabled: ocup, onClick: traer, style: { ...btn(T), padding: "2px 10px", fontSize: "12px" } }, ocup ? "Leyendo BC…" : (lineas || []).some((a) => !esMo(a)) ? "Volver a leer el pack de BC" : "Añadir el pack (leer de BC)"),
+        h("button", { type: "button", "data-ventas-pack-traer": "1", disabled: ocup, onClick: () => traer(false), style: { ...btn(T), padding: "2px 10px", fontSize: "12px" } }, ocup ? "Leyendo BC…" : (lineas || []).some((a) => !esMo(a)) ? "Volver a leer el pack de BC" : "Añadir el pack (leer de BC)"),
+        h("button", { type: "button", "data-ventas-pack-elegir": "1", disabled: ocup, onClick: () => traer(true), style: { ...btn(T), padding: "2px 10px", fontSize: "12px" } }, "Elegir accesorios del pack"),
         (lineas || []).some((a) => !esMo(a)) ? h("button", { type: "button", "data-ventas-pack-quitar": "1", onClick: () => setLineas((lineas || []).filter(esMo)), style: { ...btn(T), padding: "2px 10px", fontSize: "12px" } }, "Quitar los accesorios") : null,
         h("span", { style: { fontSize: "11.5px", color: R.suave } }, "% = margen sobre venta. Las horas se cuestan y se repercuten a la tarifa de Parámetros." + (info ? " Leído de " + empCorta(info.empresa) + "." : ""))),
       err ? h("div", { style: { color: CH.rojo.fg, marginTop: "6px", fontSize: "12.5px" } }, err) : null,
+      elige ? h("div", { "data-ventas-pack-elige": "1", style: { marginTop: "6px", border: "1px solid " + R.borde, borderRadius: "8px", maxHeight: "220px", overflowY: "auto" } },
+        h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", padding: "4px 8px", fontSize: "12px", color: R.suave } },
+          "Pack " + PACK_BC + ": pulsa «Añadir» en los que quieras", h("button", { type: "button", onClick: () => setElige(null), style: { ...btn(T), padding: "1px 8px", fontSize: "11.5px" } }, "Cerrar")),
+        h("table", { style: { width: "100%", borderCollapse: "collapse", fontSize: "12.5px" } }, h("tbody", null, ...elige.map((a, i) => {
+          const ya = (lineas || []).some((x) => x.no && x.no === a.no);
+          return h("tr", { key: i }, td(a.no || "—", "left"), td(a.desc || "—", "left"), td(a.mat == null ? "—" : "coste " + eur2(a.mat)), td(a.hs ? numES(a.hs, 2) + " h" : "—"),
+            td(h("button", { type: "button", "data-ventas-pack-elige-anadir": a.no, onClick: () => setLineas(antesMo(lineas, [{ ...a }])), style: { ...btn(T), padding: "1px 8px", fontSize: "11.5px" } }, ya ? "Añadir otra" : "Añadir"))); })))) : null,
       !lineas || !lineas.length ? h("div", { style: { color: R.suave, marginTop: "6px", fontSize: "12.5px" } }, "Sin accesorios ni mano de obra.")
       : h("div", { style: { overflowX: "auto", marginTop: "6px" } }, h("table", { "data-ventas-pack-lineas": "1", style: { width: "100%", borderCollapse: "collapse", fontSize: "12.5px" } },
           h("thead", null, h("tr", null, th("Nº", "left"), th("Descripción", "left"), th("Cant."), th("Precio coste oferta"), th("Regalo"), th("%"), th("Horas"), th("Repercute M.O."), th("€/h cliente"), th("Coste"), th("Precio IVA incl."), th("Precio sin IVA"), th("Margen"), th("% total"), th(""))),
@@ -4530,7 +4546,7 @@
   const ccaaDe = (prov) => PROV_CCAA[norm(prov || "")] || null;
   const IEDMT_SIT = [["normal", "Normal"], ["familia_numerosa", "Familia numerosa (−50 % más en la base)"], ["exento", "Exento"]];
 
-  const VENTAS_VER = "25/12 03:00";   // se sube en cada entrega para saber qué versión tiene abierta el navegador
+  const VENTAS_VER = "25/12 04:00";   // se sube en cada entrega para saber qué versión tiene abierta el navegador
   function ConfOferta({ ctx, o, conf, onClose, onHecho, enLinea, ajTick, promosEl, comEl, prov, aviso }) {
     const { T } = ctx;
     // Jose 24/12/2026: si cambia el vehículo de la oportunidad, manda el nuevo (cabecera con su precio de BC); el resto se mantiene
@@ -4558,6 +4574,9 @@
     // Gestión de venta (script 81): liquidación al propietario y gastos directos, sin IVA; se guardan con el cálculo
     const [gLiq, setGLiq] = useState(o.gestion_liquidacion == null ? "" : String(o.gestion_liquidacion));
     const [gGas, setGGas] = useState(o.gestion_gastos == null ? "" : String(o.gestion_gastos));
+    // Script 83: si la oportunidad no tiene liquidación propia, la de la ficha del vehículo (alta manual)
+    const liqVeh = l && l.liquidacion_origen === "vehiculo" && l.liquidacion != null ? Number(l.liquidacion) : null;
+    useEffect(() => { if (o.gestion_liquidacion == null && liqVeh != null && gLiq === "") setGLiq(String(liqVeh)); }, [liqVeh]);
     const [iTab, setITab] = useState(null); const [iRed, setIRed] = useState(0.30);
     useEffect(() => { (async () => {
       const [t, p] = await Promise.all([leerSuave(sb().from("ventas_iedmt_ccaa").select("ccaa,tramo4,orden").order("orden").order("ccaa")), leerSuave(sb().from("ventas_parametro").select("valor").eq("clave", "iedmt_reduccion").maybeSingle())]);
@@ -4668,9 +4687,13 @@
       setErr(""); setOcup(true);
       try {
         if (packMal) throw new Error("Hay líneas del pack sin coste o con % de margen no válido: complétalas o quítalas.");
-        if (esG && (num(gLiq) !== (o.gestion_liquidacion == null ? null : Number(o.gestion_liquidacion)) || num(gGas) !== (o.gestion_gastos == null ? null : Number(o.gestion_gastos)))) {
+        if (esG) {
+          // Script 83: la liquidación sale de la ficha del vehículo; solo se guarda en la oportunidad si aquí se cambia
+          const liqBase = o.gestion_liquidacion != null ? Number(o.gestion_liquidacion) : liqVeh, cam = {};
           if (num(gLiq) == null) throw new Error("Pon la liquidación al propietario (sin IVA).");
-          await q(sb().from("ventas_oportunidad").update({ gestion_liquidacion: num(gLiq), gestion_gastos: num(gGas) }).eq("id", o.id));
+          if (num(gLiq) !== liqBase) cam.gestion_liquidacion = num(gLiq);
+          if (num(gGas) !== (o.gestion_gastos == null ? null : Number(o.gestion_gastos))) cam.gestion_gastos = num(gGas);
+          if (Object.keys(cam).length) await q(sb().from("ventas_oportunidad").update(cam).eq("id", o.id));
         }
         let g;
         try {
@@ -4848,7 +4871,8 @@
                   "Liquidación al propietario", h(NumInp, { T, "data-ventas-conf-liq": "1", disabled: fijo, value: gLiq, onChange: setGLiq, placeholder: "—", style: { ...inpP, width: "110px" } }), "€"),
                 h("div", { style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap", marginTop: "4px" } },
                   "Gastos directos", h(NumInp, { T, "data-ventas-conf-gas": "1", disabled: fijo, value: gGas, onChange: setGGas, placeholder: "0", style: { ...inpP, width: "110px" } }), "€"),
-                num(gLiq) == null ? h("div", { style: { fontSize: "11.5px", color: CH.ambar.fg } }, "Sin liquidación no hay margen ni comisión.") : null) : null,
+                num(gLiq) == null ? h("div", { style: { fontSize: "11.5px", color: CH.ambar.fg } }, "Sin liquidación no hay margen ni comisión. Se puede poner también en la ficha del vehículo (Stock).")
+                  : liqVeh != null && o.gestion_liquidacion == null && num(gLiq) === liqVeh ? h("div", { style: { fontSize: "11.5px", color: R.suave } }, "Liquidación de la ficha del vehículo.") : null) : null,
               h("div", { style: { fontWeight: 700, color: R.tit, marginTop: "6px" } }, "2. Al cliente, sobre el precio de venta"),
               h("div", { style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" } },
                 h(NumInp, { T, "data-ventas-conf-dto-pct": "1", disabled: fijo, value: dtoP, onChange: setDtoP, placeholder: "0", style: { ...inpP, width: "70px" } }), (pCon ? "% sobre el total ya restada la promoción" : "% sobre el total antes de descuentos"),
@@ -4886,7 +4910,7 @@
               Number(l.intereses) ? fila("+ Intereses Cetelem acumulados", eur2(l.intereses)) : null,
               fila("= Coste soportado", eur2(vSop), { b: true, linea: true }),
               h("div", { style: { height: "8px" } }),
-              fila(esG ? (l.rebu ? "Precio de venta (REBU, precio final)" : "Precio de venta + IVA") : l.rebu ? "PVP de BC (REBU, precio final)" : "PVP de BC + IVA", eur2(l.pvp_con_iva)),
+              fila(esG ? "Precio de venta (sin IVA, precio final)" : l.rebu ? "PVP de BC (REBU, precio final)" : "PVP de BC + IVA", eur2(l.pvp_con_iva)),
               fila("= Precio del vehículo IVA incl.", eurT(l.precio_con_iva), { b: true, linea: true }),
               fila(l.rebu ? "IVA del margen (REBU)" : "IVA", eur2(l.iva_importe)),
               fila("Precio sin IVA", eur2(l.precio_sin_iva)),
@@ -5081,6 +5105,7 @@
       + (ied ? "<tr><td>" + escH(ied.desc) + "<div class='tx'>" + escH(ied.detalle || "") + "</div></td><td class='n'>" + escH(eur2(ied.con)) + "</td></tr><tr class='g'><td>Total a pagar</td><td class='n'>" + escH(eurT(r2(tot + Number(ied.con || 0)))) + "</td></tr>" : "")
       + "</table>"
       + (rebu ? "<div class='nota'>Vehículo en régimen especial de bienes usados (REBU).</div>" : "")
+      + (veh && veh.detalle && veh.detalle.modalidad === "gestion" ? "<div class='nota'>Vehículo en gestión de venta por cuenta de su propietario: su precio no lleva IVA.</div>" : "")
       + (of.condiciones ? "<div class='nota'><b>Condiciones:</b> " + escH(of.condiciones).replace(/\n/g, "<br>") + "</div>" : "")
       + ((conds || []).length ? "<div class='cond'><b>Condiciones</b><ul>" + conds.map((c) => "<li>" + escH(c) + "</li>").join("") + "</ul></div>" : "")
       + "<div class='pie'>" + escH([e.razon_social || "AC-LLAR · vacaciones en autocaravana", e.registro].filter(Boolean).join(" · ")) + "</div></body></html>";
@@ -5114,6 +5139,25 @@
     return fe + (e === 1 ? " euro" : e && e % 1e6 === 0 ? " de euros" : " euros") + (ct ? " con " + apoc(ent(ct)) + (ct === 1 ? " céntimo" : " céntimos") : "");
   }
 
+  // Condiciones legales del recibo (Jose 25/12/2026: «paga de señal, efectos del incumplimiento y condiciones de
+  // devolución»). PENDIENTE DE DECISIÓN de Jose y de su asesoría: tipo de arras, plazo y casos de devolución.
+  const RECIBO_PLAZO_DIAS = 30;
+  function condicionesRecibo(r, d) {
+    const senal = Number(d.entregado_antes || 0) === 0 ? Number(r.importe || 0) : null;
+    return [
+      "Señal y arras. La primera cantidad entregada (" + (senal != null ? eur2(senal) + " €" : "la del recibo de la señal") + ") se entrega en concepto de señal y arras penitenciales "
+        + "(artículo 1454 del Código Civil) para reservar el vehículo descrito, que deja de ofrecerse a otros clientes. Las entregas a cuenta posteriores son pagos a cuenta del precio.",
+      "Formalización. La compraventa debe formalizarse, con el pago del resto del precio, en un plazo de " + RECIBO_PLAZO_DIAS + " días desde la fecha del primer recibo, salvo que se acuerde otra fecha por escrito. "
+        + "Todas las cantidades entregadas se descontarán del precio en la factura de venta.",
+      "Desistimiento del cliente. Si el cliente desiste de la compra o no la formaliza en el plazo por causa que no sea imputable al vendedor, perderá la señal. "
+        + "Las entregas a cuenta posteriores a la señal se le devolverán en un plazo máximo de 14 días.",
+      "Incumplimiento del vendedor. Si el vendedor no puede entregar el vehículo o desiste de la venta por causa imputable a él, devolverá al cliente el doble de la señal "
+        + "y el resto de cantidades entregadas, en un plazo máximo de 14 días.",
+      "Devolución íntegra. Se devolverán todas las cantidades entregadas, sin penalización, si la venta no puede realizarse por causa ajena a ambas partes "
+        + "(por ejemplo, si el vehículo sufre un daño antes de la entrega o no puede matricularse).",
+      "Las devoluciones se harán por el mismo medio de pago utilizado o por transferencia a la cuenta que indique el cliente. Este recibo justifica el pago y no es una factura."];
+  }
+
   function imprimirRecibo({ r, o }) {
     const w = window.open("", "_blank");
     if (!w) { window.alert("El navegador ha bloqueado la ventana nueva: permite las ventanas emergentes para el cockpit y vuelve a pulsar."); return; }
@@ -5143,6 +5187,7 @@
       + ".veh{display:grid;grid-template-columns:repeat(3,1fr);gap:4px 16px;border:1px solid #C9CED4;border-radius:8px;padding:10px 14px;margin-bottom:16px}.veh span{color:#5A646C;font-size:10.5px;display:block;text-transform:uppercase}"
       + ".cob{margin-left:auto;margin-top:12px;width:440px}.cob td{border:0;padding:4px 8px}.cob .g td{font-size:15px;font-weight:bold;border-top:2px solid #1E1E1E}"
       + ".firma{display:flex;justify-content:space-between;margin-top:40px;font-size:11.5px;color:#37424A}.firma div{width:45%;border-top:1px solid #37424A;padding-top:6px}"
+      + ".cond{margin-top:16px;font-size:10.5px;color:#37424A;line-height:1.45}.cond ol{margin:4px 0 0 16px;padding:0}.cond li{margin-bottom:3px}"
       + ".nota{margin-top:14px;color:#37424A;font-size:11.5px;line-height:1.5}.pie{margin-top:28px;font-size:10.5px;color:#5A646C;border-top:1px solid #C9CED4;padding-top:8px}"
       + ".anul{position:fixed;top:40%;left:0;right:0;text-align:center;font-size:90px;color:rgba(200,0,0,.18);transform:rotate(-20deg);font-weight:bold}"
       + ".acc{position:fixed;top:10px;right:10px}.acc button{background:#E98300;color:#1E1E1E;border:0;border-radius:8px;padding:8px 16px;font-weight:bold;cursor:pointer}@media print{.acc{display:none}}"
@@ -5160,8 +5205,9 @@
       + "<tr class='g'><td>Total entregado</td><td class='n'>" + escH(eur2(d.entregado_total)) + "</td></tr>"
       + "<tr><td>Pendiente de pago</td><td class='n'>" + escH(eur2(d.pendiente)) + "</td></tr></table>"
       + (rebu ? "<div class='nota'>Vehículo en régimen especial de bienes usados (REBU).</div>" : "")
+      + (veh && veh.detalle && veh.detalle.modalidad === "gestion" ? "<div class='nota'>Vehículo en gestión de venta por cuenta de su propietario: su precio no lleva IVA.</div>" : "")
       + (r.notas ? "<div class='nota'><b>Observaciones:</b> " + escH(r.notas).replace(/\n/g, "<br>") + "</div>" : "")
-      + "<div class='nota'>Este recibo justifica la entrega a cuenta indicada y no es una factura. La cantidad entregada se descontará del precio en la factura de venta.</div>"
+      + "<div class='cond'><b>Condiciones</b><ol>" + condicionesRecibo(r, d).map((c) => "<li>" + escH(c) + "</li>").join("") + "</ol></div>"
       + (anul ? "<div class='nota' style='color:#B00000'><b>Recibo anulado</b> el " + escH(fFechaHora(r.anulado_at)) + ": " + escH(r.anulado_motivo || "") + "</div>" : "")
       + "<div class='firma'><div>Recibí: " + escH(e.razon_social || "AC-LLAR") + "</div><div>El cliente: " + escH(nomCli) + "</div></div>"
       + "<div class='pie'>" + escH([e.razon_social || "AC-LLAR · vacaciones en autocaravana", e.registro].filter(Boolean).join(" · ")) + "</div></body></html>";
@@ -5360,6 +5406,7 @@
             ied ? h("tr", null, td(h(React.Fragment, null, ied.desc, h("div", { style: { fontSize: "12px", color: R.suave } }, ied.detalle)), "left"), td(""), td(eur2(ied.con))) : null,
             ied ? h("tr", { style: { borderTop: "1px solid " + R.borde } }, td("Total a pagar", "left", true), td(""), td(eurT(r2(tot + Number(ied.con || 0))), null, true)) : null))),
         rebu ? h("div", { style: { fontSize: "12px", color: R.suave } }, "Vehículo en régimen especial de bienes usados (REBU).") : null,
+        veh && veh.detalle && veh.detalle.modalidad === "gestion" ? h("div", { style: { fontSize: "12px", color: R.suave } }, "Vehículo en gestión de venta por cuenta de su propietario: su precio no lleva IVA.") : null,
         of.condiciones ? h("div", { style: { fontSize: "12.5px" } }, h("b", null, "Condiciones: "), of.condiciones) : null,
         h("div", { "data-ventas-oferta-conds": "1", style: { fontSize: "12px", color: R.suave } }, h("b", null, "Condiciones generales"),
           h("ul", { style: { margin: "4px 0 0 18px", padding: 0 } }, ...conds.map((c, i) => h("li", { key: i }, c)))),
