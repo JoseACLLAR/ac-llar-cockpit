@@ -2040,6 +2040,20 @@
                   linea("× " + pct(x.porcentaje) + " (gestión de venta)", eur2(x.comision_intermediacion)),
                   linea("Margen de accesorios y mano de obra sin IVA", eur2(x.margen_accesorios), true),
                   linea("× " + pct(x.porcentaje_accesorios), eur2(x.comision_accesorios))]; }
+              // Script 86 (Jose 25/12/2026): comisión del vehículo (su %) + 8 % del margen de accesorios y mano de obra
+              if (x.margen_vehiculo != null) {
+                const cBC = r2(Number(x.coste) + pf - dto);      // coste de BC sin los ajustes
+                return [
+                  linea("Precio del vehículo sin IVA" + (x.rebu ? " (REBU: sin el IVA del margen)" : ""), eur2(x.precio_real)),
+                  linea("− Coste unitario en BC", eur2(cBC)),
+                  pf ? linea("+ Promociones del fabricante (bajan el coste)", eur2(pf)) : null,
+                  Number(x.intereses) ? linea("− Intereses de Cetelem acumulados", eur2(x.intereses)) : null,
+                  dto ? linea("− Descuentos al cliente sin IVA (con la parte del cliente de las promociones)", eur2(dto)) : null,
+                  linea("= Margen del vehículo sin IVA", eur2(x.margen_vehiculo), true),
+                  linea("× " + pct(x.porcentaje) + (x.porcentaje_origen === "especial" ? " (liquidación especial)" : x.porcentaje_origen === "tope" ? " (limitado por vender bajo el PVP)" : ""), eur2(x.comision_vehiculo)),
+                  linea("Margen de accesorios y mano de obra sin IVA", eur2(x.margen_accesorios), true),
+                  linea("× " + pct(x.porcentaje_accesorios), eur2(x.comision_accesorios))];
+              }
               const cBC = r2(Number(x.coste) + pf - moc + mob + accm - dto);      // coste de BC sin los ajustes
               const vehM = r2(Number(x.precio_real) - cBC + pf - moc - Number(x.intereses || 0));
               return [
@@ -2055,7 +2069,7 @@
             })(),
             x.modalidad === "ocasion" ? linea("Días desde la compra (" + fFecha(x.fecha_compra) + ")", String(x.dias)) : null,
             x.modalidad === "ocasion" ? linea("PVP de BC (objetivo" + (x.rebu ? ", sin IVA del margen" : "") + ")", eur2(x.precio_objetivo)) : null,
-            x.modalidad === "gestion" && x.margen_intermediacion != null ? null : linea("Porcentaje" + (x.porcentaje_origen === "especial" ? " (liquidación especial)" : x.porcentaje_origen === "tope" ? " (limitado por vender bajo el PVP; tramo " + pct(x.porcentaje_tramo) + ")" : ""), pct(x.porcentaje)),
+            (x.modalidad === "gestion" && x.margen_intermediacion != null) || x.margen_vehiculo != null ? null : linea("Porcentaje" + (x.porcentaje_origen === "especial" ? " (liquidación especial)" : x.porcentaje_origen === "tope" ? " (limitado por vender bajo el PVP; tramo " + pct(x.porcentaje_tramo) + ")" : ""), pct(x.porcentaje)),
             linea("Comisión estimada", eurT(x.comision_total), true),
             linea("Rendimiento después de comisión", eur2(x.rendimiento)),
             (x.avisos || []).length ? h("div", { style: { color: CH.ambar.fg, marginTop: "4px" } }, x.avisos.join(" · ")) : null,
@@ -4685,7 +4699,7 @@
   const ccaaDe = (prov) => PROV_CCAA[norm(prov || "")] || null;
   const IEDMT_SIT = [["normal", "Normal"], ["familia_numerosa", "Familia numerosa (−50 % más en la base)"], ["exento", "Exento"]];
 
-  const VENTAS_VER = "26/12 00:15";   // se sube en cada entrega para saber qué versión tiene abierta el navegador
+  const VENTAS_VER = "26/12 00:50";   // se sube en cada entrega para saber qué versión tiene abierta el navegador
   function ConfOferta({ ctx, o, conf, onClose, onHecho, enLinea, ajTick, promosEl, comEl, prov, aviso }) {
     const { T } = ctx;
     // Jose 24/12/2026: si cambia el vehículo de la oportunidad, manda el nuevo (cabecera con su precio de BC); el resto se mantiene

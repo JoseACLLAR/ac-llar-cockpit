@@ -8946,15 +8946,14 @@ grant execute on function public.ventas_entrada_coger(uuid[]), public.ventas_ent
   public.ventas_entrada_descartar(uuid[], text), public.ventas_entrada_recuperar(uuid) to authenticated;
 
 -- ============================================================================
--- 71. GESTIÓN DE VENTA: PRECIO PROPIETARIO, MARGEN CON IVA Y COMISIÓN (Jose 25/12/2026). Detalle: sql/ventas_sandbox_86_gestion_precio_propietario.sql
---     Sustituye a la sección 69 (script 83, no ejecutado): con aplicar esta basta.
+-- 71. GESTIÓN DE VENTA: PRECIO PROPIETARIO, MARGEN CON IVA Y COMISIÓN; ACCESORIOS AL 8 % EN TODAS LAS VENTAS (Jose 25/12/2026).
+--     Detalle: sql/ventas_sandbox_86_gestion_precio_propietario.sql. Sustituye a la sección 69 (script 83, no ejecutado).
 -- ============================================================================
-
 alter table public.ventas_vehiculo_manual add column if not exists liquidacion numeric(12,2);   -- gestión: lo que se paga al propietario
 comment on column public.ventas_vehiculo_manual.liquidacion is 'Gestión de venta: precio propietario (sin IVA, entre particulares). Jose 25/12/2026.';
 
 insert into public.ventas_parametro (clave, valor, descripcion)
-values ('comision_accesorios_gestion', 0.08, 'Gestión de venta: % de comisión sobre el margen de accesorios y mano de obra')
+values ('comision_accesorios', 0.08, '% de comisión sobre el margen de accesorios y mano de obra (todas las ventas salvo alquiler)')
 on conflict (clave) do nothing;
 
 create or replace function public.ventas_oferta_vehiculo(p_op uuid, p_vehiculo text default null, p_precio_con_iva numeric default null,
@@ -9106,9 +9105,9 @@ begin
   -- Script 71 (Jose 24/12/2026): margen TOTAL de la oferta. Si la mano de obra taller se cobra, lo cobrado (sin IVA) sube
   -- el margen; el margen del pack y los accesorios del cálculo también suma.
   if modal in ('ocasion', 'nuevo_stock', 'nuevo_pedido') and coste is not null then
-    coste := coste - coalesce((aj ->> 'promo_fabricante')::numeric, 0) + coalesce((aj ->> 'mo_coste')::numeric, 0)
-             - coalesce((aj ->> 'mo_cobrado')::numeric, 0)    -- script 71: lo cobrado al cliente suma al margen
-             - coalesce((aj ->> 'acc_margen')::numeric, 0)    -- script 71: y el margen de los accesorios de la oferta
+    -- Script 86 (Jose 25/12/2026, «pon todos los accesorios al 8 %»): aquí solo el margen del VEHÍCULO (promociones del
+    -- fabricante y descuentos al cliente); accesorios y mano de obra van aparte, al 8 % de su margen (más abajo)
+    coste := coste - coalesce((aj ->> 'promo_fabricante')::numeric, 0)
              + coalesce((aj ->> 'dto_sin_iva')::numeric, 0);  -- script 72: el descuento al cliente baja el margen
   end if;
   r := public.ventas_comision_venta_formula(par, modal, precio, coste, d.intereses_cetelem, dias,
@@ -9123,13 +9122,24 @@ begin
     g_ivam := round((precio - g_liq) - (precio - g_liq) / (1 + iva_t), 2);
     g_mi := round(precio - g_liq - g_ivam - coalesce(o.gestion_gastos, 0) - coalesce((aj ->> 'dto_sin_iva')::numeric, 0), 2);
     g_ma := round(coalesce((aj ->> 'acc_margen')::numeric, 0) + coalesce((aj ->> 'mo_cobrado')::numeric, 0) - coalesce((aj ->> 'mo_coste')::numeric, 0), 2);
-    g_pa := coalesce((par ->> 'comision_accesorios_gestion')::numeric, 0.08);
+    g_pa := coalesce((par ->> 'comision_accesorios')::numeric, 0.08);
     g_ci := round(greatest(0, g_mi) * (r ->> 'porcentaje')::numeric, 2);
     g_ca := round(g_ma * g_pa, 2);
     r := r || jsonb_build_object('iva_margen', g_ivam, 'margen_intermediacion', g_mi, 'margen_accesorios', g_ma,
       'porcentaje_accesorios', g_pa, 'comision_intermediacion', g_ci, 'comision_accesorios', g_ca,
       'margen', round(g_mi + g_ma, 2), 'comision_total', greatest(0, round(g_ci + g_ca, 2)),
       'rendimiento', round(g_mi + g_ma - greatest(0, g_ci + g_ca), 2));
+  end if;
+  -- Script 86: nuevos y ocasión. Comisión del vehículo (fórmula de siempre) + 8 % del margen de accesorios y mano de obra
+  if modal in ('ocasion', 'nuevo_stock', 'nuevo_pedido') and coalesce((r ->> 'aplica')::boolean, false) then
+    g_ma := round(coalesce((aj ->> 'acc_margen')::numeric, 0) + coalesce((aj ->> 'mo_cobrado')::numeric, 0) - coalesce((aj ->> 'mo_coste')::numeric, 0), 2);
+    g_pa := coalesce((par ->> 'comision_accesorios')::numeric, 0.08);
+    g_ci := coalesce((r ->> 'comision_total')::numeric, 0);
+    g_ca := round(g_ma * g_pa, 2);
+    r := r || jsonb_build_object('margen_vehiculo', r -> 'margen', 'comision_vehiculo', g_ci, 'margen_accesorios', g_ma,
+      'porcentaje_accesorios', g_pa, 'comision_accesorios', g_ca,
+      'margen', round((r ->> 'margen')::numeric + g_ma, 2), 'comision_total', greatest(0, round(g_ci + g_ca, 2)),
+      'rendimiento', round((r ->> 'margen')::numeric + g_ma - greatest(0, g_ci + g_ca), 2));
   end if;
   if modal = 'nuevo_stock' and precio is not null then
     r := r || jsonb_build_object('simulacion_stock', public.ventas_nuevo_simular(veh, precio, least(trans, current_date)));
