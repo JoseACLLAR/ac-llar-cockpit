@@ -4699,7 +4699,7 @@
   const ccaaDe = (prov) => PROV_CCAA[norm(prov || "")] || null;
   const IEDMT_SIT = [["normal", "Normal"], ["familia_numerosa", "Familia numerosa (−50 % más en la base)"], ["exento", "Exento"]];
 
-  const VENTAS_VER = "26/12 00:50";   // se sube en cada entrega para saber qué versión tiene abierta el navegador
+  const VENTAS_VER = "26/12 01:20";   // se sube en cada entrega para saber qué versión tiene abierta el navegador
   function ConfOferta({ ctx, o, conf, onClose, onHecho, enLinea, ajTick, promosEl, comEl, prov, aviso }) {
     const { T } = ctx;
     // Jose 24/12/2026: si cambia el vehículo de la oportunidad, manda el nuevo (cabecera con su precio de BC); el resto se mantiene
@@ -4729,7 +4729,8 @@
     const [gGas, setGGas] = useState(o.gestion_gastos == null ? "" : String(o.gestion_gastos));
     // Script 83: si la oportunidad no tiene liquidación propia, la de la ficha del vehículo (alta manual)
     const liqVeh = l && l.liquidacion_origen === "vehiculo" && l.liquidacion != null ? Number(l.liquidacion) : null;
-    useEffect(() => { if (o.gestion_liquidacion == null && liqVeh != null && gLiq === "") setGLiq(String(liqVeh)); }, [liqVeh]);
+    // Script 87 (Jose 25/12/2026): manda el precio propietario de la ficha del vehículo; el de la oportunidad, solo si el vehículo no tiene
+    useEffect(() => { if (liqVeh != null) setGLiq(String(liqVeh)); }, [liqVeh]);
     const [iTab, setITab] = useState(null); const [iRed, setIRed] = useState(0.30);
     useEffect(() => { (async () => {
       const [t, p] = await Promise.all([leerSuave(sb().from("ventas_iedmt_ccaa").select("ccaa,tramo4,orden").order("orden").order("ccaa")), leerSuave(sb().from("ventas_parametro").select("valor").eq("clave", "iedmt_reduccion").maybeSingle())]);
@@ -4844,7 +4845,7 @@
           // Script 83: la liquidación sale de la ficha del vehículo; solo se guarda en la oportunidad si aquí se cambia
           const liqBase = o.gestion_liquidacion != null ? Number(o.gestion_liquidacion) : liqVeh, cam = {};
           if (num(gLiq) == null) throw new Error("Pon el precio propietario (sin IVA).");
-          if (num(gLiq) !== liqBase) cam.gestion_liquidacion = num(gLiq);
+          if (liqVeh == null && num(gLiq) !== liqBase) cam.gestion_liquidacion = num(gLiq);
           if (num(gGas) !== (o.gestion_gastos == null ? null : Number(o.gestion_gastos))) cam.gestion_gastos = num(gGas);
           if (Object.keys(cam).length) await q(sb().from("ventas_oportunidad").update(cam).eq("id", o.id));
         }
@@ -5024,11 +5025,11 @@
               esG ? h("div", { "data-ventas-conf-gestion": "1", style: { border: "1px solid " + R.borde, borderRadius: "8px", padding: "6px 8px", marginBottom: "4px" } },
                 h("div", { style: { fontWeight: 700, color: R.tit } }, "Gestión de venta (sin IVA, entre particulares)"),
                 h("div", { style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap", marginTop: "4px" } },
-                  "Precio propietario", h(NumInp, { T, "data-ventas-conf-liq": "1", disabled: fijo, value: gLiq, onChange: setGLiq, placeholder: "—", style: { ...inpP, width: "110px" } }), "€"),
+                  "Precio propietario", h(NumInp, { T, "data-ventas-conf-liq": "1", disabled: fijo || liqVeh != null, value: gLiq, onChange: setGLiq, placeholder: "—", style: { ...inpP, width: "110px" } }), "€"),
                 h("div", { style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap", marginTop: "4px" } },
                   "Gastos directos", h(NumInp, { T, "data-ventas-conf-gas": "1", disabled: fijo, value: gGas, onChange: setGGas, placeholder: "0", style: { ...inpP, width: "110px" } }), "€"),
                 num(gLiq) == null ? h("div", { style: { fontSize: "11.5px", color: CH.ambar.fg } }, "Sin precio propietario no hay margen ni comisión. Se pone en la ficha del vehículo (Stock).")
-                  : liqVeh != null && o.gestion_liquidacion == null && num(gLiq) === liqVeh ? h("div", { style: { fontSize: "11.5px", color: R.suave } }, "Precio propietario de la ficha del vehículo.") : null) : null,
+                  : liqVeh != null ? h("div", { "data-ventas-conf-liq-veh": "1", style: { fontSize: "11.5px", color: R.suave } }, "De la ficha del vehículo: se cambia en «Ver ficha» › «Editar datos».") : null) : null,
               h("div", { style: { fontWeight: 700, color: R.tit, marginTop: "6px" } }, esG ? "Al cliente, sobre el precio de venta" : "2. Al cliente, sobre el precio de venta"),
               h("div", { style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" } },
                 h(NumInp, { T, "data-ventas-conf-dto-pct": "1", disabled: fijo, value: dtoP, onChange: setDtoP, placeholder: "0", style: { ...inpP, width: "70px" } }), (pCon ? "% sobre el total ya restada la promoción" : "% sobre el total antes de descuentos"),
