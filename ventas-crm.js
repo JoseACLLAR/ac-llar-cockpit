@@ -161,11 +161,87 @@
     vacioTxt !== false ? h("option", { value: "" }, vacioTxt || "—") : null,
     options.map(([v, l]) => h("option", { key: v, value: String(v) }, l)));
 
+  // ----- Que no se pierda lo escrito (Jose 26/12/2026) -----
+  // Lo que ya existe y es sencillo se guarda solo (ficha); lo nuevo queda en borrador en este ordenador; lo delicado lleva
+  // botón y avisa al salir. PEND: formularios con botón que tienen cambios sin guardar ahora mismo.
+  const PEND = new Map(); let pendN = 0, abrirSalida = null;
+  function usePend(hay, txt, guardar) {
+    const id = useRef(0); if (!id.current) id.current = ++pendN;
+    const g = useRef(null); g.current = guardar || null;
+    useEffect(() => { if (hay) PEND.set(id.current, { txt, guardar: guardar ? () => g.current() : null }); else PEND.delete(id.current); return () => { PEND.delete(id.current); }; }, [hay, txt]);
+  }
+  // Hace la acción (cambiar de pestaña, cerrar…) o, si hay algo sin guardar, pregunta antes
+  const salir = (accion) => { if (!PEND.size || !abrirSalida) accion(); else abrirSalida({ accion, items: [...PEND.values()] }); };
+  // Esc cierra solo la ventana de más arriba, no todas las que haya abiertas
+  const VENTANAS = [];
+  function useEsc(onClose) {
+    const f = useRef(null); f.current = onClose;
+    useEffect(() => {
+      const yo = {}; VENTANAS.push(yo);
+      const t = (e) => { if (e.key === "Escape" && !e.defaultPrevented && VENTANAS[VENTANAS.length - 1] === yo) { e.preventDefault(); f.current(); } };
+      window.addEventListener("keydown", t);
+      return () => { window.removeEventListener("keydown", t); VENTANAS.splice(VENTANAS.indexOf(yo), 1); };
+    }, []);
+  }
+  function GuardaSalida({ T }) {
+    const [x, setX] = useState(null); const [ocup, setOcup] = useState(false);
+    useEffect(() => {
+      abrirSalida = setX;
+      const f = (e) => { if (PEND.size) { e.preventDefault(); e.returnValue = ""; } };   // cerrar o recargar la página
+      window.addEventListener("beforeunload", f);
+      return () => { abrirSalida = null; window.removeEventListener("beforeunload", f); };
+    }, []);
+    return x ? h(PreguntaSalida, { T, x, ocup, setOcup, cerrar: () => setX(null) }) : null;
+  }
+  function PreguntaSalida({ T, x, ocup, setOcup, cerrar }) {
+    useEsc(cerrar);
+    const puede = x.items.every((i) => i.guardar);
+    async function guardarYSeguir() {
+      setOcup(true); let bien = true;
+      try { for (const i of x.items) if (!(await i.guardar())) { bien = false; break; } } catch (e) { bien = false; }
+      setOcup(false); cerrar(); if (bien) x.accion();   // si no se pudo, el motivo sale en su pantalla
+    }
+    return h("div", { "data-ventas-salida": "1", style: { position: "fixed", inset: 0, background: "rgba(55,66,74,.45)", zIndex: 1200, display: "flex", alignItems: "center", justifyContent: "center", padding: "16px" } },
+      h("div", { role: "alertdialog", "aria-modal": "true", "aria-label": "Cambios sin guardar", style: { ...caja(T), width: "min(480px, 100%)", color: T.ink, boxShadow: "0 18px 50px rgba(0,0,0,.25)" } },
+        h("div", { style: { fontSize: "17px", fontWeight: 800, marginBottom: "6px" } }, "Hay cambios sin guardar"),
+        h("div", { style: { fontSize: "14px", marginBottom: "14px" } }, "En " + [...new Set(x.items.map((i) => i.txt))].join(" y en ") + ". Si sales ahora, se pierden."),
+        h("div", { style: { display: "flex", gap: "8px", flexWrap: "wrap", justifyContent: "flex-end" } },
+          h("button", { type: "button", "data-ventas-salida-perder": "1", disabled: ocup, onClick: () => { cerrar(); x.accion(); }, style: btn(T, "d") }, "Salir sin guardar"),
+          h("button", { type: "button", "data-ventas-salida-seguir": "1", autoFocus: true, disabled: ocup, onClick: cerrar, style: btn(T, puede ? null : "p") }, "Seguir editando"),
+          puede ? h("button", { type: "button", "data-ventas-salida-guardar": "1", disabled: ocup, onClick: guardarYSeguir, style: btn(T, "p") }, ocup ? "Guardando…" : "Guardar y seguir") : null)));
+  }
+  // Borradores de lo que aún no existe en la base: solo en este ordenador, por usuario, y caducan a las 24 horas (llevan
+  // datos de clientes). Se guardan solos medio segundo después de escribir y al cerrar la ventana o la página.
+  const BOR_H = 24 * 3600e3;
+  function purgarBorradores() {
+    try { for (const k of Object.keys(localStorage)) if (k.startsWith(LS + "bor:")) { const b = lsGet(k.slice(LS.length), null); if (!b || !(Date.now() - b.t < BOR_H)) localStorage.removeItem(k); } } catch (e) {}
+  }
+  const borrarBorrador = (k) => { try { localStorage.removeItem(LS + "bor:" + k); } catch (e) {} };
+  // hay: el usuario ha escrito algo que merezca guardarse. Devuelve { previo, usar, tirar, fin }; fin() al guardar de verdad.
+  function useBorrador(clave, valor, hay, restaurar) {
+    const [previo, setPrevio] = useState(() => { const b = lsGet("bor:" + clave, null); return b && Date.now() - b.t < BOR_H ? b : null; });
+    const u = useRef({}); u.current.valor = valor; u.current.hay = hay;
+    const escribir = () => { if (u.current.hay && !u.current.fin) { lsSet("bor:" + clave, { t: Date.now(), v: u.current.valor }); u.current.escrito = true; } };
+    const txt = hay ? JSON.stringify(valor) : "";
+    useEffect(() => {
+      if (!hay) { if (u.current.escrito) { borrarBorrador(clave); u.current.escrito = false; } return; }
+      const t = setTimeout(escribir, 500); return () => clearTimeout(t);
+    }, [txt]);
+    useEffect(() => { window.addEventListener("pagehide", escribir); return () => { window.removeEventListener("pagehide", escribir); escribir(); }; }, []);
+    return { previo, usar: () => { restaurar(previo.v); setPrevio(null); }, tirar: () => { if (!hay) borrarBorrador(clave); setPrevio(null); },
+      fin: () => { u.current.fin = true; borrarBorrador(clave); } };
+  }
+  const AvisoBorrador = ({ T, b }) => b.previo ? h("div", { "data-ventas-borrador": "1", style: { border: `1px solid ${CH.ambar.bd}`, background: CH.ambar.bg, color: CH.ambar.fg, borderRadius: "10px", padding: "8px 12px", marginBottom: "14px", display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap", fontSize: "13px" } },
+    h("span", { style: { flex: "1 1 220px" } }, h("b", null, "Lo dejaste a medias"), " (" + fFechaHora(b.previo.t) + ")."),
+    h("button", { type: "button", "data-ventas-borrador-usar": "1", onClick: b.usar, style: { ...btn(T, "p"), padding: "4px 10px" } }, "Recuperar lo que estabas escribiendo"),
+    h("button", { type: "button", "data-ventas-borrador-tirar": "1", onClick: b.tirar, style: { ...btn(T), padding: "4px 10px" } }, "Descartarlo")) : null;
+
   // Ventana modal y panel lateral
   // opaco: fondo liso que tapa lo de detrás (alta rápida, Jose 10/12/2026)
-  function Modal({ T, titulo, onClose, children, ancho, opaco }) {
-    useEffect(() => { const f = (e) => { if (e.key === "Escape") onClose(); }; window.addEventListener("keydown", f); return () => window.removeEventListener("keydown", f); }, []);
-    return h("div", { onMouseDown: (e) => { if (!opaco && e.target === e.currentTarget) onClose(); }, style: { position: "fixed", inset: 0, background: opaco ? T.bg : "rgba(15,27,46,.45)", zIndex: 1000, display: "flex", alignItems: "flex-start", justifyContent: "center", padding: "4vh 12px", overflowY: "auto" } },
+  // fijo: con formulario dentro; un clic fuera no la cierra (se perdería lo escrito)
+  function Modal({ T, titulo, onClose, children, ancho, opaco, fijo }) {
+    useEsc(onClose);
+    return h("div", { onMouseDown: (e) => { if (!opaco && !fijo && e.target === e.currentTarget) onClose(); }, style: { position: "fixed", inset: 0, background: opaco ? T.bg : "rgba(15,27,46,.45)", zIndex: 1000, display: "flex", alignItems: "flex-start", justifyContent: "center", padding: "4vh 12px", overflowY: "auto" } },
       h("div", { role: "dialog", "aria-modal": "true", "aria-label": titulo, style: { ...caja(T), width: "min(" + (ancho || 620) + "px, 100%)", padding: "20px", boxShadow: "0 18px 50px rgba(0,0,0,.25)" } },
         h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "14px" } },
           h("div", { style: { fontSize: "18px", fontWeight: 800, color: T.ink } }, titulo),
@@ -173,14 +249,14 @@
         children));
   }
   function Panel({ T, onClose, children }) {
-    useEffect(() => { const f = (e) => { if (e.key === "Escape" && !document.querySelector("[role=dialog][aria-label]")) onClose(); }; window.addEventListener("keydown", f); return () => window.removeEventListener("keydown", f); }, []);
+    useEsc(onClose);
     return h("div", { onMouseDown: (e) => { if (e.target === e.currentTarget) onClose(); }, style: { position: "fixed", inset: 0, background: "rgba(15,27,46,.45)", zIndex: 900, display: "flex", justifyContent: "flex-end" } },
       h("div", { role: "dialog", "aria-modal": "true", style: { width: "100%", height: "100%", overflowY: "auto", background: T.bg, padding: "18px 20px 60px", boxShadow: "-10px 0 40px rgba(0,0,0,.2)" } }, children));
   }
   // Ventana de alta rápida y actividades (rediseño parte 3, Jose 21/12/2026).
   // No se cierra con un clic fuera (se perdería lo escrito); sí con ✕, Cancelar o Esc.
   function PanelLat({ T, titulo, sub, onClose, children, ancho, alto, pie }) {
-    useEffect(() => { const f = (e) => { if (e.key === "Escape") onClose(); }; window.addEventListener("keydown", f); return () => window.removeEventListener("keydown", f); }, []);
+    useEsc(onClose);
     // Jose 21/12/2026: centrado, con la página de detrás desenfocada bajo un velo gris corporativo (ni negro ni blanco)
     return h("div", { style: { position: "fixed", inset: 0, background: "rgba(55,66,74,.38)", backdropFilter: "blur(7px) saturate(.8)", WebkitBackdropFilter: "blur(7px) saturate(.8)", zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center", padding: alto ? "1.5vh 1vw" : "3vh 16px" } },
       h("div", { role: "dialog", "aria-modal": "true", "aria-label": titulo, "data-ventas-panel-lat": "1", style: { width: "min(" + (ancho || 680) + "px, 100%)", maxHeight: alto || "94vh", background: R.card, borderRadius: "18px", overflow: "hidden", display: "flex", flexDirection: "column", boxShadow: "0 24px 70px rgba(30,30,30,.28)", fontFamily: FMARCA.body, color: R.tx } },
@@ -814,6 +890,7 @@
       return () => { vivo = false; };
     }, []);
     useEffect(() => lsSet("vista", vista), [vista]);
+    useEffect(() => { purgarBorradores(); }, []);
     useEffect(() => lsSet("ver_obj_detalle", verDetalle), [verDetalle]);
     useEffect(() => { if (yo) lsSet("filtro:" + yo, filtro); }, [filtro, yo]);
 
@@ -843,9 +920,10 @@
     if (!cat) return h("div", { style: { fontFamily: F.body } }, h(Aviso, { T, tipo: "error" }, err || "Error desconocido"));
 
     const nEnt = agruparEntradas((entradas || []).filter((e) => e.estado === "pendiente")).length;
-    const tabBtn = (id, l) => h("button", { key: id, role: "tab", "aria-selected": vista === id, onClick: () => setVista(id), style: { ...btn(T, vista === id ? "p" : null), padding: "6px 12px" } }, l);
+    const tabBtn = (id, l) => h("button", { key: id, role: "tab", "aria-selected": vista === id, onClick: () => (vista === id ? null : salir(() => setVista(id))), style: { ...btn(T, vista === id ? "p" : null), padding: "6px 12px" } }, l);
     const filtroSel = (val, vacioTxt, onChange, options) => h("div", { style: { width: "150px" } }, h(Sel, { T, value: val, vacioTxt, onChange, options }));
     return h("div", { style: { fontFamily: F.body, color: T.ink } },
+      h(GuardaSalida, { T }),
       h("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px", marginBottom: "10px" } },
         h("div", { style: { fontSize: "18px", fontWeight: 800, marginRight: "4px", borderLeft: `4px solid ${MARCA.principal}`, paddingLeft: "8px" } }, "Ventas"),
         h("div", { role: "tablist", style: { display: "flex", gap: "4px" } }, tabBtn("agenda", "Agenda"), tabBtn("entradas", "Entradas" + (nEnt ? " (" + nEnt + ")" : "")), tabBtn("buscar", "Buscar"), tabBtn("stock", "Stock"), verDir ? tabBtn("direccion", "Dirección") : null, verDir ? tabBtn("parametros", "Parámetros") : null),
@@ -1104,6 +1182,12 @@
     const [err, setErr] = useState("");
     const fichaCreada = useRef(null); // si falla la oportunidad, no repetir la ficha al reintentar
     const set = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
+    // Borrador (Jose 26/12/2026): si se cierra sin guardar, al volver se ofrece recuperarlo
+    const borV = { f, intC, intM, intV, elegido, anonimo, resp };
+    const borIni = useRef(null); if (borIni.current == null) borIni.current = JSON.stringify(borV);
+    const bor = useBorrador("alta:" + yo + (entrada ? ":" + entrada.id : ""), borV, JSON.stringify(borV) !== borIni.current, (v) => {
+      setF((x) => ({ ...x, ...v.f })); setIntC(v.intC || []); setIntM(v.intM || []); setIntV(v.intV || []); setElegido(v.elegido || null); setAnonimo(!!v.anonimo); if (v.resp) setResp(v.resp);
+      if ([v.intC, v.intM, v.intV].some((l) => l && l.length)) setVerInt(true); });
 
     // Busca duplicados por nombre, teléfono y correo mientras se escribe
     useEffect(() => {
@@ -1147,6 +1231,7 @@
         if (intM.length) await q(sb().from("ventas_oportunidad_modelo").insert(intM.map((id) => ({ oportunidad_id: op.id, modelo_id: id }))));
         if (intV.length) await q(sb().from("ventas_oportunidad_vehiculo").insert(intV.map((no) => ({ oportunidad_id: op.id, vehiculo_bc_no: no }))));
         if (!entrada) { lsSet("ult_canal", f.canal_id); lsSet("ult_centro", f.centro_id); }
+        bor.fin();
         onCreada(op.id);
       } catch (e) { setErr(errTxt(e)); setGuardando(false); }
     }
@@ -1161,6 +1246,7 @@
     const chipsCat = (lista, k, req, vacio) => { const o = cat.ops(lista); return o.length <= 8 ? h(ChipsSel, { opts: o, value: f[k], onChange: set(k), vacio }) : h(Sel, { T, value: f[k], onChange: set(k), options: o }); };
     const nInt = intC.length + intM.length + intV.length;
     return h(PanelLat, { T, titulo: "Nueva oportunidad", sub: (entrada ? (entrada.origen === "whatsapp" ? "Solicitud de WhatsApp" : "Solicitud de la web") : "Alta rápida") + " · queda en " + cat.faseInicial.nombre + (resp === yo ? " a tu nombre" : " a nombre de " + corto(resp)), onClose },
+      h(AvisoBorrador, { T, b: bor }),
       h(Paso, { n: 1, titulo: "Quién es" },
         elegido
           ? h("div", { style: { border: "1px solid " + R.borde, background: R.fondo, borderRadius: "12px", padding: "10px 12px", display: "flex", alignItems: "center", gap: "10px" } },
@@ -1575,6 +1661,8 @@
     const [err, setErr] = useState("");
     const [guardando, setGuardando] = useState(false);
     const set = (k) => (v) => setF((x) => ({ ...x, [k]: v == null ? "" : v }));
+    const borIni = useRef(null); if (borIni.current == null) borIni.current = JSON.stringify(f);
+    const bor = useBorrador("veh:" + ctx.yo + ":" + (inicial ? inicial.no : "nuevo"), f, JSON.stringify(f) !== borIni.current, (v) => setF((x) => ({ ...x, ...v })));
     const esGdV = /^gesti/i.test(norm(f.tipo));
     const lista = (l) => (cat.porLista[l] || []).filter((c) => c.activo).map((c) => c.nombre);
     const marcaCat = (cat.porLista.marca || []).find((c) => norm(c.nombre) === norm(f.marca));
@@ -1593,12 +1681,13 @@
           ? await q(sb().from("ventas_vehiculo_manual").update(datos).eq("no", inicial.no).select("no"))
           : await q(sb().from("ventas_vehiculo_manual").insert(datos).select("no"));
         if (!r || !r.length) throw new Error("No tienes permiso para editar este vehículo (solo quien lo dio de alta, un administrador o un gestor).");
-        await ctx.recargarStock(); onGuardado && onGuardado(r[0].no);
+        bor.fin(); await ctx.recargarStock(); onGuardado && onGuardado(r[0].no);
       } catch (e) { setErr(errTxt(e)); }
       setGuardando(false);
     }
-    return h(Modal, { T, titulo: inicial ? "Editar vehículo " + inicial.no : "Vehículo a mano", onClose, ancho: 760 },
+    return h(Modal, { T, titulo: inicial ? "Editar vehículo " + inicial.no : "Vehículo a mano", onClose, ancho: 760, fijo: true },
       h("div", { "data-ventas-veh-manual-form": "1", style: { display: "flex", flexDirection: "column", gap: "12px" } },
+        h(AvisoBorrador, { T, b: bor }),
         !inicial ? h("div", { style: { fontSize: "12.5px", color: T.inkSoft } }, "Para los de Gestión de venta y para cualquier vehículo que no llegue de BC o HQ. Se le da un código MAN-…; si después llega de BC, un administrador lo pasa a BC con sus oportunidades.") : null,
         dl("vm-marca", lista("marca")), dl("vm-modelo", modelos), dl("vm-carroceria", lista("carroceria")), dl("vm-distribucion", lista("distribucion")),
         h(Grid, { min: 170 },
@@ -2849,6 +2938,7 @@
     const [filas, setFilas] = useState(null); const [ed, setEd] = useState({});   // "ccaa|tramoN" → texto
     async function cargar() { try { setFilas(await q(sb().from("ventas_iedmt_ccaa").select("*").order("orden").order("ccaa"))); } catch (e) { setFilas([]); setErr(errTxt(e) + " (¿falta ejecutar el script 59?)"); } }
     useEffect(() => { cargar(); }, []);
+    usePend(Object.keys(ed).length > 0, "los tipos del IEDMT");
     async function guardar(r) {
       setErr(""); setMsg("");
       const cambio = {};
@@ -2883,6 +2973,7 @@
     const { T, fijaObj, personas } = ctx;
     const [filas, setFilas] = useState(null); const [ed, setEd] = useState(null);   // { id, numero, valor, motivo }
     const [num, setNum] = useState("");
+    usePend(!!ed, "el incentivo extraordinario");
     const cols = "id,numero,vehiculo_bc_no,responsable_email,incentivo_extra,incentivo_extra_motivo";
     async function cargar() { try { setFilas(await q(sb().from("ventas_oportunidad").select(cols).not("incentivo_extra", "is", null).order("numero", { ascending: false }))); } catch (e) { setFilas([]); setErr(errTxt(e)); } }
     useEffect(() => { cargar(); }, []);
@@ -2928,6 +3019,7 @@
   function Promociones({ ctx, th, td, setErr, setMsg, onCambio }) {
     const { T, fijaObj } = ctx;
     const [filas, setFilas] = useState(null); const [ed, setEd] = useState(null);   // fila en edición (o nueva: id null)
+    usePend(!!ed, "la promoción que estás editando");
     async function cargar() { try { setFilas(await q(sb().from("ventas_promocion").select("*").order("activa", { ascending: false }).order("nombre"))); } catch (e) { setFilas([]); setErr(errTxt(e) + " (¿falta ejecutar el script 59?)"); } }
     useEffect(() => { cargar(); }, []);
     const aForm = (r) => ({ id: r.id || null, nombre: r.nombre || "", clase: r.clase || "campana", tipo_cliente: r.tipo_cliente || "", tipo: r.tipo || "pct", valor: r.valor == null ? "" : r.tipo === "importe" ? String(Number(r.valor)).replace(".", ",") : pctS(r.valor),
@@ -2986,7 +3078,8 @@
     const [desde, setDesde] = useState(() => hoyISO().slice(0, 4) + "-01"); const [hasta, setHasta] = useState(() => hoyISO().slice(0, 7));
     const [err, setErr] = useState(""); const [msg, setMsg] = useState(""); const [ocupado, setOcupado] = useState(false);
     const [reparto, setReparto] = useState([]);   // comisión repartida entre responsables (script 66)
-    async function cargar() {
+    usePend(Object.keys(bor).length > 0 || !!(nuevoO || nuevoE || nuevoT || nuevoC), esPar ? "Parámetros" : "Dirección");
+    async function cargar(limpiar) {   // solo «Guardar» limpia lo escrito: guardar una promoción o un tipo no borra lo demás
       setErr("");
       try {
         const [p, t, c, k, hh, to, es, vv, rep] = await Promise.all([
@@ -3009,7 +3102,7 @@
         const hoyMs = new Date(hoyISO() + "T00:00:00").getTime();
         setVehOc(oc.map((x) => { const d = dd.find((y) => y.no === x.no) || {}; const c = d.factura_compra_fecha || d.fecha_stock;
           return { ...x, dias: c ? Math.round((hoyMs - new Date(String(c).slice(0, 10) + "T00:00:00").getTime()) / 86400000) : null }; }));
-        setPar(p || []); setTramos(t || []); setCoefs(c || []); setComis(k || []); setReparto(rep || []); setHist(hh || []); setBor({});
+        setPar(p || []); setTramos(t || []); setCoefs(c || []); setComis(k || []); setReparto(rep || []); setHist(hh || []); if (limpiar === true) setBor({});
         setTramosOc(to || []); setEspeciales(es || []);
       } catch (e) { setErr(errTxt(e) + " (¿están ejecutado el script 43?)"); }
     }
@@ -3058,7 +3151,7 @@
             if (!r || !r.length) throw new Error("Sin permiso para cambiarlo (solo Dirección).");
           }
         }
-        setMsg("Guardado. Se aplica a los cálculos desde ahora; las comisiones ya congeladas no cambian."); await cargar(); if (ctx.recargarStock) ctx.recargarStock();
+        setMsg("Guardado. Se aplica a los cálculos desde ahora; las comisiones ya congeladas no cambian."); await cargar(true); if (ctx.recargarStock) ctx.recargarStock();
       } catch (e) { setErr(errTxt(e)); }
       setOcupado(false);
     }
@@ -3346,6 +3439,7 @@
     const [nuevo, setNuevo] = useState({ email: "", nombre: "", rol: "comercial", cargo: "", password: "" });
     const [cuentas, setCuentas] = useState(null); // cuentas de Auth (solo admin); "x" si la función no está desplegada
     const [pwDe, setPwDe] = useState(null), [pw, setPw] = useState("");
+    usePend(!!(nuevo.email || nuevo.nombre || nuevo.password || pw), "Usuarios del CRM");
     const [quitar, setQuitar] = useState(null); // correo pendiente de confirmar «Quitar» (filas sin cuenta, Jose 21/12/2026)
     async function fn(body) {
       const { data, error } = await sb().functions.invoke("ventas-usuarios", { body });
@@ -3479,6 +3573,7 @@
       return b == null ? v !== "" && Number(v) !== 0 : v === "" || Number(v) !== Number(b); };
     const nCambios = Object.keys(borrador).filter((x) => { const [m, t] = x.split("|"); return cambiada(m, t); }).length;
     const num = (v) => (v === "" || v == null ? 0 : Number(v) || 0);
+    usePend(nCambios > 0, "los objetivos");
 
     async function cargarHist() {
       try { setHist(await q(sb().from("ventas_objetivo_historial").select("*").order("fecha", { ascending: false }).limit(30))); } catch (e) { setHist([]); }
@@ -3564,9 +3659,9 @@
     return h("div", { "data-ventas-objetivos-pantalla": "1", style: { display: "flex", flexDirection: "column", gap: "10px" } },
       h("section", { style: caja(T) },
         h(Titulo, { T, extra: h("div", { style: { display: "flex", alignItems: "center", gap: "6px" } },
-          h("button", { onClick: () => setTemp(temp - 1), style: btn(T), "aria-label": "Temporada anterior" }, "←"),
+          h("button", { onClick: () => (nCambios ? salir(() => setTemp(temp - 1)) : setTemp(temp - 1)), style: btn(T), "aria-label": "Temporada anterior" }, "←"),
           h("div", { style: { fontWeight: 800, fontSize: "16px", minWidth: "80px", textAlign: "center" } }, tempTxt(temp)),
-          h("button", { onClick: () => setTemp(temp + 1), style: btn(T), "aria-label": "Temporada siguiente" }, "→")) },
+          h("button", { onClick: () => (nCambios ? salir(() => setTemp(temp + 1)) : setTemp(temp + 1)), style: btn(T), "aria-label": "Temporada siguiente" }, "→")) },
           "Objetivos de compromisos · toda la empresa"),
         h("div", { style: { fontSize: "12.5px", color: T.inkSoft, marginBottom: "10px" } },
           "Nº de compromisos de compra por mes y tipo de vehículo. Temporada del 1 de septiembre al 31 de agosto. ",
@@ -3687,6 +3782,10 @@
     const selFase = useRef(null);
     const set = (k) => (v) => { setAviso(false); setF((x) => ({ ...x, [k]: v == null ? "" : v })); };
     const sd = (k) => (v) => setDat((x) => ({ ...x, [k]: v == null ? "" : v }));
+    const borIni = useRef(null); if (borIni.current == null) borIni.current = JSON.stringify(f);
+    const bor = useBorrador((act ? "acted:" + act.id : "act:" + op.id) + ":" + ctx.yo, { f, fase, dat }, JSON.stringify(f) !== borIni.current || !!fase, (v) => {
+      setF((x) => ({ ...x, ...v.f, ...(act ? {} : { fecha: v.f.fecha || x.fecha }) })); setDat((x) => ({ ...x, ...v.dat }));
+      if (!act && v.fase && cat.fase[v.fase]) setFase(String(v.fase)); });
     const faseNueva = (fase ? cat.fase[fase] : null) || faseAct;
     const cl = faseNueva.clave || "";
     const cambia = !act && String(faseNueva.id) !== String(op.fase_id);
@@ -3761,7 +3860,7 @@
           const r = await q(sb().from("ventas_actividad").update(fila).eq("id", act.id).select("id"));
           if (!r || !r.length) throw new Error("No tienes permiso para editar esta actividad (solo su autor o un administrador).");
         } else await q(sb().from("ventas_actividad").insert({ ...fila, oportunidad_id: op.id, autor_email: ctx.yo, fase_nueva_id: Number(faseNueva.id), datos_fase: cambia ? datosFase() : null }));
-        onHecho();
+        bor.fin(); onHecho();
       } catch (e) { setErr(errTxt(e)); setGuardando(false); }
     }
     const nota = (t) => h("div", { style: { fontSize: "12px", color: T.inkSoft, marginTop: "3px" } }, t);
@@ -3832,6 +3931,7 @@
     const fechaD = f.fecha ? new Date(f.fecha) : null;
     const haceRato = fechaD && !isNaN(fechaD) && Math.abs(Date.now() - fechaD.getTime()) > 3600e3;
     return h("div", { style: { display: "flex", flexDirection: "column", flex: 1 } },
+      h(AvisoBorrador, { T, b: bor }),
       !act ? h("div", { "data-ventas-tenias": "1", style: { background: R.sel, border: "1px solid #F2C48D", borderRadius: "12px", padding: "10px 12px", marginBottom: "16px", fontSize: "13px" } },
         h("span", { style: { fontWeight: 800, color: R.ambarTxt } }, "Tenías: "), textoProx(cat, op)) : null,
       h(Paso, { n: act ? null : 1, titulo: "Qué has hecho", extra: h("div", { style: { fontSize: "12.5px", color: R.suave } },
@@ -3880,6 +3980,11 @@
     // Ajustes de la venta (Jose 22/12/2026, script 60): horas de preparación del vehículo y su coste por hora
     "mo_horas_vehiculo", "mo_coste_hora"];
   const CAMPOS_FICHA = ["tipo_cliente", "nombre", "persona_contacto", "telefono", "telefono2", "email", "nif", "localidad", "provincia", "cp", "cliente_anterior", "preferencia_contacto"]; // ventas_ficha.observaciones: sin uso en pantalla (decisión de Jose 09/12)
+  // Se guardan solos al salir de la casilla (Jose 26/12/2026). El resto (precio, vehículo, señal, factura, fechas, centros,
+  // responsable, tipo de cliente…) sigue con «Guardar cambios»: afecta a comisiones, objetivos o promociones.
+  const AUTO_OP = ["autocaravana_interes_txt", "canal_id", "campana_id", "horizonte_id", "presupuesto_cliente", "financiacion", "entrega_usado", "peticiones_especiales", "observaciones"];
+  const AUTO_FICHA = CAMPOS_FICHA.filter((k) => k !== "tipo_cliente");
+  const NOMBRES_FICHA = { tipo_cliente: "Tipo de cliente", nombre: "Nombre", persona_contacto: "Persona de contacto", telefono: "Teléfono", telefono2: "Teléfono 2", email: "Correo", nif: "NIF", localidad: "Localidad", provincia: "Provincia", cp: "CP", cliente_anterior: "Cliente anterior", preferencia_contacto: "Prefiere contacto por" };
   const NUM = ["presupuesto_cliente", "importe_previsto", "importe_compromiso", "importe_final", "importe_senal", "iedmt_liberty", "gestion_liquidacion", "gestion_gastos", "mo_horas_vehiculo", "mo_coste_hora"];
   const IDS = ["fase_id", "vehiculo_modelo_id", "tipo_vehiculo_id", "centro_responsable_id", "centro_origen_id", "canal_id", "campana_id", "horizonte_id", "accion_siguiente_id", "motivo_perdida_id"];
   const BOOL = ["financiacion", "entrega_usado", "iedmt_no_paga", "exencion_confirmada", "alquiler_puente"];
@@ -3941,18 +4046,34 @@
     const [docsBC, setDocsBC] = useState(null); // ofertas abiertas de BC enlazadas (tarjeta «Ofertas BC»)
     const [nuevaAct, setNuevaAct] = useState(false);
     const [cambioVeh, setCambioVeh] = useState(null); // { no, motivo, donde }: cambio del vehículo comprometido pendiente de motivo
-    // Aviso de cambios sin guardar (Jose 20/12/2026; sin autoguardado): al salir de la ficha o registrar una actividad
+    // Autoguardado de los datos sencillos (Jose 26/12/2026)
+    const [auto, setAuto] = useState(null);                  // { e: "guardando" | "ok" | "mal", t, msg }
+    const [choques, setChoques] = useState([]);              // otro usuario cambió la misma casilla: { tabla, k, suyo }
+    const autoRef = useRef(null), autoCola = useRef(Promise.resolve(true)), autoN = useRef(0), autoRes = useRef("ok"), sucioRef = useRef({ op: {}, fi: {} });
+    const autoguardar = () => (autoCola.current = autoCola.current.then(() => (autoRef.current ? autoRef.current() : true)));
+    // Desplegables: al elegir. Las casillas de texto, al salir de ellas (onBlur del contenedor)
+    useEffect(() => {
+      const a = document.activeElement;
+      if (a && (a.tagName === "TEXTAREA" || (a.tagName === "INPUT" && a.type !== "checkbox"))) return;
+      autoguardar();
+    }, [op, fi]);
+    // Aviso de cambios sin guardar (Jose 20/12/2026): al salir de la ficha o registrar una actividad
     const [avisoSalir, setAvisoSalir] = useState(null);       // { accion, txt }
     const hayCambiosRef = useRef(false);
     const pedirRef = useRef(null);
-    const cerrar = () => (pedirRef.current ? pedirRef.current(onClose, "salir de la ficha") : onClose());
+    const cerrar = () => (pedirRef.current ? pedirRef.current(() => salir(onClose), "salir de la ficha") : onClose());
+    // Pestañas: dejar «Determinación del precio» con el cálculo sin guardar lo perdería
+    const irPest = (k) => { if (k !== pest) salir(() => { setPest(k); if (k === "historial") refrescarHist(); }); };
+    async function refrescarHist() { await autoCola.current; const r = await leerSuave(sb().from("ventas_historial").select("*").eq("oportunidad_id", id).order("fecha", { ascending: false }).limit(300)); if (r) setD((x) => (x ? { ...x, hist: r } : x)); }
     useEffect(() => {
       const f = (e) => { if (hayCambiosRef.current) { e.preventDefault(); e.returnValue = ""; } };
       window.addEventListener("beforeunload", f); return () => window.removeEventListener("beforeunload", f);
     }, []);
 
-    async function cargar() {
+    // todo === true: tras «Guardar cambios», deja las casillas como en la base. Si no, respeta lo que se está escribiendo.
+    async function cargar(todo) {
       try {
+        await autoCola.current; const n0 = autoN.current;
         // La vista resumen no trae las columnas añadidas después de crearla (tipo de comprador, IEDMT, precio objetivo…):
         // se leen de la tabla y se juntan (Jose 20/12/2026)
         const [res, base] = await Promise.all([q(sb().from("ventas_oportunidad_resumen").select("*").eq("id", id).single()),
@@ -3975,9 +4096,11 @@
             bc = (await leerClientesBC([ficha]))(ficha, empV);
           } catch (e) { bc = null; }
         }
+        if (n0 !== autoN.current) return cargar(todo);   // mientras se leía se guardó una casilla: se vuelve a leer
+        const su = todo === true ? { op: {}, fi: {} } : sucioRef.current;
         setD({ o, ficha, bc, intC: icat.map((r) => r.catalogo_id), intM: imod.map((r) => r.modelo_id), intV: iveh.map((r) => r.vehiculo_bc_no), vehs: iveh, acts, ofs, hist });
-        setOp(Object.fromEntries(CAMPOS_OP.map((k) => [k, aForm(k, o[k])])));
-        setFi(Object.fromEntries(CAMPOS_FICHA.map((k) => [k, aForm(k, ficha ? ficha[k] : (k === "tipo_cliente" ? "particular" : k === "cliente_anterior" || k === "preferencia_contacto" ? "desconocido" : null))])));
+        setOp((x) => Object.fromEntries(CAMPOS_OP.map((k) => [k, k in su.op ? x[k] : aForm(k, o[k])])));
+        setFi((x) => Object.fromEntries(CAMPOS_FICHA.map((k) => [k, k in su.fi ? x[k] : aForm(k, ficha ? ficha[k] : (k === "tipo_cliente" ? "particular" : k === "cliente_anterior" || k === "preferencia_contacto" ? "desconocido" : null))])));
       } catch (e) { setErr("No se pudo cargar la oportunidad: " + errTxt(e)); }
     }
     useEffect(() => { if (!d) return; (async () => {
@@ -3998,7 +4121,40 @@
     const cambiosFi = Object.fromEntries(CAMPOS_FICHA.filter((k) => !igual(aBD(k, fi[k]), d.ficha ? d.ficha[k] : (k === "tipo_cliente" ? "particular" : k === "cliente_anterior" || k === "preferencia_contacto" ? "desconocido" : null))).map((k) => [k, aBD(k, fi[k])]));
     const hayCambios = Object.keys(cambiosOp).length + Object.keys(cambiosFi).length > 0 || !!precioDet;
     hayCambiosRef.current = hayCambios;
-    const pedir = (accion, txt) => { if (hayCambiosRef.current) setAvisoSalir({ accion, txt }); else { setAvisoSalir(null); accion(); } };
+    sucioRef.current = { op: cambiosOp, fi: cambiosFi };
+    const enChoque = (tabla, k) => choques.some((c) => c.tabla === tabla && c.k === k);
+    // Lo que no se guarda solo: datos delicados y, si la oportunidad aún no tiene ficha, los del cliente (hay que crearla)
+    const conBoton = [...Object.keys(cambiosOp).filter((k) => !AUTO_OP.includes(k)).map((k) => NOMBRES_CAMPO[k] || k), ...Object.keys(cambiosFi).filter((k) => !d.ficha || !AUTO_FICHA.includes(k)).map((k) => NOMBRES_FICHA[k]), ...(precioDet ? ["Precio"] : [])];
+    // Guarda las casillas sencillas cambiadas. Devuelve true si no queda nada pendiente en la ficha.
+    autoRef.current = async () => {
+      const tandas = [["ventas_oportunidad", o.id, cambiosOp, AUTO_OP, o, "o"], d.ficha ? ["ventas_ficha", d.ficha.id, cambiosFi, AUTO_FICHA, d.ficha, "ficha"] : null].filter(Boolean)
+        .map(([t, idF, cam, lista, base, en]) => [t, idF, Object.fromEntries(Object.entries(cam).filter(([k]) => lista.includes(k) && !enChoque(t, k))), base, en]).filter(([, , cam]) => Object.keys(cam).length);
+      if (!tandas.length) { autoRes.current = choques.length ? "choque" : "ok"; return !conBoton.length && !choques.length; }
+      autoN.current++; setAuto({ e: "guardando" }); let nuevos = [];
+      try {
+        for (const [t, idF, cam, base, en] of tandas) {
+          if ("nombre" in cam && !cam.nombre && !bcManda && !d.ficha.crm_cliente_id) throw new Error("el nombre es obligatorio");
+          // ¿Lo ha cambiado otro mientras la ficha estaba abierta? No se pisa: se pregunta
+          const hoy = await q(sb().from(t).select(Object.keys(cam).join(",")).eq("id", idF).single());
+          const ch = Object.keys(cam).filter((k) => !igual(hoy[k], base[k]) && !igual(hoy[k], cam[k]));
+          const va = Object.fromEntries(Object.entries(cam).filter(([k]) => !ch.includes(k)));
+          if (Object.keys(va).length) { const r = await q(sb().from(t).update(va).eq("id", idF).select("id")); if (!r || !r.length) throw new Error("no tienes permiso para cambiarlo"); }
+          setD((x) => ({ ...x, [en]: { ...x[en], ...va, ...Object.fromEntries(ch.map((k) => [k, hoy[k]])) } }));
+          nuevos = [...nuevos, ...ch.map((k) => ({ tabla: t, k, suyo: hoy[k] }))];
+        }
+        if (nuevos.length) setChoques((c) => [...c, ...nuevos.filter((n) => !c.some((x) => x.tabla === n.tabla && x.k === n.k))]);
+        autoRes.current = nuevos.length || choques.length ? "choque" : "ok";
+        setAuto({ e: "ok", t: new Date().toISOString() }); autoN.current++;
+        await new Promise((r) => setTimeout(r, 30));   // que la pantalla tenga ya lo guardado antes del siguiente de la cola
+        return !conBoton.length && !choques.length && !nuevos.length;
+      } catch (e) { autoRes.current = "mal"; setAuto({ e: "mal", msg: errTxt(e) }); autoN.current++; return false; }
+    };
+    const resolver = (c, mio) => { if (!mio) (c.tabla === "ventas_ficha" ? setFi : setOp)((x) => ({ ...x, [c.k]: aForm(c.k, c.suyo) })); setChoques((l) => l.filter((x) => x !== c)); if (mio) setTimeout(autoguardar, 50); };
+    const pedir = async (accion, txt) => {
+      let limpio = !hayCambiosRef.current;
+      if (!limpio) { limpio = await autoguardar(); if (limpio) hayCambiosRef.current = false; }
+      if (limpio) { setAvisoSalir(null); accion(); } else setAvisoSalir({ accion, txt });
+    };
     pedirRef.current = pedir;
     const bcManda = !!(d.ficha && d.ficha.bc_no);
 
@@ -4008,19 +4164,24 @@
       if (d.ficha && !bcManda && !d.ficha.crm_cliente_id && "nombre" in cambiosFi && !cambiosFi.nombre) return setErr("El nombre es obligatorio mientras la ficha no esté vinculada con BC.");
       setGuardando(true);
       try {
+        // Primero lo sencillo, por su vía (comprueba si otro lo ha cambiado); aquí solo va lo que lleva botón
+        await autoguardar();
+        if (autoRes.current === "choque") throw new Error("Otra persona ha cambiado un dato que tú también has tocado. Elige arriba con cuál te quedas y vuelve a guardar.");
+        if (autoRes.current === "mal") throw new Error("No se pudieron guardar los cambios. El motivo sale arriba.");
         let fichaNueva = null;
-        if (Object.keys(cambiosFi).length) {
-          if (d.ficha) await q(sb().from("ventas_ficha").update(cambiosFi).eq("id", d.ficha.id));
+        const fiB = d.ficha ? Object.fromEntries(Object.entries(cambiosFi).filter(([k]) => !AUTO_FICHA.includes(k))) : cambiosFi;
+        if (Object.keys(fiB).length) {
+          if (d.ficha) await q(sb().from("ventas_ficha").update(fiB).eq("id", d.ficha.id));
           else fichaNueva = (await q(sb().from("ventas_ficha").insert(Object.fromEntries(CAMPOS_FICHA.map((k) => [k, aBD(k, fi[k])]).filter(([, v]) => v != null))).select("id").single())).id;
         }
-        const cambios = { ...cambiosOp };
+        const cambios = Object.fromEntries(Object.entries(cambiosOp).filter(([k]) => !AUTO_OP.includes(k)));
         if (fichaNueva) cambios.ficha_id = fichaNueva;
         if (precioDet) cambios.precio_detalle = precioDet;
         if (Object.keys(cambios).length) {
           const r = await q(sb().from("ventas_oportunidad").update(cambios).eq("id", o.id).select("id"));
           if (!r || !r.length) throw new Error("No tienes permiso para editar esta oportunidad (solo su responsable o un administrador).");
         }
-        setPrecioDet(null); await cargar(); setOk("Cambios guardados.");
+        setPrecioDet(null); setChoques([]); setAuto(null); await cargar(true); setOk("Cambios guardados.");
         setGuardando(false); return true;
       } catch (e) { setErr(errTxt(e)); }
       setGuardando(false); return false;
@@ -4082,7 +4243,7 @@
     const barraAviso = avisoSalir ? h("div", { "data-ventas-aviso-sin-guardar": "1", style: { border: `1px solid ${CH.ambar.bd}`, background: CH.ambar.bg, color: CH.ambar.fg, borderRadius: "10px", padding: "8px 12px", flex: "1 1 100%", display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap", fontSize: "13px" } },
       h("b", null, "Tienes cambios sin guardar."), h("span", null, "¿Qué hago antes de " + avisoSalir.txt + "?"), h("span", { style: { flex: 1 } }),
       h("button", { type: "button", "data-ventas-aviso-guardar": "1", disabled: guardando, onClick: async () => { const a = avisoSalir.accion; if (await guardar()) { setAvisoSalir(null); hayCambiosRef.current = false; a(); } else setAvisoSalir(null); }, style: btn(T, "p") }, "Guardar y seguir"),
-      h("button", { type: "button", "data-ventas-aviso-descartar": "1", onClick: () => { const a = avisoSalir.accion; setAvisoSalir(null); hayCambiosRef.current = false; setPrecioDet(null);
+      h("button", { type: "button", "data-ventas-aviso-descartar": "1", onClick: () => { const a = avisoSalir.accion; setAvisoSalir(null); hayCambiosRef.current = false; setPrecioDet(null); setChoques([]); setAuto(null);
         setOp(Object.fromEntries(CAMPOS_OP.map((k) => [k, aForm(k, o[k])])));
         setFi(Object.fromEntries(CAMPOS_FICHA.map((k) => [k, aForm(k, d.ficha ? d.ficha[k] : (k === "tipo_cliente" ? "particular" : k === "cliente_anterior" || k === "preferencia_contacto" ? "desconocido" : null))])));
         a(); }, style: btn(T) }, "Descartar cambios"),
@@ -4112,16 +4273,22 @@
     const meta = ["#" + o.numero, o.centro_responsable_id ? cat.nom(o.centro_responsable_id) : null, o.canal_id && cat.nom(o.canal_id) !== "—" ? cat.nom(o.canal_id) : null, o.fecha_entrada ? "entrada " + fFecha(o.fecha_entrada) : null].filter(Boolean).join(" · ");
     const subNombre = [d.ficha && d.ficha.bc_no ? "Cliente BC " + d.ficha.bc_no : "Sin vincular con BC", telCli(d.ficha, d.bc), mailCli(d.ficha, d.bc), "responsable " + (nomPersona(ctx.personas, o.responsable_email) || "—").split(" · ")[0]].filter(Boolean).join(" · ");
     return h(Panel, { T, onClose: cerrar },
-      h("div", { style: { maxWidth: pest === "vehiculo" ? "1880px" : "1440px", margin: "0 auto", fontFamily: F.body, color: R.tx, display: "flex", flexDirection: "column", gap: "16px" } },   // Jose 24/12/2026: más ancho para la rejilla de accesorios
+      h("div", { onBlur: () => setTimeout(autoguardar, 0), style: { maxWidth: pest === "vehiculo" ? "1880px" : "1440px", margin: "0 auto", fontFamily: F.body, color: R.tx, display: "flex", flexDirection: "column", gap: "16px" } },   // Jose 24/12/2026: más ancho para la rejilla de accesorios
       // Cabecera
       h("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "14px", position: "sticky", top: "-18px", background: T.bg, padding: "8px 0", zIndex: 2 } },
         h("button", { onClick: cerrar, "aria-label": "Volver a la agenda", style: { background: "none", border: "none", padding: 0, cursor: "pointer", fontFamily: "inherit", fontSize: "14px", color: R.tit } }, "← Volver"),
         h("span", { style: { fontSize: "14px", color: R.suave } }, meta),
-        hayCambios ? h(Chip, { c: "ambar" }, "Cambios sin guardar") : null,
+        conBoton.length ? h(Chip, { c: "ambar" }, "Sin guardar: " + conBoton.slice(0, 3).join(", ") + (conBoton.length > 3 ? "…" : "")) : null,
+        auto ? h("span", { "data-ventas-auto": auto.e, style: { fontSize: "13px", fontWeight: 600, color: auto.e === "mal" ? R.rojo : R.suave } }, auto.e === "guardando" ? "Guardando…" : auto.e === "ok" ? "✓ Guardado " + fFechaHora(auto.t).slice(-5) : "No se pudo guardar: " + auto.msg + ". Lo escrito sigue en pantalla. ",
+          auto.e === "mal" ? h("button", { type: "button", onClick: autoguardar, style: { ...btn(T), padding: "2px 8px", fontSize: "12px" } }, "Reintentar") : null) : null,
         h("div", { style: { flex: 1 } }),
         !editable ? h("span", { style: { fontSize: "12px", color: T.warn, fontWeight: 600 } }, "Solo lectura: no eres el responsable (puedes registrar actividades)") : null,
         h("button", { "data-ventas-guardar-ficha": "1", disabled: !hayCambios || guardando, onClick: guardar, style: { ...btnF(false), opacity: hayCambios ? 1 : 0.5, cursor: hayCambios ? "pointer" : "default" } }, guardando ? "Guardando…" : "Guardar cambios"),
-        h("button", { "data-ventas-banner-act": "1", onClick: () => pedir(() => { setPest("actividad"); setNuevaAct(true); }, "registrar la actividad"), style: btnF(true) }, "+ Registrar actividad"),
+        h("button", { "data-ventas-banner-act": "1", onClick: () => pedir(() => salir(() => { setPest("actividad"); setNuevaAct(true); }), "registrar la actividad"), style: btnF(true) }, "+ Registrar actividad"),
+        choques.map((c) => h("div", { key: c.tabla + c.k, "data-ventas-choque": c.k, style: { border: `1px solid ${CH.ambar.bd}`, background: CH.ambar.bg, color: CH.ambar.fg, borderRadius: "10px", padding: "8px 12px", flex: "1 1 100%", display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap", fontSize: "13px" } },
+          h("span", { style: { flex: "1 1 300px" } }, "Otra persona ha cambiado «" + (c.tabla === "ventas_ficha" ? NOMBRES_FICHA[c.k] : NOMBRES_CAMPO[c.k] || c.k) + "» mientras lo editabas. Ha puesto: ", h("b", null, String(valorLegible(cat, c.k, c.suyo == null ? null : String(c.suyo))).slice(0, 200))),
+          h("button", { type: "button", onClick: () => resolver(c, true), style: btn(T, "p") }, "Dejar lo mío"),
+          h("button", { type: "button", onClick: () => resolver(c, false), style: btn(T) }, "Usar lo suyo"))),
         barraAviso),
       // Resumen: nombre, fase en pasos y 4 tarjetas clave (la fase solo se cambia registrando una actividad)
       h("div", { "data-ventas-fase-banner": "1", style: { ...tarjeta({ padding: "22px 26px" }), display: "flex", flexDirection: "column", gap: "18px" } },
@@ -4154,7 +4321,7 @@
       h("div", { role: "tablist", style: { display: "flex", flexWrap: "wrap", gap: "4px", borderBottom: `1px solid ${R.borde}` } },
         // Jose 24/12/2026: a «Determinación del precio» solo se entra con el vehículo elegido en «Elección de vehículo»
         PEST.map(([k, l]) => h("button", { key: k, role: "tab", "aria-selected": pest === k, "data-ventas-pest": k, disabled: k === "vehiculo" && !vehElegido,
-          title: k === "vehiculo" && !vehElegido ? "Elige antes el vehículo en «Elección de vehículo»" : undefined, onClick: () => setPest(k),
+          title: k === "vehiculo" && !vehElegido ? "Elige antes el vehículo en «Elección de vehículo»" : undefined, onClick: () => irPest(k),
           style: { padding: "12px 18px", fontSize: "15px", fontFamily: "inherit", background: "none", border: "none", borderBottom: `3px solid ${pest === k ? MARCA.principal : "transparent"}`, marginBottom: "-1px", fontWeight: pest === k ? 700 : 400, color: pest === k ? R.tx : R.suave, cursor: k === "vehiculo" && !vehElegido ? "not-allowed" : "pointer", opacity: k === "vehiculo" && !vehElegido ? 0.45 : 1 } }, l))),
       pest === "actividad" ? panelPest(h(BloqueActividades, { ctx, sinBoton: true, o: { ...o, _intC: d.intC, _intM: d.intM, _intV: d.intV, _ficha: d.ficha, _bc: d.bc }, acts: d.acts, nueva: nuevaAct, setNueva: (v) => (v ? pedir(() => setNuevaAct(true), "registrar la actividad") : setNuevaAct(false)), onHecho: cargar }))
       : pest === "interes" ? panelPest(
@@ -4699,7 +4866,7 @@
   const ccaaDe = (prov) => PROV_CCAA[norm(prov || "")] || null;
   const IEDMT_SIT = [["normal", "Normal"], ["familia_numerosa", "Familia numerosa (−50 % más en la base)"], ["exento", "Exento"]];
 
-  const VENTAS_VER = "26/12 01:20";   // se sube en cada entrega para saber qué versión tiene abierta el navegador
+  const VENTAS_VER = "26/12 02:00";   // se sube en cada entrega para saber qué versión tiene abierta el navegador
   function ConfOferta({ ctx, o, conf, onClose, onHecho, enLinea, ajTick, promosEl, comEl, prov, aviso }) {
     const { T } = ctx;
     // Jose 24/12/2026: si cambia el vehículo de la oportunidad, manda el nuevo (cabecera con su precio de BC); el resto se mantiene
@@ -4878,7 +5045,7 @@
           }
           await q(sb().rpc("ventas_precio_calculo_cerrar", { p_conf: idConf, p_dto_eur: num(dtoE), p_dto_pct: num(dtoP) == null ? null : num(dtoP) / 100 }));
         } catch (e4) { onHecho(); throw new Error("Se guardó el cálculo, pero no el descuento ni el precio de la oportunidad: " + errTxt(e4)); }
-        prevBase.current = prevClave; setPrevia(null);
+        prevBase.current = prevClave; setPrevia(null); tocado.current = false; baseG.current = claveG;
         if (paraOferta) { setOcup(false); return idConf; }
         onHecho(); if (!enLinea) onClose(); else setOkG("Cálculo guardado: el total, IVA incluido, es ahora el precio de la oportunidad.");
       } catch (e) { setErr(errTxt(e)); }
@@ -4931,6 +5098,14 @@
       }, 700);
       return () => clearTimeout(t);
     }, [prevClave, listo, packMal]);
+    // Aviso al salir con el cálculo sin guardar (Jose 26/12/2026). «Sin guardar» = tocado por el usuario y distinto de lo que había:
+    // lo que se rellena solo al abrir no cuenta
+    const tocado = useRef(false), baseG = useRef("");
+    const claveG = JSON.stringify([accPayload(), num(ch), moV.tar, cobraMo, num(dtoE), num(dtoP), iCcaa, iSit, num(gLiq), num(gGas), notas]);
+    if (!tocado.current) baseG.current = claveG;
+    const sinGuardar = listo && !!(l && l.aplica) && !l.precio_fijado && claveG !== baseG.current;
+    const tocar = { onKeyDownCapture: () => { tocado.current = true; }, onPointerDownCapture: () => { tocado.current = true; }, onPasteCapture: () => { tocado.current = true; } };
+    usePend(sinGuardar, "la determinación del precio", async () => { const r = await guardar(true); if (r) onHecho(); return !!r; });
     const sumA = (k) => r2(accC.reduce((t, c) => t + (c.ok ? c[k] || 0 : 0), 0));
     const acc = { coste: sumA("coste"), sin: sumA("precio"), margen: sumA("margen"), cMat: sumA("cMat"), cMo: sumA("cMo"), pMat: sumA("pMat"), pMo: sumA("pMo") };
     const fijo = !!(l && l.precio_fijado);
@@ -4965,7 +5140,7 @@
     const pie = h("div", { style: { display: "flex", gap: "8px", justifyContent: "flex-end", alignItems: "center", flexWrap: "wrap" } },
       h("span", { style: { fontSize: "11.5px", color: okG ? CH.verde.fg : R.suave, marginRight: "auto" } }, okG || "«Guardar el cálculo» guarda este cálculo de trabajo (uno por oportunidad) y pone su total como precio de la oportunidad. «Pasar a oferta» crea la oferta en la pestaña Ofertas (no cambia aunque luego toques el cálculo); allí se van acumulando hasta que se acepta una. Nada se envía a BC."),
       enLinea ? null : h("button", { type: "button", onClick: onClose, style: btn(T) }, "Cancelar"),
-      l && l.aplica && !fijo ? h("button", { type: "button", "data-ventas-conf-guardar": "1", disabled: ocup || dtoMal, onClick: guardar, style: { ...btn(T, "p"), opacity: ocup || dtoMal ? 0.6 : 1 } }, ocup ? "Guardando…" : "Guardar el cálculo") : null,
+      l && l.aplica && !fijo ? h("button", { type: "button", "data-ventas-conf-guardar": "1", disabled: ocup || dtoMal, onClick: () => guardar(), style: { ...btn(T, "p"), opacity: ocup || dtoMal ? 0.6 : 1 } }, ocup ? "Guardando…" : "Guardar el cálculo") : null,
       // Jose 24/12/2026: aquí se hace la foto fija que pasa a Ofertas (se guarda antes el cálculo)
       l && l.aplica && !fijo && enLinea ? h("button", { type: "button", "data-ventas-conf-a-oferta": "1", disabled: ocup || dtoMal, onClick: aOferta, style: { ...btn(T), opacity: ocup || dtoMal ? 0.6 : 1 } }, "Pasar a oferta") : null);
     // Ventana casi a pantalla completa y pie fijo con «Guardar» (Jose 24/12/2026)
@@ -5128,10 +5303,10 @@
 ))),
 ));
     // En la pestaña «Determinación del precio» (Jose 24/12/2026) el cálculo va dentro de la pestaña, sin ventana
-    if (enLinea) return h("div", { "data-ventas-conf-enlinea": "1", style: { display: "flex", flexDirection: "column", gap: "12px" } }, cuerpo,
+    if (enLinea) return h("div", { ...tocar, "data-ventas-conf-enlinea": "1", style: { display: "flex", flexDirection: "column", gap: "12px" } }, cuerpo,
       h("div", { "data-ventas-version": VENTAS_VER, style: { fontSize: "10.5px", color: R.suave, textAlign: "right" } }, "Versión del CRM de ventas: " + VENTAS_VER),
-      l && l.aplica ? h("div", { style: { borderTop: "1px solid " + R.borde, paddingTop: "10px" } }, pie) : null);
-    return h(PanelLat, { T, titulo: "Cálculo de la oferta", sub: "#" + o.numero + (veh ? " · " + veh : ""), ancho: 2400, alto: "97vh", pie, onClose }, cuerpo);
+      l && l.aplica ? h("div", { style: { borderTop: "1px solid " + R.borde, paddingTop: "10px" } }, sinGuardar ? h("div", { "data-ventas-conf-sin-guardar": "1", style: { textAlign: "right", marginBottom: "6px" } }, h(Chip, { c: "ambar" }, "Cálculo sin guardar")) : null, pie) : null);
+    return h(PanelLat, { T, titulo: "Cálculo de la oferta", sub: "#" + o.numero + (veh ? " · " + veh : ""), ancho: 2400, alto: "97vh", pie, onClose: () => salir(onClose) }, h("div", tocar, cuerpo));
   }
 
   // Cálculo vivo de la oferta en «Vehículo y precio» (flujo nuevo, parte 1; Jose 24/12/2026, script 70): un solo cálculo por
@@ -5381,6 +5556,7 @@
     const numOf = (of) => o.numero + "-" + (ordOf.findIndex((x) => x.id === of.id) + 1);
     const [f, setF] = useState({ oferta: "", fecha: hoyISO(), importe: "", forma: "", notas: "" });
     const [anu, setAnu] = useState(null); const [ocup, setOcup] = useState(false);
+    usePend(!!(f.importe || f.notas), "el recibo que estás haciendo");
     const num = (v) => (v === "" || v == null ? null : Number(String(v).replace(",", ".")));
     const set = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
     async function cargar() {
@@ -5575,6 +5751,7 @@
   function EmpresasOferta({ ctx }) {
     const { T } = ctx;
     const [ls, setLs] = useState(null); const [ed, setEd] = useState({}); const [err, setErr] = useState(""); const [msg, setMsg] = useState("");
+    usePend(Object.values(ed).some(Boolean), "los datos de la empresa");
     async function cargar() { try { setLs(await q(sb().from("ventas_empresa_doc").select("*"))); } catch (e) { setLs(false); } }
     useEffect(() => { cargar(); }, []);
     if (ls === false) return h("div", { style: { ...caja(T), fontSize: "12.5px", color: T.inkFaint } }, "Datos de la empresa en las ofertas: falta ejecutar el script 77.");
@@ -5601,6 +5778,7 @@
     const { T, cat } = ctx;
     const vacia = { fecha: hoyISO(), vehiculo_bc_no: o.vehiculo_bc_no || null, presupuesto_bc: "", importe: "", condiciones: "", estado: "presentada" };
     const [f, setF] = useState(null);
+    usePend(!!f, "la oferta que estás registrando");
     const [err, setErr] = useState("");
     const set = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
     // Ofertas y pedidos abiertos en BC (script 38; copia diaria): los del cliente vinculado y los de las autocaravanas
