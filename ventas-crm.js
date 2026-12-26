@@ -1208,7 +1208,7 @@
     const borV = { f, intC, intM, intV, elegido, anonimo, resp };
     const borIni = useRef(null); if (borIni.current == null) borIni.current = JSON.stringify(borV);
     const bor = useBorrador("alta:" + yo + (entrada ? ":" + entrada.id : ""), borV, JSON.stringify(borV) !== borIni.current, (v) => {
-      setF((x) => ({ ...x, ...v.f })); setIntC(v.intC || []); setIntM(v.intM || []); setIntV(v.intV || []); setElegido(v.elegido || null); setAnonimo(!!v.anonimo); if (v.resp) setResp(v.resp);
+      setF((x) => ({ ...x, ...v.f })); setIntC(v.intC || []); setIntM(v.intM || []); setIntV(v.intV || []); setElegido(v.elegido || null); setAnonimo(!!v.anonimo); if (v.resp && !para) setResp(v.resp);
       if ([v.intC, v.intM, v.intV].some((l) => l && l.length)) setVerInt(true); });
 
     // Busca duplicados por nombre, teléfono y correo mientras se escribe
@@ -4888,7 +4888,7 @@
   const ccaaDe = (prov) => PROV_CCAA[norm(prov || "")] || null;
   const IEDMT_SIT = [["normal", "Normal"], ["familia_numerosa", "Familia numerosa (−50 % más en la base)"], ["exento", "Exento"]];
 
-  const VENTAS_VER = "26/12 02:15";   // se sube en cada entrega para saber qué versión tiene abierta el navegador
+  const VENTAS_VER = "26/12 02:20";   // se sube en cada entrega para saber qué versión tiene abierta el navegador
   function ConfOferta({ ctx, o, conf, onClose, onHecho, enLinea, ajTick, promosEl, comEl, prov, aviso }) {
     const { T } = ctx;
     // Jose 24/12/2026: si cambia el vehículo de la oportunidad, manda el nuevo (cabecera con su precio de BC); el resto se mantiene
