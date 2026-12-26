@@ -809,6 +809,7 @@
     const [verCom, setVerCom] = useState(true); // comisiones visibles (Jose 20/12/2026, script 52: interruptor de Dirección)
     const [texto, setTexto] = useState("");
     const [alta, setAlta] = useState(false);
+    const [asignada, setAsignada] = useState("");
     const [entradas, setEntradas] = useState(null); // solicitudes de la web (script 84)
     const [errEnt, setErrEnt] = useState("");
     const [abierta, setAbierta] = useState(null);
@@ -947,6 +948,7 @@
           const enLista = verAplazadas ? grupos.reactivar : [...grupos.nuevas, ...grupos.atrasadas, ...grupos.hoy, ...grupos.proximas];
           const selOp = enLista.find((o) => o.id === selId) || enLista[0] || null;
           return h(React.Fragment, null,
+            h(AvisoEntradas, { ctx, entradas, onVer: () => salir(() => setVista("entradas")) }),
             h(CabeceraAgenda, { ctx, grupos, opsFiltro: filtradas, objetivos, errObj, verDetalle, setVerDetalle }),
             verDetalle ? h(PanelAgenda, { ctx, opsFiltro: filtradas, objetivos, errObj, soloTabla: true }) : null,
             h("div", { style: { display: "flex", flexWrap: "wrap", gap: "20px", alignItems: "flex-start" } },
@@ -956,7 +958,7 @@
             h(PrioridadVenta, { ctx, onVerStock: () => setVista("stock"), onNueva: (no) => setAlta({ veh: no }) }),
             h(CerradasTemporada, { ctx, opsFiltro: filtradas, onAbrir: setAbierta }));
         })()
-        : vista === "entradas" ? h(Entradas, { ctx, entradas, err: errEnt, recargar: recargarEntradas, onCrear: (g) => setAlta({ entrada: g }), onAbrir: setAbierta })
+        : vista === "entradas" ? h(Entradas, { ctx, asignada, entradas, err: errEnt, recargar: recargarEntradas, onCrear: (g, para) => { setAsignada(""); setAlta({ entrada: g, para }); }, onAbrir: setAbierta })
         : vista === "stock" ? h(StockPantalla, { ctx, texto, onAbrir: setAbierta, onNueva: (no) => setAlta({ veh: no }) })
         // «Objetivos» va dentro de Dirección (Jose 21/12/2026: pestaña quitada)
         : vista === "direccion" && verDir ? h("div", { style: { display: "flex", flexDirection: "column", gap: "18px" } },
@@ -971,10 +973,12 @@
           h("div", { style: { padding: "6px 10px", fontSize: "12px", color: T.inkSoft } }, filtradas.length + " oportunidades (no se muestran las anuladas)"),
           filtradas.slice(0, 300).map((o) => h(FilaOp, { key: o.id, ctx, o, ancha: true, onAbrir: setAbierta, onActividad: setActDe })),
           filtradas.length > 300 ? h("div", { style: { padding: "6px 10px", fontSize: "12px", color: T.inkSoft } }, "Hay más resultados: afina la búsqueda.") : null),
-      alta ? h(AltaRapida, { ctx, vehiculoInicial: alta.veh || null, entrada: alta.entrada || null, onClose: () => { if (alta.entrada) soltarEntrada(alta.entrada); setAlta(false); }, onCreada: async (id) => {
+      alta ? h(AltaRapida, { ctx, vehiculoInicial: alta.veh || null, entrada: alta.entrada || null, para: alta.para || null, onClose: () => { if (alta.entrada) soltarEntrada(alta.entrada); setAlta(false); }, onCreada: async (id, resp, numero) => {
         const ent = alta.entrada; let fallo = "";
         if (ent) { try { await q(sb().rpc("ventas_entrada_enlazar", { p_ids: ent.ids, p_op: id })); } catch (e) { fallo = errTxt(e); } recargarEntradas(); }
         setAlta(false); await recargar();
+        // Asignada a otro (Jose 26/12/2026): se queda en Entradas para seguir repartiendo, sin abrir la ficha
+        if (ent && !fallo && resp !== yo) return setAsignada("Oportunidad #" + numero + " creada a nombre de " + corto(resp) + ". Le saldrá en su agenda.");
         if (fallo) setErr("La oportunidad se ha creado, pero la solicitud sigue en Entradas (" + fallo + "). No crees otra: usa «Añadir a» esa oportunidad."); setAbierta(id); setAvisoAlta(true); } }) : null,
       // Aviso tras crear (Jose 23/12/2026)
       avisoAlta ? h(Modal, { T, titulo: "Oportunidad creada", ancho: 460, onClose: () => setAvisoAlta(false) },
@@ -1105,12 +1109,26 @@
     const min = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
     return { txt: min < 60 ? min + " min" : min < 1440 ? Math.floor(min / 60) + " h" : Math.floor(min / 1440) + (min < 2880 ? " día" : " días"), c: min >= 120 ? "rojo" : min >= 30 ? "ambar" : "gris" };
   }
-  function Entradas({ ctx, entradas, err, recargar, onCrear, onAbrir }) {
+  // Aviso en la agenda (Jose 26/12/2026): si los comerciales no cogen una solicitud, tiene que asignarla el jefe de ventas
+  function AvisoEntradas({ ctx, entradas, onVer }) {
+    const jefe = ctx.rol === "admin" || ctx.gestor;
+    const libres = agruparEntradas((entradas || []).filter((e) => e.estado === "pendiente")).filter((g) => !g.cogida_por); // de más antigua a más nueva
+    if (!libres.length) return null;
+    const tarde = libres.filter((g) => espera(g.desde).c === "rojo").length, c = CH[tarde ? "rojo" : "ambar"], uno = (n, a, b) => n + " " + (n === 1 ? a : b);
+    const txt = jefe && tarde
+      ? "Tienes que asignar " + uno(tarde, "solicitud", "solicitudes") + ": más de 2 horas sin que nadie la" + (tarde === 1 ? "" : "s") + " coja." + (libres.length > tarde ? " Hay " + uno(libres.length - tarde, "más reciente", "más recientes") + "." : "")
+      : uno(libres.length, "solicitud nueva sin responsable", "solicitudes nuevas sin responsable") + (jefe ? ". Si nadie la" + (libres.length === 1 ? "" : "s") + " coge, tendrás que asignarla" + (libres.length === 1 ? "" : "s") + "." : ". La que cojas queda a tu nombre.");
+    return h("div", { "data-ventas-aviso-entradas": tarde, role: "status", style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "10px", marginBottom: "12px", padding: "10px 14px", borderRadius: "12px", background: c.bg, border: "1px solid " + c.bd, color: c.fg, fontSize: "14px", fontWeight: 700 } },
+      h("div", { style: { flex: "1 1 260px" } }, txt, h("span", { style: { fontWeight: 400 } }, " La más antigua espera desde hace " + espera(libres[0].desde).txt + ".")),
+      h("button", { type: "button", onClick: onVer, style: { ...btn(ctx.T, "p"), padding: "6px 14px" } }, jefe ? "Asignar" : "Ver solicitudes"));
+  }
+  function Entradas({ ctx, asignada, entradas, err, recargar, onCrear, onAbrir }) {
     const { T, cat, ops, yo } = ctx;
     const [sel, setSel] = useState(null);
     const [msg, setMsg] = useState("");
     const [ocupado, setOcupado] = useState(false);
     const [verDesc, setVerDesc] = useState(false);
+    const jefe = ctx.rol === "admin" || ctx.gestor;
     const grupos = useMemo(() => agruparEntradas((entradas || []).filter((e) => e.estado === "pendiente")), [entradas]);
     const desc = (entradas || []).filter((e) => e.estado === "descartada").sort((a, b) => String(b.resuelta_at).localeCompare(String(a.resuelta_at)));
     const abiertasDe = (g) => { const k = claveEnt(g); return ops.filter((o) => ["abierta", "aplazada"].includes((cat.fase[o.fase_id] || {}).tipo) &&
@@ -1121,6 +1139,7 @@
     return h("div", { "data-ventas-entradas": "1", style: { display: "flex", flexDirection: "column", gap: "12px", maxWidth: "980px" } },
       h("div", { style: { fontSize: "13px", color: T.inkSoft } }, "Solicitudes que llegan por el formulario de la web y por el chatbot de WhatsApp. La que cojas queda a tu nombre."),
       h(Aviso, { T, tipo: "error" }, msg),
+      asignada ? h("div", { "data-ventas-asignada": "1" }, h(Aviso, { T }, asignada)) : null,
       entradas && !grupos.length ? h("div", { style: { ...caja(T), color: T.inkSoft } }, "No hay solicitudes pendientes.") : null,
       grupos.map((g) => {
         const w = espera(g.desde), ab = abiertasDe(g), otro = g.cogida_por && g.cogida_por !== yo;
@@ -1144,6 +1163,9 @@
                 onClick: () => hacer(async () => { await q(sb().rpc("ventas_entrada_anadir", { p_ids: g.ids, p_op: o.id })); await ctx.recargar(); }), style: { ...chico("p"), padding: "3px 9px" } }, "Añadir a #" + o.numero)))) : null,
           h("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px" } },
             h("button", { type: "button", "data-ventas-entrada-crear": "1", disabled: ocupado || otro, onClick: () => hacer(async () => { await q(sb().rpc("ventas_entrada_coger", { p_ids: g.ids })); onCrear(g); }), style: chico(ab.length ? null : "p") }, ab.length ? "Crear otra oportunidad" : "Crear oportunidad"),
+            // El jefe elige comercial y se abre el alta ya a su nombre
+            jefe && !otro ? h("div", { "data-ventas-entrada-asignar": "1", style: { width: "190px" } }, h(Sel, { T, value: "", vacioTxt: "Asignar a…", disabled: ocupado,
+              onChange: (v) => { if (v) hacer(async () => { await q(sb().rpc("ventas_entrada_coger", { p_ids: g.ids })); onCrear(g, v); }); }, options: ctx.personas.filter((p) => p.email !== yo).map((p) => [p.email, p.nombre || corto(p.email)]) })) : null,
             sel === g.id
               ? h(React.Fragment, null, h("span", { style: { fontSize: "13px", color: T.inkSoft } }, "Motivo:"),
                 MOTIVOS_ENT.map(([k, l]) => h("button", { key: k, type: "button", "data-ventas-entrada-motivo": k, disabled: ocupado || otro, onClick: () => { setSel(null); hacer(() => q(sb().rpc("ventas_entrada_descartar", { p_ids: g.ids, p_motivo: k }))); }, style: chico() }, l)),
@@ -1160,7 +1182,7 @@
   }
 
   // ================= alta rápida =================
-  function AltaRapida({ ctx, onClose, onCreada, vehiculoInicial, entrada }) { // entrada: solicitud de la bandeja «Entradas»
+  function AltaRapida({ ctx, onClose, onCreada, vehiculoInicial, entrada, para }) { // para: comercial elegido por el jefe en «Asignar a…» · entrada: solicitud de la bandeja «Entradas»
     const { T, cat, yo, ops } = ctx;
     const [f, setF] = useState(() => ({
       nombre: "", telefono: "", email: "",
@@ -1170,7 +1192,7 @@
       fecha: toLocalInput(new Date().toISOString()), prox_nota: "Contactar",
       ...(entrada ? altaDeEntrada(cat, entrada) : {}),
     }));
-    const [resp, setResp] = useState(yo); // solo admin y gestores pueden cambiarlo, y solo desde Entradas (Jose 25/12/2026)
+    const [resp, setResp] = useState(para || yo); // solo admin y gestores pueden cambiarlo, y solo desde Entradas (Jose 25/12/2026)
     const [intC, setIntC] = useState([]);
     const [intM, setIntM] = useState(() => { return entrada ? modelosDeEntrada(cat, entrada) : []; });
     const [intV, setIntV] = useState(() => (vehiculoInicial ? [vehiculoInicial] : []));
@@ -1232,7 +1254,7 @@
         if (intV.length) await q(sb().from("ventas_oportunidad_vehiculo").insert(intV.map((no) => ({ oportunidad_id: op.id, vehiculo_bc_no: no }))));
         if (!entrada) { lsSet("ult_canal", f.canal_id); lsSet("ult_centro", f.centro_id); }
         bor.fin();
-        onCreada(op.id);
+        onCreada(op.id, resp || yo, op.numero);
       } catch (e) { setErr(errTxt(e)); setGuardando(false); }
     }
 
@@ -4866,7 +4888,7 @@
   const ccaaDe = (prov) => PROV_CCAA[norm(prov || "")] || null;
   const IEDMT_SIT = [["normal", "Normal"], ["familia_numerosa", "Familia numerosa (−50 % más en la base)"], ["exento", "Exento"]];
 
-  const VENTAS_VER = "26/12 02:00";   // se sube en cada entrega para saber qué versión tiene abierta el navegador
+  const VENTAS_VER = "26/12 02:15";   // se sube en cada entrega para saber qué versión tiene abierta el navegador
   function ConfOferta({ ctx, o, conf, onClose, onHecho, enLinea, ajTick, promosEl, comEl, prov, aviso }) {
     const { T } = ctx;
     // Jose 24/12/2026: si cambia el vehículo de la oportunidad, manda el nuevo (cabecera con su precio de BC); el resto se mantiene
