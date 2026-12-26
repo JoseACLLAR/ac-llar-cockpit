@@ -3452,6 +3452,9 @@
   // - Cargo del CRM (ventas_gestor, nuestra): jefe de ventas, gerente o responsable del CRM. No se borra: se desactiva.
   // - Cuenta para entrar (alta, contraseña, desactivar): Edge Function ventas-usuarios, solo administrador (Jose 21/12/2026).
   const ROLES_COCKPIT = [["comercial", "Comercial"], ["admin", "Administrador"], ["taller", "Taller"], ["alquiler", "Alquiler"]];
+  // El cockpit puede tener más roles (limpieza, lavadero…). Aquí no se asignan, pero se enseñan tal cual: si no, el
+  // desplegable marcaría otro y parecería que la cuenta tiene un rol que no tiene.
+  const rolesPara = (r) => (!r || ROLES_COCKPIT.some(([v]) => v === r) ? ROLES_COCKPIT : [[r, r.charAt(0).toUpperCase() + r.slice(1) + " (otra app)"], ...ROLES_COCKPIT]);
   const CARGOS = [["jefe_ventas", "Jefe de ventas"], ["gerente", "Gerente"], ["responsable_crm", "Responsable del CRM"]];
   function UsuariosCRM({ ctx }) {
     const { T, rol, gestor, yo } = ctx;
@@ -3509,6 +3512,9 @@
     async function alta() {
       const email = String(nuevo.email || "").trim().toLowerCase();
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return setErr("Escribe un correo válido.");
+      // Si ya está en la lista con otro rol, el alta se lo cambiaría sin avisar
+      const ya = (perf || []).find((x) => String(x.email).toLowerCase() === email);
+      if (esAdmin && ya && ya.rol && ya.rol !== nuevo.rol) return setErr(email + " ya está en el cockpit con el rol " + lbl(rolesPara(ya.rol), ya.rol) + ". Cámbialo en su fila si de verdad quieres cambiarlo.");
       const conCuenta = esAdmin && Array.isArray(cuentas) && nuevo.password;
       if (conCuenta && nuevo.password.length < 8) return setErr("La contraseña necesita al menos 8 caracteres.");
       await hacer(async () => {
@@ -3540,15 +3546,15 @@
           td(u.nombre || "—", { fontWeight: 700 }),
           td(u.email, { color: R.suave }),
           td(esAdmin ? h("select", { disabled: ocupado || u.email === yo, value: u.rol || "", onChange: (e) => e.target.value && ponRol(u.email, e.target.value), style: selS, title: u.email === yo ? "Tu propio rol no se cambia desde aquí" : "" },
-              u.rol ? null : h("option", { value: "" }, "Sin rol"), ROLES_COCKPIT.map(([v, l]) => h("option", { key: v, value: v }, l)))
-            : u.rol ? lbl(ROLES_COCKPIT, u.rol) : "—"),
+              u.rol ? null : h("option", { value: "" }, "Sin rol"), rolesPara(u.rol).map(([v, l]) => h("option", { key: v, value: v }, l)))
+            : u.rol ? lbl(rolesPara(u.rol), u.rol) : "—"),
           td(gestor || esAdmin ? h("select", { disabled: ocupado, value: u.cargo || "", onChange: (e) => ponCargo(u.email, u.nombre, e.target.value || null, u.g), style: selS },
               h("option", { value: "" }, "Sin cargo"), CARGOS.map(([v, l]) => h("option", { key: v, value: v }, l)))
             : u.cargo ? lbl(CARGOS, u.cargo) : "—"),
           Array.isArray(cuentas) ? td(!u.cta ? h("span", { style: { color: R.ambarTxt, fontWeight: 700 } }, "Sin cuenta")
             : u.cta.desactivada ? h("span", { style: { color: R.rojo, fontWeight: 700 } }, "Desactivada")
             : h("span", null, "Activa", h("span", { style: { color: R.suave, fontSize: "12px" } }, " · " + (u.cta.ultimo_login ? "último acceso " + fFechaHora(u.cta.ultimo_login) : "nunca ha entrado")))) : null,
-          Array.isArray(cuentas) ? td(!u.cta && esAdmin && u.email !== yo ? (quitar === u.email
+          Array.isArray(cuentas) ? td(!u.cta && esAdmin && u.email !== yo && rolesPara(u.rol) === ROLES_COCKPIT ? (quitar === u.email
               ? h("span", { style: { display: "inline-flex", gap: "6px", alignItems: "center" } }, "¿Quitar?",
                 h("button", { type: "button", disabled: ocupado, onClick: () => quitarFila(u), style: { ...btn(T, "d"), padding: "4px 10px" } }, "Sí, quitar"),
                 h("button", { type: "button", onClick: () => setQuitar(null), style: { ...btn(T), padding: "4px 10px" } }, "No"))
@@ -4976,7 +4982,7 @@
   const ccaaDe = (prov) => PROV_CCAA[norm(prov || "")] || null;
   const IEDMT_SIT = [["normal", "Normal"], ["familia_numerosa", "Familia numerosa (−50 % más en la base)"], ["exento", "Exento"]];
 
-  const VENTAS_VER = "26/12 02:50";   // se sube en cada entrega para saber qué versión tiene abierta el navegador
+  const VENTAS_VER = "26/12 03:05";   // se sube en cada entrega para saber qué versión tiene abierta el navegador
   function ConfOferta({ ctx, o, conf, onClose, onHecho, enLinea, ajTick, promosEl, comEl, prov, aviso }) {
     const { T } = ctx;
     // Jose 24/12/2026: si cambia el vehículo de la oportunidad, manda el nuevo (cabecera con su precio de BC); el resto se mantiene
