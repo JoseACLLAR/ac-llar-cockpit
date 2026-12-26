@@ -3301,13 +3301,13 @@ create trigger ventas_oportunidad_vehiculo_libre
 revoke execute on function
   public.ventas_catalogo_es(bigint, text), public.ventas_cetelem_cargar(jsonb, boolean), public.ventas_clave(text),
   public.ventas_cliente_bc_existe(text, text), public.ventas_distribucion_clave(text), public.ventas_email(),
-  public.ventas_es_gestor(), public.ventas_fecha(text), public.ventas_norm(text), public.ventas_num(text),
+  public.ventas_es_gestor(), public.ventas_norm(text),
   public.ventas_puede_editar(uuid), public.ventas_vehiculo_asegurar(text)
   from public, anon;
 grant execute on function
   public.ventas_catalogo_es(bigint, text), public.ventas_cetelem_cargar(jsonb, boolean), public.ventas_clave(text),
   public.ventas_cliente_bc_existe(text, text), public.ventas_distribucion_clave(text), public.ventas_email(),
-  public.ventas_es_gestor(), public.ventas_fecha(text), public.ventas_norm(text), public.ventas_num(text),
+  public.ventas_es_gestor(), public.ventas_norm(text),
   public.ventas_puede_editar(uuid), public.ventas_vehiculo_asegurar(text)
   to authenticated;
 
