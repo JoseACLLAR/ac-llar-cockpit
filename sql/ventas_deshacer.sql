@@ -36,9 +36,10 @@ begin
   end loop;
 end $$;
 
--- Vistas (16)
+-- Vistas (17)
 drop view if exists
   public.ventas_bc_cliente_unico,
+  public.ventas_bc_pedido_pendiente,
   public.ventas_comision_reparto,
   public.ventas_oportunidad_reparto,
   public.ventas_oportunidad_resumen,
@@ -55,7 +56,7 @@ drop view if exists
   public.ventas_vehiculo_vendido,
   public.ventas_vehiculo_venta;
 
--- Tablas (47), con sus policies, triggers, índices y secuencias
+-- Tablas (49), con sus policies, triggers, índices y secuencias
 drop table if exists
   public.ventas_accion,
   public.ventas_actividad,
@@ -65,6 +66,7 @@ drop table if exists
   public.ventas_bc_factura,
   public.ventas_bc_factura_compra,
   public.ventas_bc_pedido_compra,
+  public.ventas_bc_pedido_op,
   public.ventas_bc_producto,
   public.ventas_catalogo,
   public.ventas_cetelem_archivo,
@@ -103,9 +105,10 @@ drop table if exists
   public.ventas_vehiculo_historial,
   public.ventas_vehiculo_iva,
   public.ventas_vehiculo_manual,
-  public.ventas_vehiculo_prorroga;
+  public.ventas_vehiculo_prorroga,
+  public.ventas_vehiculo_retirado;
 
--- Funciones (119)
+-- Funciones (123)
 drop function if exists
   public.ventas_actividad_antes(),
   public.ventas_actividad_despues(),
@@ -199,12 +202,14 @@ drop function if exists
   public.ventas_oportunidad_reglas(),
   public.ventas_oportunidad_resp_valida(),
   public.ventas_oportunidad_responsable_reglas(),
+  public.ventas_oportunidad_retirado(),
   public.ventas_oportunidad_traza(),
   public.ventas_oportunidad_vehiculo_libre(),
   public.ventas_oportunidad_zf_importe_factura(),
   public.ventas_param(),
   public.ventas_parametro_traza(),
   public.ventas_parametro_traza2(),
+  public.ventas_pedido_bc_traer(p_empresa text, p_numero text, p_datos jsonb),
   public.ventas_precio_a_oferta(p_conf uuid),
   public.ventas_precio_alquiler_usar(p_op uuid, p_vehiculo text, p_detalle jsonb, p_tipo_comprador text),
   public.ventas_precio_calculo_cerrar(p_conf uuid, p_dto_eur numeric, p_dto_pct numeric),
@@ -225,6 +230,8 @@ drop function if exists
   public.ventas_vehiculo_manual_antes(),
   public.ventas_vehiculo_manual_traza(),
   public.ventas_vehiculo_pasar_a_bc(p_manual text, p_bc text),
+  public.ventas_vehiculo_recuperar(p_no text),
+  public.ventas_vehiculo_retirar(p_no text, p_motivo text, p_nota text),
   public.ventas_vehiculo_traza();
 
 -- Secuencias sueltas
