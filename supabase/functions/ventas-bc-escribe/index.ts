@@ -21,7 +21,8 @@
 //   {"accion":"cliente_leer","oportunidad_id"}                   SOLO LECTURA: los datos del cliente ahora en BC.
 //   {"accion":"cliente_cambio","oportunidad_id","etag","datos":{solo lo que cambia}}   modifica esos datos y ninguno más.
 //        Si alguien lo ha tocado en BC desde que se leyó (etag), BC lo rechaza y no se pisa nada.
-//        En el entorno de PRUEBAS el cliente creado NO se vincula con la ficha: su nº no es el del BC real.
+//        En el entorno de PRUEBAS el cliente creado NO se vincula con la ficha: su nº no es el del BC real. Y un cliente ya
+//        vinculado solo se cambia si allí es el mismo (NIF o nombre) que en el BC real.
 // Quién puede: administrador, gestor del CRM o el comercial responsable de la oportunidad.
 // Nunca borra ni bloquea clientes ni toca sus datos contables (grupos, formas de pago, crédito).
 // Pendiente de decisión (Jose): ocasión REBU (de momento se rechaza: el IVA del
@@ -269,11 +270,19 @@ Deno.serve(async (req) => {
         return resp({ ok: true, entorno: ent, pruebas: !real, empresa, numero: n.number, otras: await otras(n.number), distinto: distinto.map((k) => ({ campo: k, puesto: d[k], bc: n[k] ?? "" })), aviso });
       }
 
-      // leer o cambiar: el cliente vinculado; en pruebas, solo el que se creó desde esta ficha
-      const no = real ? fi?.bc_no : creado;
-      if (!no) throw new Fallo(real ? "La ficha no está vinculada con un cliente de BC" : "En pruebas solo se puede cambiar un cliente creado antes desde esta ficha");
+      // leer o cambiar: el cliente vinculado; en pruebas, si no hay vínculo, el que se creó desde esta ficha
+      const no = fi?.bc_no || (real ? null : creado);
+      if (!no) throw new Fallo("La ficha no está vinculada con un cliente de BC" + (real ? "" : " ni se ha creado antes desde ella"));
       const act = (await bc(tk, "GET", `${base}/customers?$filter=number eq '${lit(no)}'&${CLI_SEL}`))?.value?.[0];
-      if (!act) throw new Fallo(`El cliente ${no} no está en «${empresa}» (${ent})`);
+      if (!act) throw new Fallo(`El cliente ${no} no está en «${empresa}» (${ent})${real ? "" : ": es una copia de un día y los clientes dados de alta después no están"}`);
+      if (!real && fi?.bc_no) {   // el entorno de pruebas es una copia: ese nº puede ser allí otro cliente (uno creado en pruebas)
+        const { data: cp, error } = await sb.from("ventas_bc_cliente").select("nombre,nif").eq("no", no).limit(5);
+        if (error) throw new Fallo("No se pudo consultar la copia de clientes: " + error.message);
+        const txt = (v: unknown) => String(v ?? "").toUpperCase().replace(/\s+/g, " ").trim();
+        const nif = limpiaNif(act.taxRegistrationNumber), nom = txt(act.displayName);
+        if (!(cp ?? []).some((x: any) => (nif && limpiaNif(x.nif) === nif) || (nom && (txt(x.nombre) === nom || txt(x.nombre).startsWith(nom + " ")))))
+          throw new Fallo(`En ${ent} el nº ${no} es otro cliente (${act.displayName}) que en el BC real. No se toca.`);
+      }
       if (accion === "cliente_leer") {
         const datos = Object.fromEntries(Object.keys(CAMPOS_CLI).map((k) => [k, String(act[k] ?? "")]));
         return resp({ ok: true, entorno: ent, pruebas: !real, empresa, numero: no, etag: act["@odata.etag"], datos, bloqueado: String(act.blocked ?? "").replace("_x0020_", "").trim(), otras: await otras(no) });
