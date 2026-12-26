@@ -15,8 +15,16 @@
 //        oferta (o pedido) de BC, con todos los campos que da la API; si no se dice la empresa, se busca en todas.
 //   {"accion":"pedido","oportunidad_id","oferta_bc_no","empresa"?,"oferta_id"?}
 //        pasa a pedido una oferta de BC (acción makeOrder de BC; la oferta desaparece y queda el pedido).
+//   {"accion":"cliente_alta","oportunidad_id","datos":{…},"forzar"?}   crea el cliente de la ficha en BC, siempre en Liberty
+//        (AC-LLAR PRODUCCION; Jose 26/12/2026). Antes busca por NIF, correo y teléfono: con el mismo NIF no crea; con el
+//        mismo correo o teléfono devuelve los parecidos y solo sigue con «forzar».
+//   {"accion":"cliente_leer","oportunidad_id"}                   SOLO LECTURA: los datos del cliente ahora en BC.
+//   {"accion":"cliente_cambio","oportunidad_id","etag","datos":{solo lo que cambia}}   modifica esos datos y ninguno más.
+//        Si alguien lo ha tocado en BC desde que se leyó (etag), BC lo rechaza y no se pisa nada.
+//        En el entorno de PRUEBAS el cliente creado NO se vincula con la ficha: su nº no es el del BC real.
 // Quién puede: administrador, gestor del CRM o el comercial responsable de la oportunidad.
-// Pendiente de decisión (Jose): alta y modificación de clientes; ocasión REBU (de momento se rechaza: el IVA del
+// Nunca borra ni bloquea clientes ni toca sus datos contables (grupos, formas de pago, crédito).
+// Pendiente de decisión (Jose): ocasión REBU (de momento se rechaza: el IVA del
 // margen se hace a mano en BC); código de vendedor de BC (de momento lo pone BC según el cliente).
 //
 // Secretos (Supabase › Edge Functions › Secrets; NUNCA en el código):
@@ -62,16 +70,78 @@ function entorno(): string {
 }
 
 // Llamada a la API v2.0 de BC. Devuelve el JSON (o null si BC no devuelve cuerpo).
-async function bc(tk: string, metodo: string, url: string, cuerpo?: unknown) {
+async function bc(tk: string, metodo: string, url: string, cuerpo?: unknown, etag = "*") {
   const r = await fetch(url, {
     method: metodo,
-    headers: { Authorization: `Bearer ${tk}`, Accept: "application/json", "Content-Type": "application/json", ...(metodo === "DELETE" || metodo === "PATCH" ? { "If-Match": "*" } : {}) },
+    headers: { Authorization: `Bearer ${tk}`, Accept: "application/json", "Content-Type": "application/json", ...(metodo === "DELETE" || metodo === "PATCH" ? { "If-Match": etag } : {}) },
     body: cuerpo === undefined ? undefined : JSON.stringify(cuerpo),
   });
   const txt = await r.text();
   let j: any = null; try { j = txt ? JSON.parse(txt) : null; } catch { j = { texto: txt.slice(0, 500) }; }
+  if (r.status === 412 || (r.status === 409 && metodo === "PATCH")) throw new Fallo("Alguien ha cambiado este cliente en BC mientras lo editabas. No se ha tocado nada: ciérralo y vuelve a abrirlo.", j);
   if (!r.ok) throw new Fallo(`BC contestó ${r.status}: ${j?.error?.message ?? txt.slice(0, 300)}`, j);
   return j;
+}
+
+// ---- Clientes (Jose 26/12/2026) ----
+// Datos que el CRM puede escribir y su largo máximo en BC. Nada más: lo que no esté aquí se rechaza.
+const CAMPOS_CLI: Record<string, number> = {
+  displayName: 100, taxRegistrationNumber: 20, addressLine1: 100, postalCode: 20, city: 30, state: 30, country: 10, phoneNumber: 30, email: 80,
+};
+const limpiaNif = (v: unknown) => String(v ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+const nueve = (v: unknown) => String(v ?? "").replace(/\D/g, "").slice(-9);
+
+// NIF, NIE o CIF español con su letra o dígito de control correcto
+function nifEspanolOk(n: string): boolean {
+  const L = "TRWAGMYFPDXBNJZSQVHLCKE";
+  let m = n.match(/^([XYZ]?)(\d{7,8})([A-Z])$/);
+  if (m && (m[1] ? m[2].length === 7 : m[2].length === 8)) return L[Number((m[1] ? String("XYZ".indexOf(m[1])) : "") + m[2]) % 23] === m[3];
+  m = n.match(/^([KLM])(\d{7})([A-Z])$/);
+  if (m) return L[Number(m[2]) % 23] === m[3];
+  m = n.match(/^([ABCDEFGHJNPQRSUVW])(\d{7})([0-9A-J])$/);
+  if (!m) return false;
+  let t = 0;
+  [...m[2]].forEach((c, i) => { let x = Number(c); if (i % 2 === 0) { x *= 2; if (x > 9) x -= 9; } t += x; });
+  const c = (10 - (t % 10)) % 10;
+  return m[3] === String(c) || m[3] === "JABCDEFGHI"[c];
+}
+
+// Deja los datos como los guarda BC y rechaza los que no se pueden escribir
+function datosCliente(d: any): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(d ?? {})) {
+    if (!(k in CAMPOS_CLI)) throw new Fallo(`El dato «${k}» no se puede escribir en BC desde el CRM`);
+    const t = k === "taxRegistrationNumber" ? limpiaNif(v) : k === "email" ? String(v ?? "").trim().toLowerCase() : k === "country" ? String(v ?? "").trim().toUpperCase() : String(v ?? "").replace(/\s+/g, " ").trim();
+    if (t.length > CAMPOS_CLI[k]) throw new Fallo(`«${t.slice(0, 40)}…» es demasiado largo para BC (máximo ${CAMPOS_CLI[k]} letras)`);
+    out[k] = t;
+  }
+  if ("displayName" in out && !out.displayName) throw new Fallo("El nombre no puede quedar vacío");
+  if ("taxRegistrationNumber" in out && !out.taxRegistrationNumber) throw new Fallo("El NIF no puede quedar vacío");
+  if (out.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(out.email)) throw new Fallo(`El correo «${out.email}» no es válido`);
+  if (out.country && !/^[A-Z]{2}$/.test(out.country)) throw new Fallo("El país va con su código de 2 letras (ES, FR, DE…)");
+  return out;
+}
+
+const CLI_SEL = "$select=id,number,type,displayName,taxRegistrationNumber,addressLine1,addressLine2,postalCode,city,state,country,phoneNumber,email,blocked,lastModifiedDateTime";
+const resumenCli = (x: any) => ({ no: x.number, nombre: x.displayName, nif: x.taxRegistrationNumber, telefono: x.phoneNumber, email: x.email, ciudad: x.city });
+
+// Clientes de BC con el mismo NIF, correo o teléfono: en BC ahora mismo y en la copia diaria (que compara sin espacios ni guiones)
+async function parecidos(sb: any, tk: string, base: string, d: Record<string, string>, menos = "") {
+  const vistos = new Map<string, any>();
+  const ver = (c: any, por: string) => { if (c.no && c.no !== menos) { const y = vistos.get(c.no) ?? { ...c, por: [] }; if (!y.por.includes(por)) y.por.push(por); vistos.set(c.no, y); } };
+  const enBC = async (campo: string, valor: string, por: string) => {
+    for (const x of (await bc(tk, "GET", `${base}/customers?$filter=${encodeURIComponent(`${campo} eq '${lit(valor)}'`)}&$top=5&${CLI_SEL}`))?.value ?? []) ver(resumenCli(x), por);
+  };
+  const copia = async (col: string, valor: string, por: string, like = false) => {
+    const c = sb.from("ventas_bc_cliente").select("no,nombre,nif,telefono,movil,email,ciudad").eq("baja", false).limit(10);
+    const { data, error } = await (like ? c.like(col, `%${valor}%`) : c.eq(col, valor));
+    if (error) throw new Fallo("No se pudo buscar en la copia de clientes: " + error.message);
+    for (const x of data ?? []) ver({ no: x.no, nombre: x.nombre, nif: x.nif, telefono: x.telefono || x.movil, email: x.email, ciudad: x.ciudad }, por);
+  };
+  if (d.taxRegistrationNumber) { await enBC("taxRegistrationNumber", d.taxRegistrationNumber, "NIF"); await copia("nif", d.taxRegistrationNumber, "NIF"); }
+  if (d.email) { await enBC("email", d.email, "correo"); await copia("email", d.email, "correo"); }
+  if (nueve(d.phoneNumber).length === 9) { await enBC("phoneNumber", nueve(d.phoneNumber), "teléfono"); await copia("tels", nueve(d.phoneNumber), "teléfono", true); }
+  return [...vistos.values()];
 }
 
 Deno.serve(async (req) => {
@@ -91,12 +161,13 @@ Deno.serve(async (req) => {
 
     const c = await req.json().catch(() => ({}));
     const accion = String(c?.accion || "");
-    if (!["probar", "leer", "oferta", "pedido"].includes(accion)) return resp({ ok: false, error: "Acción no válida" }, 400);
+    if (!["probar", "leer", "oferta", "pedido", "cliente_alta", "cliente_leer", "cliente_cambio"].includes(accion)) return resp({ ok: false, error: "Acción no válida" }, 400);
     if (accion === "probar" && !jefe) return resp({ ok: false, error: "Solo administrador o gestor" }, 403);
     const ent = entorno();
     const api = `https://api.businesscentral.dynamics.com/v2.0/${env("VENTAS_BC_TENANT_ID")}/${encodeURIComponent(ent)}/api/v2.0`;
     const empresas = (Deno.env.get("VENTAS_BC_EMPRESAS") ?? Deno.env.get("VENTAS_BC_EMPRESA") ?? "").split(";").map((x) => x.trim()).filter(Boolean);
-    reg = { accion, entorno: ent, created_by: email };
+    const esCliente = accion.startsWith("cliente_");
+    if (accion !== "cliente_leer") reg = { accion: esCliente ? "cliente" : accion, entorno: ent, created_by: email };   // leer no se registra
 
     if (accion === "leer") {
       reg = null;   // solo lectura: no se registra
@@ -128,16 +199,90 @@ Deno.serve(async (req) => {
     // ---- oportunidad, permiso y cliente de BC
     const opId = String(c.oportunidad_id || "");
     if (!/^[0-9a-f-]{36}$/i.test(opId)) throw new Fallo("Falta la oportunidad");
-    reg.oportunidad_id = opId;
+    if (reg) reg.oportunidad_id = opId;
     const { data: op, error: e1 } = await sb.from("ventas_oportunidad").select("id,numero,ficha_id,responsable_email,vehiculo_bc_no,anulada").eq("id", opId).maybeSingle();
     if (e1 || !op) throw new Fallo("No encuentro la oportunidad");
     if (!jefe && String(op.responsable_email ?? "").toLowerCase() !== email) throw new Fallo("Solo el comercial responsable de la oportunidad (o un gestor) puede enviarla a BC");
     if (op.anulada) throw new Fallo("La oportunidad está anulada");
     const { data: fi } = op.ficha_id ? await sb.from("ventas_ficha").select("bc_no,bc_empresa").eq("id", op.ficha_id).maybeSingle() : { data: null };
-    if (!fi?.bc_no) throw new Fallo("La ficha no está vinculada con un cliente de BC (bloque Cliente). El alta de clientes en BC llegará después.");
+    if (!esCliente && !fi?.bc_no) throw new Fallo("La ficha no está vinculada con un cliente de BC (bloque Cliente). Vincúlala o créalo antes.");
     const extDoc = `CRM-${op.numero}`;
     const tk = await token();
     const cias = (await bc(tk, "GET", `${api}/companies`))?.value ?? [];
+
+    if (esCliente) {
+      if (!op.ficha_id) throw new Fallo("La oportunidad no tiene ficha de cliente. Pon el nombre y guarda antes.");
+      const real = /^production$/i.test(ent);
+      // Siempre en Liberty (Jose 26/12/2026: «los clientes mejor grabarlos en Liberty»)
+      const empresa = empresas.find((x) => /produc/i.test(x)) ?? empresas[0] ?? "";
+      const cia = cias.find((x: any) => x.name === empresa);
+      if (!cia) throw new Fallo(`La empresa «${empresa}» no existe en el entorno ${ent}`);
+      const base = `${api}/companies(${cia.id})`;
+      if (reg) { reg.empresa = empresa; reg.documento_tipo = "cliente"; }
+      // Alta ya hecha desde esta ficha en este entorno (también evita crear dos veces por un doble clic)
+      const { data: altas, error: e2 } = await sb.from("ventas_bc_envio").select("documento_no").eq("accion", "cliente").eq("ok", true).eq("entorno", ent)
+        .eq("peticion->>tipo", "alta").eq("peticion->>ficha_id", op.ficha_id).order("created_at", { ascending: false }).limit(1);
+      if (e2) throw new Fallo("No se pudo consultar el registro de envíos: " + e2.message);
+      const creado = altas?.[0]?.documento_no ?? null;
+      // ¿Está también en la otra empresa? (las listas de clientes de las dos están vinculadas en BC)
+      const otras = async (no: string) => {
+        const o: Record<string, boolean | null> = {};
+        for (const x of cias.filter((y: any) => empresas.includes(y.name) && y.name !== empresa)) {
+          try { o[x.name] = !!((await bc(tk, "GET", `${api}/companies(${x.id})/customers?$filter=number eq '${lit(no)}'&$select=number`))?.value?.length); } catch { o[x.name] = null; }
+        }
+        return o;
+      };
+
+      if (accion === "cliente_alta") {
+        if (fi?.bc_no) throw new Fallo(`La ficha ya está vinculada con el cliente ${fi.bc_no} de BC`);
+        if (creado) throw new Fallo(`Este cliente ya se creó en BC (${ent}) con el nº ${creado}`);
+        const d = datosCliente({ country: "ES", ...(c.datos ?? {}) });
+        if (!d.displayName) throw new Fallo("Falta el nombre");
+        if (!d.taxRegistrationNumber) throw new Fallo("Falta el NIF: sin él no se crea el cliente en BC");
+        if (d.country === "ES" && !nifEspanolOk(d.taxRegistrationNumber)) throw new Fallo(`El NIF ${d.taxRegistrationNumber} no es correcto: la letra o el dígito de control no cuadra`);
+        const tipo = c.tipo_bc === "Person" || c.tipo_bc === "Company" ? c.tipo_bc : /^[0-9XYZKLM]/.test(d.taxRegistrationNumber) ? "Person" : "Company";
+        reg!.peticion = { tipo: "alta", ficha_id: op.ficha_id, datos: { type: tipo, ...d } };
+        const dup = await parecidos(sb, tk, base, d);
+        const mismoNif = dup.filter((x) => x.por.includes("NIF"));
+        if (mismoNif.length) { reg = null; return resp({ ok: false, duplicados: mismoNif, bloquea: true, error: "Ya hay un cliente en BC con ese NIF. No se crea otro: vincula la ficha con él." }); }
+        if (dup.length && c.forzar !== true) { reg = null; return resp({ ok: false, duplicados: dup, error: "Hay clientes en BC con el mismo correo o teléfono. Comprueba que no es ninguno de ellos." }); }
+        const cuerpo = Object.fromEntries(Object.entries({ type: tipo, ...d }).filter(([, v]) => v !== ""));
+        const n = await bc(tk, "POST", `${base}/customers`, cuerpo);
+        reg!.documento_no = n.number; reg!.documento_id = n.id; reg!.ok = true;   // desde aquí existe en BC, falle lo que falle después
+        reg!.respuesta = resumenCli(n);
+        let aviso = "";
+        if (real) {
+          const { error } = await sb.from("ventas_ficha").update({ bc_no: n.number, vinculado_bc_at: new Date().toISOString(), vinculado_bc_por: email }).eq("id", op.ficha_id).is("bc_no", null);
+          if (error) aviso = "Creado en BC, pero no se pudo vincular la ficha: " + error.message;
+        }
+        const distinto = Object.keys(d).filter((k) => d[k] && String(n[k] ?? "").trim() !== d[k]);   // BC puede completar o cambiar CP y población
+        return resp({ ok: true, entorno: ent, pruebas: !real, empresa, numero: n.number, otras: await otras(n.number), distinto: distinto.map((k) => ({ campo: k, puesto: d[k], bc: n[k] ?? "" })), aviso });
+      }
+
+      // leer o cambiar: el cliente vinculado; en pruebas, solo el que se creó desde esta ficha
+      const no = real ? fi?.bc_no : creado;
+      if (!no) throw new Fallo(real ? "La ficha no está vinculada con un cliente de BC" : "En pruebas solo se puede cambiar un cliente creado antes desde esta ficha");
+      const act = (await bc(tk, "GET", `${base}/customers?$filter=number eq '${lit(no)}'&${CLI_SEL}`))?.value?.[0];
+      if (!act) throw new Fallo(`El cliente ${no} no está en «${empresa}» (${ent})`);
+      if (accion === "cliente_leer") {
+        const datos = Object.fromEntries(Object.keys(CAMPOS_CLI).map((k) => [k, String(act[k] ?? "")]));
+        return resp({ ok: true, entorno: ent, pruebas: !real, empresa, numero: no, etag: act["@odata.etag"], datos, bloqueado: String(act.blocked ?? "").replace("_x0020_", "").trim(), otras: await otras(no) });
+      }
+      const d = datosCliente(c.datos);
+      const cambios = Object.fromEntries(Object.entries(d).filter(([k, v]) => String(act[k] ?? "").trim() !== v));
+      if (!Object.keys(cambios).length) throw new Fallo("No hay nada que cambiar: BC ya tiene esos datos");
+      if (!c.etag) throw new Fallo("Vuelve a abrir el cliente antes de cambiarlo");
+      if (cambios.taxRegistrationNumber) {
+        if (/^(ES)?$/.test(cambios.country ?? String(act.country ?? "")) && !nifEspanolOk(cambios.taxRegistrationNumber)) throw new Fallo(`El NIF ${cambios.taxRegistrationNumber} no es correcto: la letra o el dígito de control no cuadra`);
+        const dup = await parecidos(sb, tk, base, { taxRegistrationNumber: cambios.taxRegistrationNumber }, no);
+        if (dup.length) { reg = null; return resp({ ok: false, duplicados: dup, bloquea: true, error: "Ese NIF ya lo tiene otro cliente de BC." }); }
+      }
+      reg!.documento_no = no; reg!.documento_id = act.id;
+      reg!.peticion = { tipo: "cambio", ficha_id: op.ficha_id, antes: Object.fromEntries(Object.keys(cambios).map((k) => [k, act[k] ?? ""])), datos: cambios };
+      const n = await bc(tk, "PATCH", `${base}/customers(${act.id})`, cambios, String(c.etag));
+      reg!.ok = true; reg!.respuesta = resumenCli(n ?? {});
+      return resp({ ok: true, entorno: ent, pruebas: !real, empresa, numero: no, cambiados: Object.keys(cambios), distinto: Object.keys(cambios).filter((k) => String(n?.[k] ?? "").trim() !== cambios[k]).map((k) => ({ campo: k, puesto: cambios[k], bc: n?.[k] ?? "" })) });
+    }
 
     if (accion === "oferta") {
       const veh = String(c.vehiculo_bc_no || "").trim();

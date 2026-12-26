@@ -4558,6 +4558,77 @@
       err ? h(Aviso, { T, tipo: "error" }, err) : null);
   }
 
+  // ----- Alta y cambio de clientes en BC (Jose 26/12/2026) -----
+  // Siempre con botón, en Liberty (Costa Blanca se sincroniza sola en BC). Lo escribe la Edge Function ventas-bc-escribe, de
+  // momento solo en el entorno CRM-PRUEBAS: ahí el cliente creado NO se vincula con la ficha (su nº no es el del BC real).
+  const CAMPOS_BC = [["displayName", "Nombre o razón social", 2], ["taxRegistrationNumber", "NIF"], ["country", "País (2 letras)"], ["addressLine1", "Dirección", 2], ["postalCode", "CP"], ["city", "Población"], ["state", "Provincia"], ["phoneNumber", "Teléfono"], ["email", "Correo", 2]];
+  const nomBC = (k) => (CAMPOS_BC.find((x) => x[0] === k) || [k, k])[1];
+  async function escribirBC(cuerpo) {
+    const { data, error } = await sb().functions.invoke("ventas-bc-escribe", { body: cuerpo });
+    if (error) throw new Error(/404|not found|Failed to send/i.test(String(error.message)) ? "Falta desplegar la función «ventas-bc-escribe» en Supabase (Edge Functions)." : errTxt(error));
+    if (!data) throw new Error("BC no contestó");
+    if (!data.ok && !data.duplicados) throw new Error(data.error === "Acción no válida" ? "La función «ventas-bc-escribe» de Supabase es la antigua: falta desplegar la nueva." : data.error || "BC no contestó");
+    return data;
+  }
+  function ClienteBC({ ctx, d, modo, onClose, onHecho, onVincular }) {   // modo: "alta" | "cambio"
+    const { T } = ctx, alta = modo === "alta", o = d.o, fi = d.ficha;
+    const [f, setF] = useState(() => (alta ? { displayName: fi.nombre || "", taxRegistrationNumber: String(fi.nif || "").toUpperCase().replace(/[^A-Z0-9]/g, ""), country: "ES", addressLine1: "", postalCode: fi.cp || "", city: fi.localidad || "", state: fi.provincia || "", phoneNumber: fi.telefono || "", email: fi.email || "" } : null));
+    const [bc, setBc] = useState(null);         // lo que hay ahora en BC (cambio)
+    const [paso, setPaso] = useState("datos");  // datos → revisar → hecho
+    const [dup, setDup] = useState(null), [res, setRes] = useState(null), [err, setErr] = useState(""), [ocup, setOcup] = useState(false), [toc, setToc] = useState(false);
+    useEffect(() => { if (!alta) (async () => {
+      try { const r = await escribirBC({ accion: "cliente_leer", oportunidad_id: o.id }); setBc(r); setF(r.datos); } catch (e) { setErr(errTxt(e)); }
+    })(); }, []);
+    usePend(toc && paso !== "hecho", alta ? "el alta del cliente en BC" : "los datos del cliente en BC");
+    const cerrar = () => (paso === "hecho" ? onHecho(res) : salir(onClose));
+    const set = (k) => (v) => { setToc(true); setDup(null); setErr(""); setF((x) => ({ ...x, [k]: v == null ? "" : v })); };
+    const cambios = !alta && f && bc ? CAMPOS_BC.map(([k]) => k).filter((k) => String(f[k] || "").trim() !== String(bc.datos[k] || "").trim()) : [];
+    function revisar() {
+      setErr("");
+      if (!String(f.displayName || "").trim()) return setErr("Falta el nombre.");
+      if (!String(f.taxRegistrationNumber || "").trim() && (alta || bc.datos.taxRegistrationNumber)) return setErr(alta ? "Falta el NIF: sin él no se crea el cliente en BC." : "El NIF no se puede dejar vacío.");
+      if (!alta && !cambios.length) return setErr("No has cambiado nada.");
+      setPaso("revisar");
+    }
+    async function enviar(forzar) {
+      setOcup(true); setErr("");
+      try {
+        const r = await escribirBC(alta ? { accion: "cliente_alta", oportunidad_id: o.id, datos: f, forzar: !!forzar }
+          : { accion: "cliente_cambio", oportunidad_id: o.id, etag: bc.etag, datos: Object.fromEntries(cambios.map((k) => [k, f[k]])) });
+        if (r.duplicados) setDup(r); else { setRes(r); setPaso("hecho"); }
+      } catch (e) { setErr(errTxt(e)); }
+      setOcup(false);
+    }
+    const fila = (k, a, b) => h("div", { key: k, style: { display: "grid", gridTemplateColumns: "150px 1fr" + (alta ? "" : " 1fr"), gap: "10px", padding: "6px 0", borderTop: `1px solid ${T.border}`, fontSize: "13.5px" } },
+      h("span", { style: { color: T.inkSoft } }, nomBC(k)), alta ? null : h("span", { style: { textDecoration: "line-through", color: T.inkSoft } }, a || "(vacío)"), h("b", null, b || "(vacío)"));
+    const pie = (...b) => h("div", { style: { display: "flex", gap: "8px", justifyContent: "flex-end", flexWrap: "wrap", marginTop: "14px" } }, ...b);
+    return h(Modal, { T, titulo: alta ? "Crear cliente en BC" : "Cambiar cliente en BC", onClose: cerrar, ancho: 680, fijo: true },
+      h("div", { "data-ventas-cliente-bc": paso },
+        h(Aviso, { T, tipo: "error" }, err),
+        !f ? (err ? null : h("div", { style: { padding: "20px 0", color: T.inkSoft } }, "Leyendo el cliente en BC…"))
+        : paso === "datos" ? h(React.Fragment, null,
+          h("div", { style: { fontSize: "13px", color: T.inkSoft, marginBottom: "10px" } }, alta ? "Se crea en Liberty. Antes de crearlo se comprueba que no exista ya por NIF, correo o teléfono." : "Cliente " + bc.numero + " en " + empCorta(bc.empresa) + (bc.pruebas ? " (" + bc.entorno + ")" : "") + ". Solo se envía lo que cambies. Taller y Alquiler usan este mismo cliente."),
+          bc && bc.bloqueado ? h(Aviso, { T, tipo: "error" }, "Este cliente está bloqueado en BC (" + bc.bloqueado + ").") : null,
+          h(Grid, { min: 140 }, CAMPOS_BC.map(([k, l, span]) => h(Field, { key: k, T, label: l, span, req: k === "displayName" || k === "taxRegistrationNumber" }, h("span", { "data-ventas-cbc": k }, h(Txt, { T, value: f[k], onChange: set(k) }))))),
+          pie(h("button", { type: "button", onClick: cerrar, style: btn(T) }, "Cancelar"), h("button", { type: "button", "data-ventas-cbc-revisar": "1", onClick: revisar, style: btn(T, "p") }, "Revisar")))
+        : paso === "revisar" ? h(React.Fragment, null,
+          h("div", { style: { fontWeight: 700, marginBottom: "6px" } }, alta ? "Se va a crear este cliente en BC:" : "Se va a cambiar esto en BC:"),
+          alta ? CAMPOS_BC.filter(([k]) => String(f[k] || "").trim()).map(([k]) => fila(k, "", f[k])) : cambios.map((k) => fila(k, bc.datos[k], f[k])),
+          dup ? h("div", { "data-ventas-cbc-dup": dup.bloquea ? "nif" : "otro", style: { border: `1px solid ${CH.ambar.bd}`, background: CH.ambar.bg, color: CH.ambar.fg, borderRadius: "10px", padding: "10px 12px", marginTop: "12px", fontSize: "13px" } },
+            h("b", null, dup.error), dup.duplicados.slice(0, 6).map((x) => h("div", { key: x.no, style: { display: "flex", gap: "8px", alignItems: "center", marginTop: "8px" } },
+              h("span", { style: { flex: 1 } }, h("b", null, x.nombre), " · BC " + x.no + " · mismo " + x.por.join(" y ") + (x.ciudad ? " · " + x.ciudad : "")),
+              alta ? h("button", { type: "button", onClick: () => { onClose(); onVincular(x); }, style: { ...btn(T), padding: "4px 10px" } }, "Es este: vincular") : null))) : null,
+          pie(h("button", { type: "button", disabled: ocup, onClick: () => { setPaso("datos"); setDup(null); }, style: btn(T) }, "Volver"),
+            dup && dup.bloquea ? null : h("button", { type: "button", "data-ventas-cbc-enviar": "1", disabled: ocup, onClick: () => enviar(!!dup), style: btn(T, "p") }, ocup ? "Enviando a BC…" : dup ? "No es ninguno: crear de todos modos" : alta ? "Crear en BC" : "Cambiar en BC")))
+        : h(React.Fragment, null,
+          h(Aviso, { T }, (alta ? "Cliente creado en BC con el nº " : "Cliente cambiado en BC: nº ") + res.numero + " (" + empCorta(res.empresa) + (res.pruebas ? ", entorno " + res.entorno : "") + ")."),
+          res.pruebas ? h("div", { style: { fontSize: "13px", marginTop: "8px" } }, "Es una prueba: la ficha no se vincula con este número, porque en el BC real puede ser de otro cliente.") : null,
+          Object.entries(res.otras || {}).map(([e, si]) => h("div", { key: e, style: { fontSize: "13px", marginTop: "6px" } }, empCorta(e) + ": " + (si ? "ya está también." : si === false ? "aún no ha llegado; lo hará con la sincronización de BC." : "no se ha podido comprobar."))),
+          (res.distinto || []).length ? h("div", { style: { fontSize: "13px", marginTop: "6px" } }, "BC lo ha guardado distinto: " + res.distinto.map((x) => nomBC(x.campo) + " «" + (x.bc || "vacío") + "»").join(", ") + ".") : null,
+          res.aviso ? h(Aviso, { T, tipo: "error" }, res.aviso) : null,
+          pie(h("button", { type: "button", "data-ventas-cbc-cerrar": "1", onClick: cerrar, style: btn(T, "p") }, "Cerrar")))));
+  }
+
   function BloqueCliente({ ctx, d, fi, sf, op, so, editable, bcManda, recargar, setErr }) {
     const { T, yo } = ctx;
     const [busq, setBusq] = useState(null);
@@ -4602,6 +4673,17 @@
         setConflicto(null); setBusq(null); await recargar();
       } catch (e) { setErr(errTxt(e)); }
     }
+    // Alta y cambio en BC (Jose 26/12/2026). Último alta hecha desde esta ficha: en pruebas, el cliente que se puede cambiar
+    const [enBC, setEnBC] = useState(null), [altaBC, setAltaBC] = useState(null);
+    const fichaId = d.ficha && d.ficha.id;
+    async function leerAlta() {
+      if (!fichaId) return setAltaBC(null);
+      const l = await leerSuave(sb().from("ventas_bc_envio").select("documento_no,entorno,created_at,created_by").eq("accion", "cliente").eq("ok", true).eq("peticion->>tipo", "alta").eq("peticion->>ficha_id", fichaId).order("created_at", { ascending: false }).limit(1));
+      setAltaBC((l && l[0]) || null);
+    }
+    useEffect(() => { leerAlta(); }, [fichaId]);
+    const altaPrueba = altaBC && !/^production$/i.test(altaBC.entorno) ? altaBC : null;
+    const hechoBC = async (r) => { setEnBC(null); await leerAlta(); if (r && !r.pruebas) { await recargar(); await traerBC({ cliente: r.numero }, "uno"); } };
     const ver = (k) => !bcManda || !!fi[k]; // vinculada con BC: solo se muestran los datos propios que tengan valor
     const disF = bcManda; // vinculada con BC: los datos propios quedan como histórico (D-57)
     return h("div", { style: caja(T) },
@@ -4633,6 +4715,12 @@
         h(Field, { T, label: "Financiación" }, h(Sel, { T, disabled: !editable, vacioTxt: false, value: op.financiacion, onChange: so("financiacion"), options: SINO })),
         h(Field, { T, label: "Entrega usado" }, h(Sel, { T, disabled: !editable, vacioTxt: false, value: op.entrega_usado, onChange: so("entrega_usado"), options: SINO })),
         h(Field, { T, label: "Peticiones especiales (lo que pide el cliente)", span: 2 }, h(Txt, { T, disabled: !editable, rows: 3, value: op.peticiones_especiales, onChange: so("peticiones_especiales") }))),
+      d.ficha && editable && (!bcManda || altaPrueba) ? h("div", { "data-ventas-bc-cliente": "1", style: { marginTop: "12px", borderTop: `1px solid ${T.border}`, paddingTop: "12px", display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" } },
+        altaPrueba ? h(React.Fragment, null, h(Chip, { c: "ambar" }, "PRUEBA: creado en " + altaPrueba.entorno + " con el nº " + altaPrueba.documento_no),
+          h("button", { type: "button", "data-ventas-cbc-cambiar": "1", onClick: () => setEnBC("cambio"), style: btn(T) }, "Cambiar sus datos en BC (pruebas)"))
+          : h(React.Fragment, null, h("button", { type: "button", "data-ventas-cbc-crear": "1", onClick: () => setEnBC("alta"), style: btn(T) }, "Crear en BC (pruebas)"),
+            h("span", { style: { fontSize: "12px", color: T.inkFaint } }, "Si el cliente no existe todavía en BC. Se revisa todo antes de enviar."))) : null,
+      enBC ? h(ClienteBC, { ctx, d, modo: enBC, onClose: () => setEnBC(null), onHecho: hechoBC, onVincular: (x) => { setBusq([x]); setConfirmar(claveCli(x)); } }) : null,
       !d.ficha ? h("div", { style: { fontSize: "12px", color: T.inkFaint, marginTop: "8px" } }, "Oportunidad sin ficha (anónima). Si rellenas el nombre y guardas, se crea la ficha.") : null,
       d.ficha && !bcManda ? h("div", { style: { marginTop: "12px", borderTop: `1px solid ${T.border}`, paddingTop: "12px" } },
         h("div", { style: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" } },
@@ -4888,7 +4976,7 @@
   const ccaaDe = (prov) => PROV_CCAA[norm(prov || "")] || null;
   const IEDMT_SIT = [["normal", "Normal"], ["familia_numerosa", "Familia numerosa (−50 % más en la base)"], ["exento", "Exento"]];
 
-  const VENTAS_VER = "26/12 02:20";   // se sube en cada entrega para saber qué versión tiene abierta el navegador
+  const VENTAS_VER = "26/12 02:50";   // se sube en cada entrega para saber qué versión tiene abierta el navegador
   function ConfOferta({ ctx, o, conf, onClose, onHecho, enLinea, ajTick, promosEl, comEl, prov, aviso }) {
     const { T } = ctx;
     // Jose 24/12/2026: si cambia el vehículo de la oportunidad, manda el nuevo (cabecera con su precio de BC); el resto se mantiene
