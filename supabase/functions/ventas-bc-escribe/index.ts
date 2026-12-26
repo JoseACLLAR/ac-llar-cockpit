@@ -129,18 +129,28 @@ const resumenCli = (x: any) => ({ no: x.number, nombre: x.displayName, nif: x.ta
 async function parecidos(sb: any, tk: string, base: string, d: Record<string, string>, menos = "") {
   const vistos = new Map<string, any>();
   const ver = (c: any, por: string) => { if (c.no && c.no !== menos) { const y = vistos.get(c.no) ?? { ...c, por: [] }; if (!y.por.includes(por)) y.por.push(por); vistos.set(c.no, y); } };
-  const enBC = async (campo: string, valor: string, por: string) => {
-    for (const x of (await bc(tk, "GET", `${base}/customers?$filter=${encodeURIComponent(`${campo} eq '${lit(valor)}'`)}&$top=5&${CLI_SEL}`))?.value ?? []) ver(resumenCli(x), por);
-  };
+  // BC no deja filtrar por NIF (taxRegistrationNumber «is not filterable»): se lee la lista y se compara aquí, sin espacios ni guiones
+  const tel = nueve(d.phoneNumber).length === 9 ? nueve(d.phoneNumber) : "";
+  let url = `${base}/customers?$select=number,displayName,taxRegistrationNumber,phoneNumber,email,city`;
+  while (url) {
+    const p = await bc(tk, "GET", url);
+    if (!Array.isArray(p?.value)) throw new Fallo("BC no ha devuelto la lista de clientes: no se puede comprobar si ya existe");
+    for (const x of p.value) {
+      if (d.taxRegistrationNumber && limpiaNif(x.taxRegistrationNumber) === d.taxRegistrationNumber) ver(resumenCli(x), "NIF");
+      if (d.email && String(x.email ?? "").trim().toLowerCase() === d.email) ver(resumenCli(x), "correo");
+      if (tel && nueve(x.phoneNumber) === tel) ver(resumenCli(x), "teléfono");
+    }
+    url = p["@odata.nextLink"] ?? "";
+  }
   const copia = async (col: string, valor: string, por: string, like = false) => {
     const c = sb.from("ventas_bc_cliente").select("no,nombre,nif,telefono,movil,email,ciudad").eq("baja", false).limit(10);
     const { data, error } = await (like ? c.like(col, `%${valor}%`) : c.eq(col, valor));
     if (error) throw new Fallo("No se pudo buscar en la copia de clientes: " + error.message);
     for (const x of data ?? []) ver({ no: x.no, nombre: x.nombre, nif: x.nif, telefono: x.telefono || x.movil, email: x.email, ciudad: x.ciudad }, por);
   };
-  if (d.taxRegistrationNumber) { await enBC("taxRegistrationNumber", d.taxRegistrationNumber, "NIF"); await copia("nif", d.taxRegistrationNumber, "NIF"); }
-  if (d.email) { await enBC("email", d.email, "correo"); await copia("email", d.email, "correo"); }
-  if (nueve(d.phoneNumber).length === 9) { await enBC("phoneNumber", nueve(d.phoneNumber), "teléfono"); await copia("tels", nueve(d.phoneNumber), "teléfono", true); }
+  if (d.taxRegistrationNumber) await copia("nif", d.taxRegistrationNumber, "NIF");
+  if (d.email) await copia("email", d.email, "correo");
+  if (tel) await copia("tels", tel, "teléfono", true);
   return [...vistos.values()];
 }
 
