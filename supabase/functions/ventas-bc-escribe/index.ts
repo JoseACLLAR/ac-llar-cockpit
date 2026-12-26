@@ -9,7 +9,7 @@
 // Acciones (cuerpo JSON):
 //   {"accion":"probar"}                                          admin o gestor: comprueba la conexión y lista empresas
 //   {"accion":"oferta","oportunidad_id","vehiculo_bc_no","precio_con_iva","condiciones"?}
-//        crea en BC una oferta de venta al cliente de BC de la ficha, con «Nº documento externo» = CRM-<nº oportunidad>
+//        crea en BC una oferta de venta al cliente de BC de la ficha, con «Nº documento externo» = CRM-<nº de oportunidad con el año> (CRM-26-0006)
 //        (así la reconoce la copia diaria, script 39) y una línea con la autocaravana. Si falla la línea, la borra.
 //   {"accion":"leer","numero","tipo"?:"oferta"|"pedido","empresa"?}   SOLO LECTURA: cabecera y TODAS las líneas de una
 //        oferta (o pedido) de BC, con todos los campos que da la API; si no se dice la empresa, se busca en todas.
@@ -223,13 +223,13 @@ Deno.serve(async (req) => {
     const opId = String(c.oportunidad_id || "");
     if (!/^[0-9a-f-]{36}$/i.test(opId)) throw new Fallo("Falta la oportunidad");
     if (reg) reg.oportunidad_id = opId;
-    const { data: op, error: e1 } = await sb.from("ventas_oportunidad").select("id,numero,ficha_id,responsable_email,vehiculo_bc_no,anulada").eq("id", opId).maybeSingle();
+    const { data: op, error: e1 } = await sb.from("ventas_oportunidad").select("id,numero,codigo,ficha_id,responsable_email,vehiculo_bc_no,anulada").eq("id", opId).maybeSingle();
     if (e1 || !op) throw new Fallo("No encuentro la oportunidad");
     if (!jefe && String(op.responsable_email ?? "").toLowerCase() !== email) throw new Fallo("Solo el comercial responsable de la oportunidad (o un gestor) puede enviarla a BC");
     if (op.anulada) throw new Fallo("La oportunidad está anulada");
     const { data: fi } = op.ficha_id ? await sb.from("ventas_ficha").select("bc_no,bc_empresa").eq("id", op.ficha_id).maybeSingle() : { data: null };
     if (!esCliente && !fi?.bc_no) throw new Fallo("La ficha no está vinculada con un cliente de BC (bloque Cliente). Vincúlala o créalo antes.");
-    const extDoc = `CRM-${op.numero}`;
+    const extDoc = `CRM-${op.codigo || op.numero}`;
     const tk = await token();
     const cias = (await bc(tk, "GET", `${api}/companies`))?.value ?? [];
 

@@ -108,7 +108,7 @@ drop table if exists
   public.ventas_vehiculo_prorroga,
   public.ventas_vehiculo_retirado;
 
--- Funciones (123)
+-- Funciones (125)
 drop function if exists
   public.ventas_actividad_antes(),
   public.ventas_actividad_despues(),
@@ -195,6 +195,8 @@ drop function if exists
   public.ventas_op_vehiculo_despues(),
   public.ventas_oportunidad_aa_vendida(),
   public.ventas_oportunidad_cliente_reglas(),
+  public.ventas_oportunidad_codigo(),
+  public.ventas_oportunidad_de_referencia(p_ref text, p_fecha date),
   public.ventas_oportunidad_factura_unica(),
   public.ventas_oportunidad_gestion_traza(),
   public.ventas_oportunidad_precio_despues(),
