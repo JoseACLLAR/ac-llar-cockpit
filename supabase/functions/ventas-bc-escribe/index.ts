@@ -24,7 +24,9 @@
 //        En el entorno de PRUEBAS el cliente creado NO se vincula con la ficha: su nº no es el del BC real. Y un cliente ya
 //        vinculado solo se cambia si allí es el mismo (NIF o nombre) que en el BC real.
 // Quién puede: administrador, gestor del CRM o el comercial responsable de la oportunidad.
-// Nunca borra ni bloquea clientes ni toca sus datos contables (grupos, formas de pago, crédito).
+//        El alta va por la página «Ficha_cliente» (servicio web OData de BC) y no por la API v2.0: así el CRM pone los grupos
+//        contables y el pago (CONTABLE_CLI) y no interviene ninguna plantilla de BC (Jose 26/12/2026).
+// Nunca borra ni bloquea clientes. Sus datos contables solo se ponen al crearlo; «cliente_cambio» no los toca.
 // Pendiente de decisión (Jose): ocasión REBU (de momento se rechaza: el IVA del
 // margen se hace a mano en BC); código de vendedor de BC (de momento lo pone BC según el cliente).
 //
@@ -89,6 +91,16 @@ async function bc(tk: string, metodo: string, url: string, cuerpo?: unknown, eta
 const CAMPOS_CLI: Record<string, number> = {
   displayName: 100, taxRegistrationNumber: 20, addressLine1: 100, postalCode: 20, city: 30, state: 30, country: 10, phoneNumber: 30, email: 80,
 };
+// Datos contables con los que nace todo cliente (Jose 26/12/2026: sin plantillas; pago «0D - INDETERMI»). Nombres de la página Ficha_cliente.
+const CONTABLE_CLI: Record<string, string | boolean> = {
+  Gen_Bus_Posting_Group: "GENERICO", VAT_Bus_Posting_Group: "NAC", Customer_Posting_Group: "CLIENTES",
+  Payment_Terms_Code: "0D", Payment_Method_Code: "INDETERMI", Prices_Including_VAT: true,
+};
+// Dato del CRM → campo de Ficha_cliente. El país va antes que CP y población: al cambiarlo, BC los borra.
+const FICHA_CLI: [string, string][] = [
+  ["displayName", "Name"], ["country", "Country_Region_Code"], ["addressLine1", "Address"], ["postalCode", "Post_Code"], ["city", "City"],
+  ["state", "County"], ["phoneNumber", "Phone_No"], ["email", "E_Mail"], ["taxRegistrationNumber", "VAT_Registration_No"],
+];
 const limpiaNif = (v: unknown) => String(v ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 const nueve = (v: unknown) => String(v ?? "").replace(/\D/g, "").slice(-9);
 
@@ -257,17 +269,31 @@ Deno.serve(async (req) => {
         const mismoNif = dup.filter((x) => x.por.includes("NIF"));
         if (mismoNif.length) { reg = null; return resp({ ok: false, duplicados: mismoNif, bloquea: true, error: "Ya hay un cliente en BC con ese NIF. No se crea otro: vincula la ficha con él." }); }
         if (dup.length && c.forzar !== true) { reg = null; return resp({ ok: false, duplicados: dup, error: "Hay clientes en BC con el mismo correo o teléfono. Comprueba que no es ninguno de ellos." }); }
-        const cuerpo = Object.fromEntries(Object.entries({ type: tipo, ...d }).filter(([, v]) => v !== ""));
-        const n = await bc(tk, "POST", `${base}/customers`, cuerpo);
-        reg!.documento_no = n.number; reg!.documento_id = n.id; reg!.ok = true;   // desde aquí existe en BC, falle lo que falle después
-        reg!.respuesta = resumenCli(n);
-        let aviso = "";
+        const ficha = `${api.replace(/\/api\/v2\.0$/, "/ODataV4")}/Company('${encodeURIComponent(lit(empresa))}')/Ficha_cliente`;
+        // Antes de crear: que la página exista y tenga todos los campos. Si falta alguno, no se crea nada a medias.
+        const muestra = (await bc(tk, "GET", `${ficha}?$top=1`))?.value?.[0];
+        if (!muestra) throw new Fallo("BC no deja leer la página Ficha_cliente: no se ha creado nada");
+        const cuerpo: Record<string, string | boolean> = {};
+        for (const [k, campo] of FICHA_CLI) if (d[k]) cuerpo[campo] = d[k];
+        Object.assign(cuerpo, CONTABLE_CLI);
+        const faltan = Object.keys(cuerpo).filter((k) => !(k in muestra));
+        if (faltan.length) throw new Fallo(`La página Ficha_cliente de BC no tiene estos campos: ${faltan.join(", ")}. No se ha creado nada.`);
+        if ("Contact_Type" in muestra) cuerpo.Contact_Type = tipo;
+        if ("Language_Code" in muestra && d.country === "ES") cuerpo.Language_Code = "ESP";
+        (reg!.peticion as any).contable = CONTABLE_CLI;
+        const x = await bc(tk, "POST", ficha, cuerpo);
+        reg!.documento_no = x.No; reg!.ok = true;   // desde aquí existe en BC, falle lo que falle después
+        const n: Record<string, unknown> = { number: x.No, ...Object.fromEntries(FICHA_CLI.map(([k, campo]) => [k, x[campo]])) };
+        const contable = Object.fromEntries(Object.keys(CONTABLE_CLI).map((k) => [k, x[k]]));
+        reg!.respuesta = { ...resumenCli(n), contable };
+        const mal = Object.keys(CONTABLE_CLI).filter((k) => x[k] !== CONTABLE_CLI[k]);
+        let aviso = mal.length ? `Creado, pero BC ha guardado distintos estos datos contables: ${mal.map((k) => `${k} «${x[k] ?? ""}»`).join(", ")}. Revísalo en BC.` : "";
         if (real) {
           const { error } = await sb.from("ventas_ficha").update({ bc_no: n.number, vinculado_bc_at: new Date().toISOString(), vinculado_bc_por: email }).eq("id", op.ficha_id).is("bc_no", null);
-          if (error) aviso = "Creado en BC, pero no se pudo vincular la ficha: " + error.message;
+          if (error) aviso += (aviso ? " " : "") + "Creado en BC, pero no se pudo vincular la ficha: " + error.message;
         }
         const distinto = Object.keys(d).filter((k) => d[k] && String(n[k] ?? "").trim() !== d[k]);   // BC puede completar o cambiar CP y población
-        return resp({ ok: true, entorno: ent, pruebas: !real, empresa, numero: n.number, otras: await otras(n.number), distinto: distinto.map((k) => ({ campo: k, puesto: d[k], bc: n[k] ?? "" })), aviso });
+        return resp({ ok: true, entorno: ent, pruebas: !real, empresa, numero: x.No, otras: await otras(x.No), distinto: distinto.map((k) => ({ campo: k, puesto: d[k], bc: n[k] ?? "" })), aviso });
       }
 
       // leer o cambiar: el cliente vinculado; en pruebas, si no hay vínculo, el que se creó desde esta ficha

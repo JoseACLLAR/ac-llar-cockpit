@@ -4632,6 +4632,8 @@
         : paso === "revisar" ? h(React.Fragment, null,
           h("div", { style: { fontWeight: 700, marginBottom: "6px" } }, alta ? "Se va a crear este cliente en BC:" : "Se va a cambiar esto en BC:"),
           alta ? CAMPOS_BC.filter(([k]) => String(f[k] || "").trim()).map(([k]) => fila(k, "", f[k])) : cambios.map((k) => fila(k, bc.datos[k], f[k])),
+          alta ? h("div", { "data-ventas-cbc-contable": "1", style: { fontSize: "13px", color: T.inkSoft, borderTop: `1px solid ${T.border}`, paddingTop: "8px" } }, "Además se pone: grupo de negocio GENERICO, IVA NAC, grupo de cliente CLIENTES, pago 0D, forma de pago INDETERMI, precios con IVA incluido.") : null,
+          alta && String(f.country || "").trim() && String(f.country).trim().toUpperCase() !== "ES" ? h(Aviso, { T, tipo: "error" }, "Es un cliente extranjero y se crea con el IVA nacional (NAC). Revísalo en BC.") : null,
           dup ? h("div", { "data-ventas-cbc-dup": dup.bloquea ? "nif" : "otro", style: { border: `1px solid ${CH.ambar.bd}`, background: CH.ambar.bg, color: CH.ambar.fg, borderRadius: "10px", padding: "10px 12px", marginTop: "12px", fontSize: "13px" } },
             h("b", null, dup.error), dup.duplicados.slice(0, 6).map((x) => h("div", { key: x.no, style: { display: "flex", gap: "8px", alignItems: "center", marginTop: "8px" } },
               h("span", { style: { flex: 1 } }, h("b", null, x.nombre), " · BC " + x.no + " · mismo " + x.por.join(" y ") + (x.ciudad ? " · " + x.ciudad : "")),
@@ -5105,7 +5107,7 @@
   const ccaaDe = (prov) => PROV_CCAA[norm(prov || "")] || null;
   const IEDMT_SIT = [["normal", "Normal"], ["familia_numerosa", "Familia numerosa (−50 % más en la base)"], ["exento", "Exento"]];
 
-  const VENTAS_VER = "26/12 04:00";   // se sube en cada entrega para saber qué versión tiene abierta el navegador
+  const VENTAS_VER = "26/12 04:30";   // se sube en cada entrega para saber qué versión tiene abierta el navegador
   function ConfOferta({ ctx, o, conf, onClose, onHecho, enLinea, ajTick, promosEl, comEl, prov, aviso }) {
     const { T } = ctx;
     // Jose 24/12/2026: si cambia el vehículo de la oportunidad, manda el nuevo (cabecera con su precio de BC); el resto se mantiene
