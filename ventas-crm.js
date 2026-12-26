@@ -4036,7 +4036,7 @@
   const igual = (a, b) => (a == null ? null : String(a)) === (b == null ? null : String(b));
 
   const NOMBRES_CAMPO = {
-    alta: "Alta", fase_id: "Fase", responsable_email: "Responsable", ficha_id: "Ficha", canal_id: "Canal", campana_id: "Campaña", centro_origen_id: "Centro de origen",
+    alta: "Alta", fase_id: "Fase", responsable_email: "Responsable", ficha_id: "Cliente", canal_id: "Canal", campana_id: "Campaña", centro_origen_id: "Centro de origen",
     centro_responsable_id: "Centro responsable", horizonte_id: "Horizonte", peticiones_especiales: "Peticiones especiales", presupuesto_cliente: "Presupuesto del cliente",
     financiacion: "Financiación", entrega_usado: "Entrega usado", fecha_reactivacion: "Fecha de reactivación", importe_previsto: "Precio de venta previsto",
     fecha_compromiso: "Fecha de la señal", importe_compromiso: "Precio pactado", vehiculo_elegido_txt: "Detalle del vehículo",
@@ -4479,7 +4479,7 @@
               calcAp ? null : h("div", { style: { fontSize: "11.5px", color: T.inkFaint, marginTop: "2px" } }, "El valor de la oportunidad usa el precio pactado si lo hay; si no, este. Si cambias el tipo de comprador, vuelve a traer el precio."));
           })())
       : pest === "ofertas" ? panelPest(h(BloqueOfertas, { ctx, o: { ...o, _intV: d.intV, _ficha: d.ficha, _bc: d.bc }, ofs: d.ofs, onHecho: cargar, irCalculo: (msg) => { setVtMsg(msg || ""); setVtTick((x) => x + 1); setPest("vehiculo"); } }))
-      : pest === "cliente" ? h(BloqueCliente, { ctx, d, fi, sf, op, so, editable, bcManda, recargar: cargar, setErr })
+      : pest === "cliente" ? h(BloqueCliente, { ctx, d, fi, sf, op, so, editable, bcManda, recargar: cargar, setErr, pendFi: Object.keys(cambiosFi).length > 0 })
       : pest === "datos" ? panelPest(
           // Jose 24/12/2026: señal, factura y entrega salen de «Determinación del precio»
           hayCompromiso || fa.compromiso || fa.tipo === "ganada" ? h(React.Fragment, null,
@@ -4647,8 +4647,104 @@
           pie(h("button", { type: "button", "data-ventas-cbc-cerrar": "1", onClick: cerrar, style: btn(T, "p") }, "Cerrar")))));
   }
 
-  function BloqueCliente({ ctx, d, fi, sf, op, so, editable, bcManda, recargar, setErr }) {
+  // ----- Cambiar el cliente de la oportunidad (Jose 26/12/2026, script 89) -----
+  // Hasta Compromiso, quien puede editarla; desde Compromiso, solo jefe de ventas, gerente o administrador; con factura, nadie.
+  function noCambiaCli(ctx, o) {
+    const f = ctx.cat.fase[o.fase_id] || {};
+    if (o.factura_bc_no || f.clave === "facturada" || f.tipo === "ganada") return "Con factura, el cliente ya no se puede cambiar.";
+    if (f.compromiso && ctx.rol !== "admin" && !ctx.gestor) return "Desde Compromiso, el cliente solo lo cambian el jefe de ventas, el gerente o un administrador.";
+    return "";
+  }
+  function CambiarCliente({ ctx, d, onClose, onHecho }) {
+    const { T, cat, yo, ops } = ctx, o = d.o;
+    const [txt, setTxt] = useState(""), [nuevo, setNuevo] = useState(null);   // nuevo: { nombre, telefono, email }
+    const [res, setRes] = useState(null), [eleg, setEleg] = useState(null);   // eleg: { tipo: ficha | bc | nuevo, … }
+    const [recibos, setRecibos] = useState(0), [err, setErr] = useState(""), [ocup, setOcup] = useState(false);
+    const creada = useRef(null);   // si falla el cambio, no repetir la ficha al reintentar
+    usePend(!!eleg || !!(nuevo && (nuevo.nombre || nuevo.telefono || nuevo.email)), "el cambio de cliente");
+    useEffect(() => { leerSuave(sb().from("ventas_recibo").select("id,anulado_at").eq("oportunidad_id", o.id)).then((l) => setRecibos((l || []).filter((x) => !x.anulado_at).length)); }, []);
+    // Busca por nombre, teléfono, correo, NIF o nº de BC; con «Cliente nuevo», avisa de los que se parecen
+    const clave = nuevo ? [nuevo.nombre, nuevo.telefono, nuevo.email].join("|") : txt.trim();
+    useEffect(() => {
+      if (nuevo ? !clave.replace(/\|/g, "").trim() : clave.length < 3) { setRes(null); return; }
+      let vivo = true;
+      const t = setTimeout(async () => {
+        try {
+          let c = nuevo;
+          if (!nuevo) { const dig = clave.replace(/\D/g, ""), nif = clave.toUpperCase().replace(/[^A-Z0-9]/g, ""); c = clave.includes("@") ? { email: clave } : /^[+\d\s.()-]+$/.test(clave) && dig.length >= 6 ? { telefono: clave } : dig.length >= 5 ? { nif } : { nombre: clave }; }
+          const r = await buscarCoincidencias(c);
+          if (!nuevo) {
+            if (c.nif) r.fichas.push(...await q(sb().from("ventas_ficha").select("*").eq("nif", c.nif).limit(8)));
+            if (/^[A-Z0-9-]{3,20}$/i.test(clave)) r.bc.push(...(await leerSuave(sb().from("ventas_bc_cliente_unico").select(COLS_CLI).eq("no", clave.toUpperCase()).limit(1)) || []));
+          }
+          // Los clientes de BC que ya tienen ficha salen una sola vez, y todas las fichas con el nombre que tenga BC
+          const nos = [...new Set(r.bc.map((b) => b.no))]; if (nos.length) r.fichas.push(...await q(sb().from("ventas_ficha").select("*").in("bc_no", nos)));
+          const uniq = (l, k) => { const s = new Set(); return l.filter((x) => (s.has(k(x)) ? false : (s.add(k(x)), true))); };
+          const fichas = uniq(r.fichas, (x) => x.id).filter((x) => x.id !== o.ficha_id), con = new Set(r.fichas.map((x) => x.bc_no).filter(Boolean)), de = await leerClientesBC(fichas);
+          if (vivo) setRes({ fichas: fichas.map((ficha) => ({ ficha, bc: de(ficha) })), bc: uniq(r.bc, claveCli).filter((b) => !con.has(b.no)) });
+        } catch (e) { if (vivo) setErr(errTxt(e)); }
+      }, 400);
+      return () => { vivo = false; clearTimeout(t); };
+    }, [clave, !!nuevo]);
+    const abiertasDe = (id) => (ops || []).filter((x) => x.ficha_id === id && x.id !== o.id && ["abierta", "aplazada"].includes((cat.fase[x.fase_id] || {}).tipo));
+    async function confirmar() {
+      setErr(""); setOcup(true);
+      try {
+        let id = eleg.tipo === "ficha" ? eleg.ficha.id : creada.current;
+        if (!id && eleg.tipo === "bc") {
+          const ya = (await q(sb().from("ventas_ficha").select("id").eq("bc_no", eleg.bc.no)))[0];
+          id = ya ? ya.id : (await q(sb().from("ventas_ficha").insert({ bc_no: eleg.bc.no, vinculado_bc_at: new Date().toISOString(), vinculado_bc_por: yo }).select("id").single())).id;
+        } else if (!id) id = (await q(sb().from("ventas_ficha").insert({ nombre: nuevo.nombre.trim(), telefono: vacio(nuevo.telefono.trim()), email: vacio(nuevo.email.trim()) }).select("id").single())).id;
+        if (eleg.tipo !== "ficha") creada.current = id;
+        // Solo si nadie lo ha cambiado mientras tanto
+        const r = await q(sb().from("ventas_oportunidad").update({ ficha_id: id }).eq("id", o.id).eq("ficha_id", o.ficha_id).select("id"));
+        if (!r || !r.length) throw new Error("No se ha cambiado: otra persona ha cambiado el cliente mientras tanto o no tienes permiso. Cierra y vuelve a abrir la oportunidad.");
+        onHecho();
+      } catch (e) { setErr(errTxt(e)); setOcup(false); }
+    }
+    const elegir = (x) => { creada.current = null; setErr(""); setEleg(x); };
+    const fila = (k, nom, sub, nota, x) => h("div", { key: k, "data-ventas-cc-fila": k, style: { display: "flex", gap: "10px", alignItems: "center", padding: "8px 0", borderTop: `1px solid ${T.border}`, fontSize: "13px" } },
+      h("div", { style: { flex: 1, minWidth: 0 } }, h("b", null, nom), h("div", { style: { fontSize: "12px", color: T.inkSoft } }, sub), nota ? h("div", { style: { fontSize: "12px", color: T.warn, fontWeight: 600 } }, nota) : null),
+      h("button", { type: "button", onClick: () => elegir(x), style: { ...btn(T), padding: "5px 10px" } }, "Elegir"));
+    const lista = !res ? null : res.fichas.length + res.bc.length ? h("div", { style: { marginTop: "10px" } },
+      nuevo ? h("div", { style: { fontSize: "13px", fontWeight: 700, color: T.warn, marginBottom: "6px" } }, "Se parecen a estos: comprueba que no sea ninguno.") : null,
+      res.fichas.map(({ ficha, bc }) => { const ab = abiertasDe(ficha.id); return fila("f" + ficha.id, nombreCli(ficha, bc), ["ficha del CRM", ficha.bc_no ? "BC " + ficha.bc_no : null, telCli(ficha, bc), mailCli(ficha, bc)].filter(Boolean).join(" · "), ab.length ? "Tiene " + ab.length + (ab.length === 1 ? " oportunidad abierta: #" : " oportunidades abiertas: #") + ab.map((x) => x.numero).join(", #") : null, { tipo: "ficha", ficha, nombre: nombreCli(ficha, bc), tcli: ficha.tipo_cliente }); }),
+      res.bc.map((b) => fila("b" + b.no, b.nombre, ["cliente de BC " + b.no, b.movil || b.telefono, b.email, b.nif, b.ciudad].filter(Boolean).join(" · "), null, { tipo: "bc", bc: b, nombre: b.nombre, tcli: "particular" })))
+      : nuevo ? null : h("div", { style: { fontSize: "13px", color: T.inkSoft, marginTop: "10px" } }, "Sin resultados.");
+    const nomT = (k) => (TIPOS_CLI.find((x) => x[0] === k) || [k, k])[1];
+    const avisos = eleg ? [
+      d.ofs.length ? "Tiene " + d.ofs.length + (d.ofs.length === 1 ? " oferta hecha" : " ofertas hechas") + " al cliente anterior. No se cambian: revísalas." : null,
+      recibos ? "Tiene " + recibos + (recibos === 1 ? " recibo" : " recibos") + " a nombre del cliente anterior. No se cambian: si hace falta, anúlalos y emite otros." : null,
+      d.ficha && eleg.tcli !== d.ficha.tipo_cliente ? "El tipo de cliente pasa de «" + nomT(d.ficha.tipo_cliente) + "» a «" + nomT(eleg.tcli) + "»: revisa las promociones y el precio." : null,
+    ].filter(Boolean) : [];
+    const pie = (...b) => h("div", { style: { display: "flex", gap: "8px", justifyContent: "flex-end", flexWrap: "wrap", marginTop: "14px" } }, ...b);
+    return h(Modal, { T, titulo: "Cambiar el cliente de la oportunidad #" + o.numero, onClose: () => salir(onClose), ancho: 640, fijo: true },
+      h("div", { "data-ventas-cambiar-cli": "1" },
+        h(Aviso, { T, tipo: "error" }, err),
+        eleg ? h(React.Fragment, null,
+          h("div", { style: { fontSize: "14px", display: "grid", gridTemplateColumns: "80px 1fr", gap: "6px 10px" } },
+            h("span", { style: { color: T.inkSoft } }, "Ahora"), h("span", null, nombreCli(d.ficha, d.bc)), h("span", { style: { color: T.inkSoft } }, "Pasa a"), h("b", null, eleg.nombre + (eleg.tipo === "nuevo" ? " (cliente nuevo)" : ""))),
+          avisos.length ? h("ul", { "data-ventas-cc-avisos": "1", style: { border: `1px solid ${CH.ambar.bd}`, background: CH.ambar.bg, color: CH.ambar.fg, borderRadius: "10px", padding: "10px 12px 10px 28px", margin: "12px 0 0", fontSize: "13px" } }, avisos.map((a) => h("li", { key: a }, a))) : null,
+          h("div", { style: { fontSize: "12.5px", color: T.inkSoft, marginTop: "10px" } }, "La ficha anterior no se borra y el cambio queda en el historial. Las actividades, el vehículo y el precio siguen en esta oportunidad."),
+          pie(h("button", { type: "button", disabled: ocup, onClick: () => { setEleg(null); setErr(""); }, style: btn(T) }, "Volver"), h("button", { type: "button", "data-ventas-cc-confirmar": "1", disabled: ocup, onClick: confirmar, style: btn(T, "p") }, ocup ? "Cambiando…" : "Cambiar cliente")))
+        : nuevo ? h(React.Fragment, null,
+          h(Grid, { min: 160 }, h(Field, { T, label: "Nombre", req: true, span: 2 }, h(Txt, { T, value: nuevo.nombre, onChange: (v) => setNuevo({ ...nuevo, nombre: v || "" }) })),
+            h(Field, { T, label: "Teléfono" }, h(Txt, { T, type: "tel", value: nuevo.telefono, onChange: (v) => setNuevo({ ...nuevo, telefono: v || "" }) })),
+            h(Field, { T, label: "Correo" }, h(Txt, { T, type: "email", value: nuevo.email, onChange: (v) => setNuevo({ ...nuevo, email: v || "" }) }))),
+          lista,
+          pie(h("button", { type: "button", onClick: () => { setNuevo(null); setErr(""); }, style: btn(T) }, "Volver a buscar"),
+            h("button", { type: "button", "data-ventas-cc-nuevo-ok": "1", onClick: () => (nuevo.nombre.trim() ? elegir({ tipo: "nuevo", nombre: nuevo.nombre.trim(), tcli: "particular" }) : setErr("Falta el nombre.")), style: btn(T, "p") }, "Usar este cliente nuevo")))
+        : h(React.Fragment, null,
+          h(Field, { T, label: "Buscar otro cliente" }, h("span", { "data-ventas-cc-buscar": "1" }, h(Txt, { T, value: txt, onChange: (v) => setTxt(v || ""), autoFocus: true, placeholder: "Nombre, teléfono, correo, NIF o nº de BC" }))),
+          lista,
+          pie(h("button", { type: "button", onClick: () => salir(onClose), style: btn(T) }, "Cancelar"),
+            h("button", { type: "button", "data-ventas-cc-nuevo": "1", onClick: () => { const t = txt.trim(), tel = /^[+\d\s.()-]+$/.test(t); setNuevo({ nombre: t && !tel && !t.includes("@") && !/\d/.test(t) ? t : "", telefono: tel ? t : "", email: t.includes("@") ? t : "" }); }, style: btn(T) }, "+ Cliente nuevo")))));
+  }
+
+  function BloqueCliente({ ctx, d, fi, sf, op, so, editable, bcManda, recargar, setErr, pendFi }) {
     const { T, yo } = ctx;
+    const [cambiaCli, setCambiaCli] = useState(false);
+    const noCambia = d.ficha ? noCambiaCli(ctx, d.o) : "";
     const [busq, setBusq] = useState(null);
     const [buscando, setBuscando] = useState(false);
     const [confirmar, setConfirmar] = useState(null);
@@ -4714,7 +4810,10 @@
     const ver = (k) => !bcManda || !!fi[k]; // vinculada con BC: solo se muestran los datos propios que tengan valor
     const disF = bcManda; // vinculada con BC: los datos propios quedan como histórico (D-57)
     return h("div", { style: caja(T) },
-      h(Titulo, { T }, "Cliente"),
+      h("div", { style: { display: "flex", gap: "10px", alignItems: "flex-start", justifyContent: "space-between", flexWrap: "wrap" } }, h(Titulo, { T }, "Cliente"),
+        !d.ficha || !editable || d.o.anulada ? null : noCambia ? h("span", { "data-ventas-cc-no": "1", style: { fontSize: "12px", color: T.inkFaint } }, noCambia)
+          : h("button", { type: "button", "data-ventas-cc-abrir": "1", onClick: () => (pendFi ? setErr("Guarda antes los cambios de los datos del cliente.") : (setErr(""), setCambiaCli(true))), style: { ...btn(T), padding: "4px 12px", fontSize: "13px" } }, "Cambiar cliente")),
+      cambiaCli ? h(CambiarCliente, { ctx, d, onClose: () => setCambiaCli(false), onHecho: async () => { setCambiaCli(false); setBusq(null); setConfirmar(null); setConflicto(null); await recargar(); } }) : null,
       d.bc ? h("div", { style: { background: T.bgAlt, borderRadius: "10px", padding: "10px 12px", marginBottom: "12px", fontSize: "13px" } },
         h("div", { style: { fontWeight: 800 } }, d.bc.nombre, h("span", { style: { color: T.inkSoft, fontWeight: 600 } }, " · BC " + d.bc.no + empCli(d.bc))),
         h("div", { style: { color: T.inkSoft } }, [d.bc.movil, d.bc.telefono, d.bc.email, d.bc.nif].filter(Boolean).join(" · ")),
@@ -5006,7 +5105,7 @@
   const ccaaDe = (prov) => PROV_CCAA[norm(prov || "")] || null;
   const IEDMT_SIT = [["normal", "Normal"], ["familia_numerosa", "Familia numerosa (−50 % más en la base)"], ["exento", "Exento"]];
 
-  const VENTAS_VER = "26/12 03:20";   // se sube en cada entrega para saber qué versión tiene abierta el navegador
+  const VENTAS_VER = "26/12 04:00";   // se sube en cada entrega para saber qué versión tiene abierta el navegador
   function ConfOferta({ ctx, o, conf, onClose, onHecho, enLinea, ajTick, promosEl, comEl, prov, aviso }) {
     const { T } = ctx;
     // Jose 24/12/2026: si cambia el vehículo de la oportunidad, manda el nuevo (cabecera con su precio de BC); el resto se mantiene
@@ -6109,12 +6208,20 @@
 
   function BloqueHistorial({ ctx, hist }) {
     const { T, cat } = ctx;
+    // Cambios de cliente (Jose 26/12/2026): el historial guarda el id de la ficha; aquí se enseña el nombre
+    const [nomFi, setNomFi] = useState({});
+    const idsFi = [...new Set(hist.filter((r) => r.campo === "ficha_id").flatMap((r) => [r.valor_anterior, r.valor_nuevo]).filter(Boolean))].join(",");
+    useEffect(() => { if (idsFi) (async () => {
+      const fs = await leerSuave(sb().from("ventas_ficha").select("id,nombre,persona_contacto,bc_no").in("id", idsFi.split(","))) || [];
+      const de = await leerClientesBC(fs); setNomFi(Object.fromEntries(fs.map((f) => [f.id, nombreCli(f, de(f)) + (f.bc_no ? " (BC " + f.bc_no + ")" : "")])));
+    })().catch(() => {}); }, [idsFi]);
+    const legible = (campo, v) => (campo === "ficha_id" && v ? nomFi[v] || "otra ficha" : valorLegible(cat, campo, v));
     if (!hist.length) return h("div", { style: { color: T.inkFaint, fontSize: "13px" } }, "Sin cambios registrados.");
     return h("div", null, hist.map((r) => h("div", { key: r.id, style: { display: "grid", gridTemplateColumns: "120px 160px 1fr", gap: "10px", padding: "7px 0", borderTop: `1px solid ${T.border}`, fontSize: "13px" } },
       h("div", { style: { color: T.inkSoft } }, fFechaHora(r.fecha), h("div", { style: { fontSize: "12px" } }, corto(r.autor_email))),
       h("div", { style: { fontWeight: 700 } }, NOMBRES_CAMPO[r.campo] || r.campo),
       h("div", { style: { minWidth: 0, overflowWrap: "anywhere" } }, r.campo === "alta" ? r.valor_nuevo
-        : h(React.Fragment, null, h("span", { style: { color: T.inkFaint, textDecoration: "line-through" } }, valorLegible(cat, r.campo, r.valor_anterior)), "  →  ", h("span", null, valorLegible(cat, r.campo, r.valor_nuevo)))))));
+        : h(React.Fragment, null, h("span", { style: { color: T.inkFaint, textDecoration: "line-through" } }, legible(r.campo, r.valor_anterior)), "  →  ", h("span", null, legible(r.campo, r.valor_nuevo)))))));
   }
 
   window.AcllarVentas = VentasView;
